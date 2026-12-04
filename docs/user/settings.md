@@ -70,8 +70,8 @@ window reached it (child of the app, launchd, remote) and the data directory.
 
 **Updates** (desktop): **Stable** gets tagged releases, **Nightly** gets every change as soon as
 it builds. The app checks every hour and downloads in the background; when the sidebar shows
-`update … · restart`, click it, or **Restart to update** here. On macOS the app is not signed
-yet, so it links to the download instead and you install it by hand.
+`update … · restart`, click it, or **Restart to update** here. A macOS build without Apple's
+signature links to the download instead, and you install it by hand.
 
 **Devices** lists the desktops on this service; **Add a device** makes a pairing link for
 another one, and **Join a service** takes such a link to use another machine's service instead
