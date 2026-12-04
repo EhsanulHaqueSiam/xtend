@@ -4,7 +4,7 @@ The service writes its own diagnostics. Nothing here leaves the machine unless y
 endpoint.
 
 - **Logs** go to stdout. The desktop pipes a child service's stdout to `<baseDir>/service.log`;
-  launchd sends it to the same file. A log written inside a span is also kept in the trace file, as
+  the OS service sends it to the same file. A log written inside a span is also kept in the trace file, as
   an event on that span.
 - **Traces**: every completed span is one NDJSON line in `<baseDir>/logs/service.trace.ndjson`
   (`~/.xtend/logs/...` for the installed app, `<repo>/.xtend/logs/...` for `pnpm dev`).
@@ -30,7 +30,7 @@ xtend --base-dir .xtend trace --since 30m --limit 40   # a dev run
 
 `xtend doctor` checks the base dir, the database (opened read-only, migration level), the service
 on its port, the trace file's age, the treg token (where it is set, never the value), `claude` and
-`codex` on the login shell's PATH, and the launchd agent. It never writes, starts a service, calls
+`codex` on the login shell's PATH, and the OS service. It never writes, starts a service, calls
 X or spends; it exits 1 when a check fails.
 
 `xtend triage [--agent claude|codex]` writes `<baseDir>/triage/<time>/` with `context.md`

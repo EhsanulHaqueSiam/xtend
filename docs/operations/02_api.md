@@ -52,7 +52,7 @@ xtend report <handle>      score report as JSON
 xtend spend                this month's spend against the budget
 xtend agents run <name>    run a signal agent by name
 xtend mcp                  serve MCP over stdio
-xtend service install      launchd agent that keeps the service running with the app closed
+xtend service install      OS service that keeps the service running with the app closed
 xtend service uninstall
 xtend service status
 ```
@@ -60,10 +60,21 @@ xtend service status
 In dev: `node apps/server/src/bin.ts --base-dir .xtend spend`. Packaged:
 `Xtend.app/Contents/Resources/apps/server/dist/bin.mjs`.
 
-`service install` writes `~/Library/LaunchAgents/com.xtend.service.plist` pointing at the
-binary that ran the command, with the same `--base-dir`, `--port` and `--host`, `KeepAlive`,
-`RunAtLoad`, logs in `<base dir>/service.log`, and `XTEND_SUPERVISOR=launchd` so Settings can
-show the mode. The desktop sees the loaded agent and stops spawning its own child.
+`service install` registers the binary that ran the command, with the same `--base-dir`,
+`--port`, `--host` and `--allow-origin`, logs appended to `<base dir>/service.log`, and
+`XTEND_SUPERVISOR` set to the supervisor's name so Settings can show the mode. Per OS
+(`apps/server/src/service/osService.ts`):
+
+| OS      | unit                                                     | keeps it up                                      |
+| ------- | -------------------------------------------------------- | ------------------------------------------------ |
+| macOS   | `~/Library/LaunchAgents/com.xtend.service.plist`         | `KeepAlive`, `RunAtLoad`                         |
+| Linux   | `$XDG_CONFIG_HOME/systemd/user/xtend.service`            | `Restart=always`, `WantedBy=default.target`      |
+| Windows | Task Scheduler task `Xtend`, logon trigger for this user | a `cmd` loop that restarts it 5 s after it exits |
+
+The Windows task runs under `conhost --headless` so no console window opens, with no execution
+time limit (the default stops a task after 72 h). The desktop asks the same supervisor
+(`osServiceQuery` in `packages/contracts`) whether the unit is loaded and, if so, spawns no child
+of its own. `service install` refuses on other platforms and from inside an AppImage.
 
 ## MCP
 
