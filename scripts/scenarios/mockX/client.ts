@@ -78,7 +78,9 @@ const SCRIPT = String.raw`
     if (kind === "inspiration") return localStorage.getItem("mockx:tab:inspiration") || "Likes:Daily";
     if (kind === "analytics") return localStorage.getItem("mockx:tab:analytics:" + path.split("?")[0]) || "7D";
     if (kind?.startsWith("community:")) return localStorage.getItem("mockx:tab:" + kind) || "";
-    return kind === null ? "" : localStorage.getItem("mockx:tab:" + kind) || (kind === "home" ? "forYou" : kind === "game" ? "Top" : "Likes");
+    const tab = kind === null ? "" : localStorage.getItem("mockx:tab:" + kind) || (kind === "home" ? "forYou" : kind === "game" ? "Top" : "Likes");
+    // Home's Following carries its sort, so each sort is its own page and fetch.
+    return kind === "home" && tab === "following" && localStorage.getItem("mockx:sort:following") === "popular" ? "following:popular" : tab;
   };
   const cacheKey = (path) => (inPage(path) === null ? path : path + "|" + pageTab(path));
   const json = (r) => r.json();
@@ -541,6 +543,10 @@ const SCRIPT = String.raw`
     if (step.dialog) dialog(step.dialog);
     if (step.go) go(step.go, false, step.state);
     if (step.replace) go(step.replace, true);
+    if (step.followingSort !== undefined) {
+      localStorage.setItem("mockx:sort:following", step.followingSort);
+      void show();
+    }
   }
 
   /** X's dropdown under the trigger: a mask beside the menu closes it, as on x.com. */

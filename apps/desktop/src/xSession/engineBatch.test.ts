@@ -694,6 +694,10 @@ describe("renderEngineBatch around posts", () => {
       ).key,
     ).toBe("tag:19");
     expect(renderEngineBatch("HomeTimeline", {}, {}).key).toBeNull();
+    // Following sorted Popular is its own list; Recent is X's chronological one.
+    const following = (enableRanking: boolean) =>
+      renderEngineBatch("HomeLatestTimeline", { count: 20, enableRanking }, {}).key;
+    expect([following(true), following(false)]).toEqual(["popular", null]);
     expect(
       renderEngineBatch("SearchTimeline", { rawQuery: "from:theo", product: "Latest" }, {}).key,
     ).toBe("Latest:from:theo");

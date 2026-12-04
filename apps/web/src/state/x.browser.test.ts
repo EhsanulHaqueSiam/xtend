@@ -28,6 +28,7 @@ import {
   xPickCommunitySearchTab,
   xPickCommunityTab,
   xPickHomeTab,
+  xPickFollowingSort,
   xPickInspiration,
   xPickAnalyticsRange,
   xAnalyticsSelected,
@@ -393,6 +394,44 @@ it("sorts replies through X's own row under the post, and only reports a sort X 
     expect(await xSortReplies(post42, { label: "Recent", param: "recency" }, labels)).toBe(true);
     expect(location.search).toBe("?sort_replies=recency");
     expect(await xSortReplies(post42, { label: "Likes", param: "likes" }, labels)).toBe(false);
+  } finally {
+    history.replaceState(null, "", start);
+  }
+});
+
+it("sorts Home's Following through X's arrow beside its open Following tab, never another tab's", async () => {
+  using _clock = fakeTimers();
+  const start = location.pathname + location.search;
+  const sorted: Array<string> = [];
+  const draw = (open: string) => {
+    document.body.innerHTML = `<nav role="tablist">${["For you", "Following"]
+      .map(
+        (t) =>
+          `<div role="presentation"><div role="tab" aria-selected="${t === open}"><span>${t}</span></div>${t === open ? `<button aria-haspopup="menu" aria-expanded="false"></button>` : ""}</div>`,
+      )
+      .join("")}</nav>`;
+    const caret = document.querySelector('[aria-haspopup="menu"]')!;
+    caret.addEventListener("click", () =>
+      drawMenu(caret, {
+        Popular: () => sorted.push("Popular"),
+        Recent: () => sorted.push("Recent"),
+      }),
+    );
+  };
+  const sort = async (pick: "Popular" | "Recent") => {
+    const step = xPickFollowingSort(pick);
+    await vi.runAllTimersAsync();
+    return step;
+  };
+  inThisPage();
+  history.replaceState(null, "", "/home");
+  try {
+    draw("Following");
+    expect(await sort("Recent")).toBe(true);
+    // For you open: its arrow is no sort of Following.
+    draw("For you");
+    expect(await sort("Popular")).toBe(false);
+    expect(sorted).toEqual(["Recent"]);
   } finally {
     history.replaceState(null, "", start);
   }
