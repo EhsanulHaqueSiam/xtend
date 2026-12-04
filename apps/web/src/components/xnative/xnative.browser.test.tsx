@@ -835,3 +835,34 @@ it("lands where it was left on a list opened again in the same screen, as Back t
   await screen.rerender(list("following"));
   await expect.poll(() => scroller.scrollTop).toBe(left);
 });
+
+it("shows X's ads with X's Ad label, and leaves them out once Settings hides promoted posts", async () => {
+  for (const hidePromoted of [false, true]) {
+    const bridge = installFakeBridge();
+    // The store outlives each test: newer posts on a list already holding some wait behind the pill.
+    updateEngine((s) => resetSurface(s, "forYou"));
+    await using screen = await render(
+      <div style={{ height: 800, display: "flex" }}>
+        <EngineSync />
+        <Timeline surface="forYou" header={null} empty="Loading" onReopen={() => {}} />
+      </div>,
+      { service: { "settings.get": () => Effect.succeed({ ...settings, hidePromoted }) } },
+    );
+    bridge.emitEngine(
+      batch("HomeTimeline", [
+        post("1", "Ship it on Friday"),
+        post("2", "One dashboard for every deploy", { isPromoted: true }),
+        post("3", "Retro notes"),
+      ]),
+    );
+    await expect.element(screen.getByText("Retro notes")).toBeVisible();
+    if (hidePromoted) {
+      await expect
+        .element(screen.getByText("One dashboard for every deploy"))
+        .not.toBeInTheDocument();
+    } else {
+      const ad = screen.getByRole("article").filter({ hasText: "One dashboard for every deploy" });
+      await expect.element(ad.getByText("Ad", { exact: true })).toBeVisible();
+    }
+  }
+});

@@ -30,6 +30,7 @@ export const settings = {
   dailyLibraryJobs: false,
   poolSharing: true,
   longPosts: null,
+  hidePromoted: false,
   voiceNotes: "",
   keywords: [],
   timeZone: "UTC",
