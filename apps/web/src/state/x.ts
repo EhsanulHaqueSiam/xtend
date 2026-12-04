@@ -982,29 +982,30 @@ const trendMenuAt = (name: string): MenuAt => ({
     const own = () => cells().find(named) ?? null;
     const trendPath = location.pathname + location.search;
     let trend = trendPath.startsWith("/explore") ? own() : null;
-    if (!trend && trendPath.startsWith("/explore") && (${current})) {
+    // Finding and opening its menu holds X's scroll (openMenu releases it): a scroll for more
+    // moving X's page meanwhile would virtualize the trend's cell, and its menu, away.
+    if (trendPath.startsWith("/explore") && !holdsScroll) {
       window.__xtendTrendLookups = (window.__xtendTrendLookups ?? 0) + 1;
+      holdsScroll = true;
+    }
+    if (!trend && trendPath.startsWith("/explore") && (${current})) {
       // The lookup takes X's page off its end itself: putting it back later would leave the trend.
       delete window.__xtendScrollHomes?.[trendPath];
-      try {
-        window.scrollTo({ top: 0, behavior: "instant" });
-        let end = null, stalled = 0;
-        for (let i = 0; i < 40 && !trend; i++) {
-          await new Promise((r) => setTimeout(r, 150));
-          if (!(${current}) || location.pathname + location.search !== trendPath) break;
-          const drawn = cells();
-          trend = drawn.find(named) ?? null;
-          if (trend) break;
-          for (const c of drawn) end = Math.max(end ?? 0, window.scrollY + c.getBoundingClientRect().bottom);
-          // Wait at the mounted edge for virtualization; never scroll on into For you's posts.
-          const before = window.scrollY;
-          if (end !== null && before < end - 1)
-            window.scrollBy({ top: Math.ceil(Math.min(Math.max(200, window.innerHeight * 0.75), end - before)), behavior: "instant" });
-          stalled = before === window.scrollY ? stalled + 1 : 0;
-          if (stalled >= 14) break;
-        }
-      } finally {
-        window.__xtendTrendLookups--;
+      window.scrollTo({ top: 0, behavior: "instant" });
+      let end = null, stalled = 0;
+      for (let i = 0; i < 40 && !trend; i++) {
+        await new Promise((r) => setTimeout(r, 150));
+        if (!(${current}) || location.pathname + location.search !== trendPath) break;
+        const drawn = cells();
+        trend = drawn.find(named) ?? null;
+        if (trend) break;
+        for (const c of drawn) end = Math.max(end ?? 0, window.scrollY + c.getBoundingClientRect().bottom);
+        // Wait at the mounted edge for virtualization; never scroll on into For you's posts.
+        const before = window.scrollY;
+        if (end !== null && before < end - 1)
+          window.scrollBy({ top: Math.ceil(Math.min(Math.max(200, window.innerHeight * 0.75), end - before)), behavior: "instant" });
+        stalled = before === window.scrollY ? stalled + 1 : 0;
+        if (stalled >= 14) break;
       }
     }`,
   root: "trend",
@@ -1035,6 +1036,7 @@ const openMenu = (at: MenuAt, mine = "true", press = false) => `
       if (opened && menuFor(trigger) !== opened) return null;
       items = [...(opened?.querySelectorAll('[role="menuitem"]') ?? [])];
     }
+    if (holdsScroll) (window.__xtendTrendLookups--, (holdsScroll = false));
     if (!opened) return null;`;
 
 /** What X did when the user pressed one of its menu items. */
@@ -1066,6 +1068,8 @@ const xMenuRun = (step: string, start = "") =>
     window.__xtendMenuQueue = waiting;
     ${start}
     if (previousStep) await previousStep;
+    // Set by a trend menu's find while it holds X's scroll; an early return still lets go.
+    let holdsScroll = false;
     try {
       const clickedCarets = window.__xtendMenuCarets ??= new WeakSet();
       // X's reply sort trigger carries no aria-expanded: its menu is the lone one our click opened.
@@ -1094,6 +1098,7 @@ const xMenuRun = (step: string, start = "") =>
         if (clickedCarets.has(caret)) closeOwnedMenu(caret, menuFor(caret));
       ${step}
     } finally {
+      if (holdsScroll) window.__xtendTrendLookups--;
       release();
       if (window.__xtendMenuQueue === waiting) delete window.__xtendMenuQueue;
     }
@@ -1945,8 +1950,13 @@ export const xTrendMenuPress = async (
   const outcome = await pressing;
   if (outcome?.kind !== "over" || run !== overRun) return outcome;
   return xRun(`(async () => {
-    ${at.find(stillMine(run))}
-    ${menuDone(at, stillMine(run), run)}
+    let holdsScroll = false;
+    try {
+      ${at.find(stillMine(run))}
+      ${menuDone(at, stillMine(run), run)}
+    } finally {
+      if (holdsScroll) window.__xtendTrendLookups--;
+    }
   })()`).then((done) => (done === null ? null : (done as XMenuOutcome)));
 };
 
