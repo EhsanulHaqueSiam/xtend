@@ -2169,6 +2169,33 @@ export const xSortReplies = (
     : Promise.resolve(false);
 
 /**
+ * Presses X's own button under a thread's replies (Show more replies, Show probable spam), named by
+ * X's `label`, for the user's click, on the post's page the screen keeps the engine on; X fetches
+ * that page of replies and the capture adds it to the thread. X's list drops cells far from its
+ * scroll, so X's page scrolls down to the button and back. True once pressed.
+ */
+export const xShowReplies = (postId: string, label: string) =>
+  /^\d{1,25}$/.test(postId)
+    ? xRun(`(async () => {
+    if (!location.pathname.endsWith(${JSON.stringify(`/status/${postId}`)})) return false;
+    // X's cell for the cursor: its words, and its button (a prompt's line sits beside a plain "Show").
+    const find = () => [...document.querySelectorAll('[data-testid="cellInnerDiv"]')]
+      .find((c) => !c.querySelector("article") && c.textContent.includes(${JSON.stringify(label)}))
+      ?.querySelector('button, [role="button"]');
+    const from = scrollY;
+    let button = find();
+    for (let i = 0; i < 20 && !button; i++) {
+      scrollTo(0, document.documentElement.scrollHeight);
+      await new Promise((r) => setTimeout(r, 150));
+      button = find();
+    }
+    button?.click();
+    scrollTo({ top: from, behavior: "instant" });
+    return !!button;
+  })()`).then((pressed) => pressed === true)
+    : Promise.resolve(false);
+
+/**
  * Votes `choice` in a post's poll for the user's click, pressing X's own radio where the post sits
  * (X asks for no confirm; a vote cannot be changed). True once X drew its results instead.
  */

@@ -28,6 +28,7 @@ import type {
   EnginePoll,
   EnginePost,
   EnginePrompt,
+  EngineReplyMore,
   EngineRadarCount,
   EngineRadarQuery,
   EngineReportCase,
@@ -1376,6 +1377,7 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
         ? id
         : `${id}:${mode}`;
   }
+  if (op === "ModeratedTimeline") return s("rootTweetId") ?? null;
   if (op === "UserByScreenName") return s("screen_name")?.toLowerCase() ?? null;
   // A post's reposters and likers (X's Post activity).
   if (op === "Retweeters" || op === "Favoriters") return s("tweetId") ?? null;
@@ -1703,6 +1705,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   const communityAdmin = new Map<string, EngineCommunityAdmin>();
   const games = new Map<string, EngineGame>();
   let prompt: EnginePrompt | undefined;
+  const replyMore: Array<EngineReplyMore> = [];
   let top: string | null = null;
   let bottom: string | null = null;
   const explore = op === "ExplorePage" || op === "GenericTimelineById";
@@ -1806,6 +1809,15 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
       if (game !== undefined) games.set(game.gameId, game);
     } else if (type === "TimelineMessagePrompt") {
       prompt ??= readPrompt(node);
+    } else if (
+      op === "TweetDetail" &&
+      (node.cursorType === "ShowMoreThreads" || node.cursorType === "ShowMoreThreadsPrompt")
+    ) {
+      // X's prompt draws its line beside a plain "Show": the line is what names the button.
+      const treatment = record(node.displayTreatment);
+      const label = asString(treatment.labelText) ?? asString(treatment.actionText);
+      const cursor = asString(node.value);
+      if (label !== undefined && cursor !== undefined) replyMore.push({ cursor, label });
     } else if (node.cursorType === "Top" || node.cursorType === "Bottom") {
       const value = asString(node.value) ?? null;
       if (node.cursorType === "Top") top ??= value;
@@ -1914,6 +1926,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
         : {}),
     ...(gifSlice === null ? {} : { gifs: arr(gifSlice.items).flatMap(readGif) }),
     ...(prompt === undefined ? {} : { prompt }),
+    ...(replyMore.length === 0 ? {} : { replyMore }),
     ...readAnalytics(op, data),
     ...readAccountAnalytics(op, variables, data),
     ...readStoryAndLeague(op, data),

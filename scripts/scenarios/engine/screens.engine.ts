@@ -276,6 +276,37 @@ test("A post opens with its replies, and Recent re-sorts them as X's page orders
   expect(xOrder).toEqual(recent);
 });
 
+test("A thread's Show more replies and Show probable spam press X's own buttons, and its hidden replies open natively", async () => {
+  const focal = e.mock.state.fixtures().post!.batches[0]!;
+  const id = focal.key!;
+  const handle = focal.posts[0]!.author.handle;
+  const more = (label: string) => e.app.locator("main button", { hasText: label });
+  await go(`/post/${id}?h=${handle}`);
+  await expect.poll(nativeIds).toEqual(focal.order);
+  await expect.poll(enginePath).toBe(`/${handle}/status/${id}`);
+
+  // Each press is X's own button on X's page; X's next replies go under the ones shown.
+  await more("Show more replies").click();
+  await expect.poll(() => more("Show probable spam").count()).toBe(1);
+  expect(await nativeIds()).toHaveLength(focal.order.length + 2);
+  await more("Show probable spam").click();
+  await expect.poll(async () => (await nativeIds()).length).toBe(focal.order.length + 3);
+  await expect.poll(() => e.app.locator("main button", { hasText: /^Show / }).count()).toBe(0);
+  expect(presses()).toEqual(
+    expect.arrayContaining([
+      `press show-replies ${focal.replyMore![0]!.cursor}`,
+      "press show-replies show-probable-spam",
+    ]),
+  );
+
+  // X's "..." row is Xtend's own screen of X's Hidden replies page.
+  await e.app.locator(`main [data-post="${id}"] button[aria-label="More"]`).first().click();
+  await e.app.getByRole("menuitem", { name: "View hidden replies", exact: true }).click();
+  await expect.poll(enginePath).toBe(`/${handle}/status/${id}/hidden`);
+  const hidden = e.mock.state.batchFor("ModeratedTimeline", { rootTweetId: id })!;
+  await expect.poll(nativeIds).toEqual(hidden.order);
+});
+
 test("Your own post's views and X's ... row open Post Analytics natively, with the numbers X's analytics page draws", async () => {
   const [profile, activity] = e.mock.state.fixtures().analytics!.batches;
   const yours = profile!.posts[0]!;

@@ -934,6 +934,21 @@ function timelineEntries(batch: EngineBatch, users: ReadonlyMap<string, EngineUs
       ),
     );
 
+  // X's buttons under a thread's replies; its spam prompt draws its line beside a plain "Show".
+  for (const m of batch.replyMore ?? []) {
+    const prompt = m.label === "Show probable spam";
+    entries.push(
+      item(`cursor-showmorethreads${prompt ? "prompt" : ""}-${m.cursor}`, {
+        itemType: "TimelineTimelineCursor",
+        __typename: "TimelineTimelineCursor",
+        value: m.cursor,
+        cursorType: prompt ? "ShowMoreThreadsPrompt" : "ShowMoreThreads",
+        displayTreatment: prompt
+          ? { actionText: "Show", labelText: m.label }
+          : { actionText: m.label },
+      }),
+    );
+  }
   if (batch.bottom !== null) entries.push(cursorEntry("Bottom", batch.bottom));
   return entries;
 }
@@ -1779,6 +1794,8 @@ export function encodeBody(
       return { data: { list: { subscribers_timeline: { timeline: timeline() } } } };
     case "Retweeters":
       return { data: { retweeters_timeline: { timeline: timeline() } } };
+    case "ModeratedTimeline":
+      return { data: { tweet: { result: { timeline_response: { timeline: timeline() } } } } };
     case "Favoriters":
       return { data: { favoriters_timeline: { timeline: timeline() } } };
     case "ConnectTabTimeline":

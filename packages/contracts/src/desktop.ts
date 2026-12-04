@@ -731,6 +731,12 @@ export type GrokCapture =
   | { readonly kind: "chunk"; readonly stream: string; readonly line: string }
   | { readonly kind: "end"; readonly stream: string };
 
+/** One of X's buttons under a thread's replies: the cursor it fetches with, and X's words for it. */
+export interface EngineReplyMore {
+  readonly cursor: string;
+  readonly label: string;
+}
+
 export interface EngineBatch {
   readonly op: string;
   readonly key: string | null;
@@ -770,6 +776,11 @@ export interface EngineBatch {
   readonly formatting?: boolean;
   /** X's prompt in this timeline, when it lists one (see `EnginePrompt`). */
   readonly prompt?: EnginePrompt;
+  /**
+   * X's buttons under a thread's replies (TweetDetail's ShowMoreThreads and ShowMoreThreadsPrompt
+   * cursors: Show more replies, Show probable spam), in X's order and words.
+   */
+  readonly replyMore?: ReadonlyArray<EngineReplyMore>;
   /**
    * X's Post Analytics for the post `key` names (TweetActivityQuery, only ever the user's own), by
    * X's metric name: `Impressions`, `Engagements`, `DetailExpands`, `ProfileVisits`, `LinkClicks`,
