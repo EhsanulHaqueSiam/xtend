@@ -41,6 +41,8 @@ export const Settings = Schema.Struct({
    * last showed it in the desktop; null until it has, and again after an account switch.
    */
   longPosts: Schema.NullOr(Schema.Boolean),
+  /** Leave X's promoted posts out of Xtend's native X lists; off shows them with X's Ad label. */
+  hidePromoted: Schema.Boolean,
 });
 export type Settings = typeof Settings.Type;
 
@@ -62,6 +64,7 @@ export const SettingsUpdate = Schema.Struct({
   assistKey: Schema.optional(Schema.NullOr(Schema.String)),
   poolSharing: Schema.optional(Schema.Boolean),
   longPosts: Schema.optional(Schema.Boolean),
+  hidePromoted: Schema.optional(Schema.Boolean),
 });
 export type SettingsUpdate = typeof SettingsUpdate.Type;
 
