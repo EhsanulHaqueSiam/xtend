@@ -1087,7 +1087,7 @@ test("Library's Radar is X's: its intro without Premium, then X's queries, a que
   ]);
 });
 
-test("Search reads X's Top and People tabs for the query", async () => {
+test("Search reads X's Top, People, Media and Lists tabs for the query", async () => {
   const q = "design system";
   await go(`/search?q=${encodeURIComponent(q)}&f=top`);
   await expect
@@ -1099,6 +1099,70 @@ test("Search reads X's Top and People tabs for the query", async () => {
     .poll(nativeHandles)
     .toEqual(people.people.map((id) => people.users.find((u) => u.userId === id)!.handle));
   await expect.poll(enginePath).toBe(`/search?q=${encodeURIComponent(q)}&src=typed_query&f=user`);
+
+  // Media is X's grid: a tile per post, each the post's first photo or video.
+  await go(`/search?q=${encodeURIComponent(q)}&f=media`);
+  const media = e.mock.state.batchFor("SearchTimeline", { product: "Media", rawQuery: q })!;
+  await expect
+    .poll(() =>
+      e.app
+        .locator('main [data-x="media-tile"] img')
+        .evaluateAll((imgs) => imgs.map((i) => i.getAttribute("src"))),
+    )
+    .toEqual(media.order.map((id) => media.posts.find((p) => p.postId === id)!.media[0]!.url));
+  await expect.poll(enginePath).toBe(`/search?q=${encodeURIComponent(q)}&src=typed_query&f=media`);
+
+  // Lists is X's own tab, its Lists in X's order; a row opens the List.
+  await go(`/search?q=${encodeURIComponent(q)}&f=lists`);
+  const lists = e.mock.state.batchFor("SearchTimeline", { product: "Lists", rawQuery: q })!.lists;
+  await expect.poll(enginePath).toBe(`/search?q=${encodeURIComponent(q)}&src=typed_query&f=list`);
+  const rows = e.app.locator('main [data-x="list-row"]');
+  await expect
+    .poll(() => rows.evaluateAll((rs) => rs.map((r) => r.querySelector("b")?.textContent)))
+    .toEqual(lists.map((l) => l.name));
+  await rows.first().click();
+  await expect.poll(() => e.app.evaluate(() => location.hash)).toBe(`#/lists/${lists[0]!.listId}`);
+});
+
+test("Search's box shows what X's own box suggests as it types, and X's recent searches while empty", async () => {
+  const pressed = presses().length;
+  const typed = () => e.mock.reads.filter((r) => r.op === "search/typeahead");
+  const rows = () =>
+    e.app
+      .getByRole("listbox", { name: "Search suggestions" })
+      .getByRole("option")
+      .allTextContents();
+  const person = (u: { name: string; screen_name: string }) => `${u.name}@${u.screen_name}`;
+  // No query yet: the engine is on X's Explore, whose box lists X's recent searches.
+  await go("/search");
+  await expect.poll(enginePath).toBe("/explore");
+  const box = e.app.locator("main").getByLabel("Search X");
+  await box.focus();
+  const recent = e.mock.state.recentSearches();
+  await expect.poll(rows).toEqual([...recent.queries, ...recent.users.map(person)]);
+  expect(typed()).toEqual([]);
+
+  // Typing types into X's box, and X asks its own typeahead: searches, people, Go to @.
+  await box.fill("mira");
+  const found = e.mock.state.typeahead("mira");
+  await expect
+    .poll(rows)
+    .toEqual([...found.topics.map((t) => t.topic), ...found.users.map(person), "Go to @mira"]);
+  expect(typed().at(-1)?.variables).toEqual({ q: "mira" });
+  // A person opens their profile in Xtend.
+  await e.app.getByRole("option", { name: found.users[0]!.name }).click();
+  await expect
+    .poll(() => e.app.evaluate(() => location.hash))
+    .toBe(`#/u/${found.users[0]!.screen_name}`);
+
+  // Explore's box is X's too; a search row runs it on Search's Top.
+  await go("/explore");
+  await expect.poll(enginePath).toBe("/explore");
+  await e.app.locator("main").getByLabel("Search X").fill("design");
+  await e.app.getByRole("option", { name: "design", exact: true }).click();
+  await expect.poll(enginePath).toBe("/search?q=design&src=typed_query");
+  // Reading X's dropdown pressed nothing in X.
+  expect(presses().length).toBe(pressed);
 });
 
 test("Advanced search writes X's operators, and X's SearchTimeline runs them", async () => {
