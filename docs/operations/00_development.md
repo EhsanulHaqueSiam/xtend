@@ -316,10 +316,10 @@ files as workflow artifacts and publishes nothing.
 
 The app (`apps/desktop/src/updates.ts`) follows the channel it was built on until the user picks
 the other in Settings, Service, checks at start and hourly, and shows "Restart to update" once a
-build is downloaded. macOS builds are unsigned until the `CSC_LINK` and `CSC_KEY_PASSWORD`
-secrets exist, and Squirrel.Mac will not install into an unsigned app, so on macOS the app links
-to the release instead; notarization also needs the Apple ID secrets and `mac.notarize: true`
-in `electron-builder.yml`. The repo is public, which the updater needs: GitHub Releases of a
+build is downloaded. CI signs macOS builds once the `CSC_LINK` and `CSC_KEY_PASSWORD` secrets
+exist and notarizes them once `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` do
+(`gh secret set <name>`). Squirrel.Mac installs only into a Developer ID signed app, so the app
+asks `codesign` at start and, unsigned, links to the release instead. The repo is public, which the updater needs: GitHub Releases of a
 private repo need a token the app must not carry.
 
 `.github/workflows/desktop-preview.yml` builds an unsigned arm64 macOS app and the AppImage for
