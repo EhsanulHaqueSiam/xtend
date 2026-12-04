@@ -147,6 +147,12 @@ main area with Xtend's bar and its Back. The rail's change log (`xsettings/XSett
 keeps, per account, the last value of each toggle or pick Xtend saw and every flip, so a
 setting changed on the phone shows the next time its page is read; never what the user types.
 
+Search's dropdown is read from X's page too. X's typeahead is a REST call the capture never reads,
+and X keeps recent searches in its own page storage, so the dropdown X draws under its own box is
+the one place both show. As the user types in Search or Explore, `xTypeahead` types the same text
+into X's box on the engine's page and reads X's rows; it presses none of them, and a row picked
+opens Xtend's own Search or profile. X's web has no saved searches.
+
 The read-only benchmark (`apps/desktop/scripts/engine-bench.mjs`) checks every surface against a
 dev desktop on the real account; its only write is a bookmark it removes again.
 

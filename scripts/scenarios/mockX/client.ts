@@ -418,6 +418,74 @@ const SCRIPT = String.raw`
   });
   addEventListener("popstate", () => void show());
 
+  // X's search dropdown under its box (Search and Explore): focused and empty, X's recent searches,
+  // which X keeps on the device; with text, after X's 250 ms debounce, its typeahead call. Rows are
+  // options of a listbox the box controls: a search, a person (face, name, @handle), and "Go to
+  // @<text>" last. X draws it in its layers and drops it when the box loses focus.
+  const SEARCH_BOX = '[data-testid="SearchBox_Search_Input"]';
+  let typeaheadRun = 0;
+  // X keeps the box's focus in its own state, from the box's focus events.
+  let focusedBox = null;
+  const option = (...lines) => {
+    const row = document.createElement("div");
+    row.setAttribute("role", "option");
+    row.dataset.testid = "typeaheadResult";
+    for (const line of lines) {
+      const div = document.createElement("div");
+      if (line instanceof Node) div.append(line);
+      else div.textContent = line;
+      row.append(div);
+    }
+    return row;
+  };
+  const personRow = (u) => {
+    const face = document.createElement("img");
+    face.className = "avatar";
+    face.src = u.profile_image_url_https;
+    return option(face, u.name, "@" + u.screen_name);
+  };
+  async function drawTypeahead(box) {
+    const run = ++typeaheadRun;
+    const q = box.value.trim();
+    let rows;
+    if (q === "") {
+      const recent = await fetch("/__mock/recent-searches").then(json);
+      rows = [...recent.queries.map((text) => option(text)), ...recent.users.map(personRow)];
+    } else {
+      await new Promise((r) => setTimeout(r, 250));
+      if (run !== typeaheadRun) return;
+      const params = new URLSearchParams({ include_ext_is_blue_verified: "1", q, src: "search_box", result_type: "events,users,topics" });
+      const found = await fetch("/i/api/1.1/search/typeahead.json?" + params).then(json);
+      rows = [...found.topics.map((t) => option(t.topic)), ...found.users.map(personRow), ...(/^\w{1,15}$/.test(q) ? [option("Go to @" + q)] : [])];
+    }
+    if (run !== typeaheadRun || focusedBox !== box) return;
+    let list = document.getElementById("typeaheadDropdown-1");
+    if (!list) {
+      list = document.createElement("div");
+      list.id = "typeaheadDropdown-1";
+      list.setAttribute("role", "listbox");
+      layers.append(list);
+    }
+    box.setAttribute("aria-controls", list.id);
+    box.setAttribute("aria-expanded", "true");
+    list.replaceChildren(...rows);
+  }
+  document.addEventListener("focusin", (event) => {
+    if (!(event.target instanceof HTMLInputElement) || !event.target.matches(SEARCH_BOX)) return;
+    focusedBox = event.target;
+    void drawTypeahead(event.target);
+  });
+  document.addEventListener("input", (event) => {
+    if (event.target instanceof HTMLInputElement && event.target.matches(SEARCH_BOX)) void drawTypeahead(event.target);
+  });
+  document.addEventListener("focusout", (event) => {
+    if (!(event.target instanceof HTMLInputElement) || !event.target.matches(SEARCH_BOX)) return;
+    typeaheadRun++;
+    focusedBox = null;
+    event.target.setAttribute("aria-expanded", "false");
+    document.getElementById("typeaheadDropdown-1")?.remove();
+  });
+
   // X's router keeps a route's state beside its key, as its history library does.
   const go = (path, replace, state) => {
     const entry = state ? { key: "mockx", state } : null;

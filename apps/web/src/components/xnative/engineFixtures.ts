@@ -987,21 +987,6 @@ export function synth(): Readonly<Record<string, Fixture>> {
     ],
   };
 
-  const query = "design system";
-  const search: Fixture = {
-    meta: meta("search", `Search "${query}": Top posts and People`, [
-      `/search?q=${encodeURIComponent(query)}&f=top`,
-      `/search?q=${encodeURIComponent(query)}&f=people`,
-    ]),
-    batches: [
-      batch("SearchTimeline", `Top:${query}`, [focal, ...forYou.slice(0, 3)], { users: PEOPLE }),
-      batch("SearchTimeline", `People:${query}`, [], {
-        users: PEOPLE,
-        people: PEOPLE.slice(0, 5).map((u) => u.userId),
-      }),
-    ],
-  };
-
   const saved = [forYou[3]!, following[4]!, focal].map((p) => ({ ...p, bookmarked: true }));
   // A Premium account's folders (X's claim for them first): one with two posts, one empty.
   const folders = [
@@ -1136,6 +1121,35 @@ export function synth(): Readonly<Record<string, Fixture>> {
       batch("ListByRestId", `list:${owned.listId}`, [], { lists: [{ ...owned, group: null }] }),
       batch("ListLatestTweetsTimeline", `list:${owned.listId}`, forYou.slice(0, 3), {
         users: PEOPLE,
+      }),
+    ],
+  };
+
+  const query = "design system";
+  const search: Fixture = {
+    meta: meta("search", `Search "${query}": Top posts, People, Media and Lists`, [
+      `/search?q=${encodeURIComponent(query)}&f=top`,
+      `/search?q=${encodeURIComponent(query)}&f=people`,
+      `/search?q=${encodeURIComponent(query)}&f=media`,
+      `/search?q=${encodeURIComponent(query)}&f=lists`,
+    ]),
+    batches: [
+      batch("SearchTimeline", `Top:${query}`, [focal, ...forYou.slice(0, 3)], { users: PEOPLE }),
+      batch("SearchTimeline", `People:${query}`, [], {
+        users: PEOPLE,
+        people: PEOPLE.slice(0, 5).map((u) => u.userId),
+      }),
+      batch(
+        "SearchTimeline",
+        `Media:${query}`,
+        [...new Map([focal, ...following, ...forYou].map((p) => [p.postId, p])).values()].filter(
+          (p) => p.hasMedia,
+        ),
+        { users: PEOPLE },
+      ),
+      // Search results name no section a List sits in.
+      batch("SearchTimeline", `Lists:${query}`, [], {
+        lists: [discover, owned].map((l) => ({ ...l, group: null })),
       }),
     ],
   };

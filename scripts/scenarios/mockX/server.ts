@@ -170,6 +170,12 @@ export async function startMockX(
       reads.push({ op: "friends/following/list", variables: { user_id: userId } });
       return json(state.knownFollowers(userId));
     }
+    // X's typeahead for its search box, which X's page asks as the user types.
+    if (url.pathname === "/i/api/1.1/search/typeahead.json" && req.method === "GET") {
+      const q = url.searchParams.get("q") ?? "";
+      reads.push({ op: "search/typeahead", variables: { q } });
+      return json(state.typeahead(q));
+    }
     const restWrite = /^\/i\/api\/1\.1\/(.+)\.json$/.exec(url.pathname);
     if (restWrite !== null && req.method === "POST")
       return json(state.write(restWrite[1]!, await readBody(req), from));
@@ -269,6 +275,9 @@ export async function startMockX(
         });
         return json({ ok: true });
       }
+      // The recent searches X keeps on the device, which its search box shows while empty.
+      case "/__mock/recent-searches":
+        return json(state.recentSearches());
       case "/__mock/presses":
         return json(state.presses);
       // X's Space controls: each press X would send to its Spaces services, then X's dock as it is.

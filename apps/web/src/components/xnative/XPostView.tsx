@@ -159,7 +159,7 @@ export function Avatar({
 
 /** One photo, video or GIF in X's grid; a video plays in Xtend's player (fullscreen, picture in picture, speed). */
 /** "0:47", X's length badge on a video. */
-const duration = (ms: number) =>
+export const duration = (ms: number) =>
   `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
 function MediaItem({

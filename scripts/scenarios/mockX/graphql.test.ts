@@ -24,6 +24,8 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
   ["/notifications/mentions"],
   ["/search?q=design%20system&src=typed_query"],
   ["/search?q=design%20system&src=typed_query&f=user"],
+  ["/search?q=design%20system&src=typed_query&f=media"],
+  ["/search?q=design%20system&src=typed_query&f=list"],
   ["/i/bookmarks"],
   ["/i/bookmarks/800000000001"],
   ["/i/bookmarks/800000000002"],
