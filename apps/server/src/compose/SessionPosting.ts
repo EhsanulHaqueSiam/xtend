@@ -20,6 +20,16 @@ import * as SettingsStore from "../settings/SettingsStore.ts";
 
 const SESSION_POSTING_OFF =
   "Session actions are off in Settings; turn them on to go through your x.com session";
+const NOT_A_CLICK =
+  "Session actions act only for your click in the app, never for the CLI, MCP or HTTP API";
+
+/**
+ * True for a call that is not the user's click in the app: the HTTP API, so the CLI, MCP and
+ * scripts. Its likes, replies, DMs and posts take the X API, and session-only actions refuse.
+ */
+export const Unattended = Context.Reference<boolean>("xtend/compose/SessionPosting/Unattended", {
+  defaultValue: () => false,
+});
 
 /** A clicked action within this gap of the last one, or over the hourly count, is refused. */
 const PACE_GAP_MS = 8_000;
@@ -95,6 +105,8 @@ const make = Effect.gen(function* () {
     isComposeError(cause) ? cause : new ComposeError({ operation, detail: cause.message });
 
   const requireEnabled = Effect.gen(function* () {
+    if (yield* Unattended)
+      return yield* new ComposeError({ operation: "sessionPost", detail: NOT_A_CLICK });
     const { sessionPostingEnabled } = yield* settings.get;
     if (!sessionPostingEnabled)
       return yield* new ComposeError({ operation: "sessionPost", detail: SESSION_POSTING_OFF });

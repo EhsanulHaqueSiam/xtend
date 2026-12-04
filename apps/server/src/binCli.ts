@@ -27,6 +27,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import packageJson from "../package.json" with { type: "json" };
 import * as Api from "./cli/api.ts";
 import * as Doctor from "./cli/doctor.ts";
+import * as Methods from "./cli/methods.ts";
 import * as Trace from "./cli/trace.ts";
 import * as TriageCli from "./cli/triage.ts";
 import { runMcpStdio } from "./cli/mcp.ts";
@@ -192,6 +193,53 @@ const agents = Command.make("agents").pipe(
   Command.withSubcommands([agentsRun]),
 );
 
+const methods = Command.make("methods", {
+  name: Argument.String("method-or-prefix").pipe(Argument.withDefault("")),
+}).pipe(
+  Command.withDescription(
+    "Every service method and what it costs; a full method name prints its payload as JSON Schema.",
+  ),
+  Command.withHandler(({ name }) =>
+    Methods.isMethod(name)
+      ? Console.log(JSON.stringify(Methods.describeMethod(name), null, 2))
+      : Effect.forEach(Methods.listMethods(name), (m) => Console.log(`${m.method}  ${m.access}`)),
+  ),
+);
+
+const decodePayload = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+const callCommand = Command.make("call", {
+  method: Argument.String("method"),
+  payload: Argument.String("payload").pipe(
+    Argument.withDescription("The payload as a JSON object; {} when left out."),
+    Argument.withDefault("{}"),
+  ),
+  yes: Flag.Boolean("yes").pipe(
+    Flag.withDescription("Run a paid method after its price was shown and agreed to."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Run any service method, as the app's click would, and print its answer as JSON. Paid methods print their price and need --yes.",
+  ),
+  Command.withHandler(({ method, payload, yes }) =>
+    decodePayload(payload).pipe(
+      Effect.mapError(
+        () => new Api.ApiError({ detail: `payload is not a JSON object: ${payload}` }),
+      ),
+      Effect.flatMap((body) => {
+        const refused = Methods.refusal(method, body, yes);
+        return refused === null
+          ? withApi(call<unknown>(method, body))
+          : new Api.ApiError({ detail: refused.replace("confirmed", "with --yes") });
+      }),
+      Effect.flatMap((answer) => Console.log(JSON.stringify(answer, null, 2))),
+    ),
+  ),
+);
+
 const mcp = Command.make("mcp").pipe(
   Command.withDescription("Serve the Model Context Protocol over stdio for agents."),
   Command.withHandler(() =>
@@ -346,6 +394,8 @@ export const cli = root.pipe(
     report,
     spend,
     agents,
+    methods,
+    callCommand,
     mcp,
     service,
     trace,
