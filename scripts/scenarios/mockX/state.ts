@@ -274,6 +274,7 @@ export function createMockState(options: MockOptions = {}) {
   const arrived: Record<Feed, Array<EnginePost>> = { forYou: [], following: [] };
   const bookmarks = fixture("Bookmarks", "bookmarks")!.posts.map((p) => p.postId);
   const presses: Array<Press> = [];
+  const mediaAlts = new Map<string, string>();
   const hiddenTrends = new Map<string, Set<string>>();
 
   const livePost = (p: EnginePost): EnginePost => ({ ...p, ...postChanges.get(p.postId) });
@@ -1268,6 +1269,7 @@ export function createMockState(options: MockOptions = {}) {
       ) ??
       s(input, "bookmark_collection_id") ??
       s((input.edit_options as Json | undefined) ?? {}, "previous_tweet_id") ??
+      s(input, "media_id") ??
       null;
     presses.push({ kind: "write", name, target: id, path });
     const tweet = s(input, "tweet_id") ?? s(input, "source_tweet_id") ?? "";
@@ -1593,6 +1595,10 @@ export function createMockState(options: MockOptions = {}) {
           },
         };
       }
+      // An image's description, by its upload's media id; X answers with nothing.
+      case "media/metadata/create":
+        mediaAlts.set(id ?? "", s((input.alt_text as Json | undefined) ?? {}, "text") ?? "");
+        return {};
       default:
         // Mutes, blocks and the rest are only logged: no screen reads them back.
         return { data: {} };
@@ -1625,6 +1631,8 @@ export function createMockState(options: MockOptions = {}) {
       fixture("ConnectTabTimeline", "connect:creators")!.people.includes(userId),
     /** Everything pressed and written, in order. */
     presses,
+    /** The images' descriptions X was sent, by media id. */
+    mediaAlts,
     /** X's Spaces: who is in them, and X's dock for the one the user is in. */
     spaces,
     /** X's settings values, by X's field names (settings.ts). */

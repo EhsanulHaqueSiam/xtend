@@ -120,7 +120,7 @@ it("keeps a post's own text around a pasted thread and moves later posts' media 
   expect(onMediaChange).toHaveBeenLastCalledWith([{ ...later, blockIndex: 2 }]);
 });
 
-it("lists a block's media, holds alt text it cannot send, and removes one", async () => {
+it("lists a block's media, edits an image's alt text, and removes one", async () => {
   const media: ReadonlyArray<DraftMedia> = [
     { id: "a", blockIndex: 0, path: "/m/cat.png", kind: "image", alt: "a cat", position: 0 },
     { id: "b", blockIndex: 0, path: "/m/clip.mp4", kind: "video", alt: "", position: 1 },
@@ -132,10 +132,11 @@ it("lists a block's media, holds alt text it cannot send, and removes one", asyn
   );
   await expect.element(screen.getByText("cat.png")).toBeVisible();
   await expect.element(screen.getByText("clip.mp4")).toBeVisible();
-  // Only images carry alt text, and the session composer cannot hand it to X yet.
+  // Only images carry alt text, which X's own image description takes when the session posts.
   expect(screen.getByLabelText("Alt text").elements()).toHaveLength(1);
-  await expect.element(screen.getByLabelText("Alt text")).toBeDisabled();
   await expect.element(screen.getByLabelText("Alt text")).toHaveValue("a cat");
+  await userEvent.type(screen.getByLabelText("Alt text"), "!");
+  expect(onChange).toHaveBeenLastCalledWith([{ ...media[0], alt: "a cat!" }, media[1]]);
   await userEvent.click(screen.getByRole("button", { name: "Remove media" }).first());
   expect(onRemove).toHaveBeenCalledWith("a");
 });

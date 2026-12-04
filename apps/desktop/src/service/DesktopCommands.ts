@@ -627,6 +627,53 @@ async function pickGif(
   });
 }
 
+/** The value of an input or textarea as the page holds it. */
+const VALUE = "function () { return this.value; }";
+
+/**
+ * Describes each attached image as X's own flow does: the image's "Edit", X's "ALT" tab, the alt
+ * typed into its Description, Save, and X's editor closed again. An empty alt is skipped.
+ */
+async function describeMedia(
+  cdp: Cdp,
+  alts: ReadonlyArray<string>,
+  deadline: number,
+  editing: (open: boolean) => void,
+): Promise<void> {
+  for (const [i, alt] of alts.entries()) {
+    if (alt === "") continue;
+    const soon = () => Math.min(Date.now() + CONTROL_TIMEOUT_MS, deadline);
+    // X draws each image's Edit once its file is in; the nth Edit is the nth file's.
+    const by = Math.min(Date.now() + COMPOSER_TIMEOUT_MS, deadline);
+    let edit: number | undefined;
+    for (;;) {
+      const edits: Array<number> = [];
+      for (const node of await query(cdp, X_COMPOSER.mediaEdit))
+        if ((await textOf(cdp, node)) === "Edit") edits.push(node);
+      edit = edits[i];
+      if (edit !== undefined) break;
+      if (Date.now() >= by) throw missing(`Edit on image ${i + 1}`);
+      await sleep(POLL_MS);
+    }
+    editing(true);
+    await click(cdp, edit);
+    const tab = await waitForText(cdp, X_COMPOSER.altTab, "ALT", soon()).catch(() => {
+      throw missing(`ALT tab for image ${i + 1}`);
+    });
+    await click(cdp, tab);
+    const box = await control(cdp, X_COMPOSER.altText, `description for image ${i + 1}`, deadline);
+    await click(cdp, box);
+    await cdp("Input.insertText", { text: alt });
+    if ((await callOn(cdp, box, VALUE)) !== alt)
+      throw new Error(`x.com's description for image ${i + 1} did not take its alt text`);
+    await click(cdp, await waitForText(cdp, X_COMPOSER.altSave, "Save", soon()));
+    await waitForGone(cdp, X_COMPOSER.altText, soon()).catch(() => {
+      throw new Error(`x.com's media editor stayed open on image ${i + 1}`);
+    });
+    editing(false);
+  }
+}
+
 // X's composer (Draft.js) reads ⌘ as the command key when its user agent says Mac, Ctrl elsewhere.
 const ON_MAC = "/Mac OS X/.test(navigator.userAgent)";
 const STYLE_KEYS = { Bold: ["b", "KeyB", 66], Italic: ["i", "KeyI", 73] } as const;
@@ -793,6 +840,8 @@ interface Touched {
   poll: boolean;
   media: boolean;
   text: boolean;
+  /** X's media editor open over the composer, mid-description. */
+  editor: boolean;
 }
 
 /**
@@ -811,6 +860,8 @@ async function takeBack(cdp: Cdp, touched: Touched, error: unknown): Promise<Not
     await click(cdp, await control(cdp, TEXTBOX, "text box"));
     await waitForGone(cdp, X_COMPOSER.replyPopover, soon());
   });
+  // Left open: its own close is unconfirmed, and a wrong press there could keep a description.
+  if (touched.editor) left.push("X's media editor");
   // So would X's GIF search, open over the composer, and X's audience card.
   await undo("X's GIF search", () => leaveGifSearch(cdp));
   await undo("an open audience card", async () => {
@@ -918,6 +969,7 @@ export async function postThroughComposer(
     poll: false,
     media: false,
     text: false,
+    editor: false,
   };
   const { replySettings, poll } = command;
   const reply =
@@ -946,6 +998,7 @@ export async function postThroughComposer(
       );
       touched.media = true;
       await cdp("DOM.setFileInputFiles", { nodeId: input, files: command.mediaPaths });
+      await describeMedia(cdp, command.alts ?? [], deadline, (open) => (touched.editor = open));
     }
     // Listening before Post; the button stays disabled while uploads run.
     const created = nextCreatedPost();
