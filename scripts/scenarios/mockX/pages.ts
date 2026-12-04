@@ -223,6 +223,15 @@ const COMMUNITY_TABS = [
  * A page's list body: its posts in X's order, with what the capture lists around them, or the
  * tiles of X's GIF search.
  */
+/** X's buttons under a thread's replies, each a cell of its own as X draws its cursors. */
+const replyButtons = (b: EngineBatch | null) =>
+  (b?.replyMore ?? [])
+    .map(
+      (m) =>
+        `<div data-testid="cellInnerDiv"><div role="button" tabindex="0" data-mock-show-replies="${esc(m.cursor)}"><span>${esc(m.label)}</span></div></div>`,
+    )
+    .join("");
+
 export const postsOf = (b: EngineBatch | null, state: MockState) =>
   b === null
     ? ""
@@ -1749,6 +1758,15 @@ export function route(
               .join("")}</div>`,
         };
       }
+      if (fourth === "hidden")
+        return {
+          title: "Hidden replies / X",
+          requests: [
+            r("ModeratedTimeline", { rootTweetId: id, count: 20, includePromotedContent: false }),
+          ],
+          render: ([b]) =>
+            `${header("Hidden replies")}<section data-list>${postsOf(b ?? null, state)}</section>`,
+        };
       if (fourth === "quotes" || fourth === "retweets" || fourth === "likes") {
         const tab = fourth;
         return {
@@ -1799,8 +1817,11 @@ export function route(
             )
             .join(
               "",
-            )}</section><div data-testid="inline_reply_offscreen">${editor(state, "Post your reply")}<button data-testid="tweetButtonInline" disabled>Reply</button></div>`;
+            )}${replyButtons(b)}</section><div data-testid="inline_reply_offscreen">${editor(state, "Post your reply")}<button data-testid="tweetButtonInline" disabled>Reply</button></div>`;
         },
+        // No scroll paging: X's buttons fetch a thread's next replies (`data-mock-show-replies`).
+        paged: 0,
+        more: (b) => postsOf(b, state) + replyButtons(b),
       };
     }
     if (second === "communities") {

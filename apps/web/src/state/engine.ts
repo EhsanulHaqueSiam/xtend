@@ -22,6 +22,7 @@ import type {
   EngineProfileSave,
   EnginePrompt,
   EngineRadarCount,
+  EngineReplyMore,
   EngineXArticle,
   EngineRadarQuery,
   EngineSpace,
@@ -96,6 +97,7 @@ type KeyedSurface =
   | `explore:${string}`
   | `search:${SearchProduct}:${string}`
   | `post:${string}`
+  | `hidden:${string}`
   | `reposters:${string}`
   | `likers:${string}`
   | `listMembers:${string}`
@@ -126,6 +128,8 @@ export type ReplySort = (typeof REPLY_SORTS)[number];
 /** @public A thread's list per reply order: X sends each order's replies afresh, in its own order. */
 export const postSurface = (postId: string, sort: ReplySort = "Relevance") =>
   sort === "Relevance" ? (`post:${postId}` as const) : (`post:${postId}:${sort}` as const);
+/** @public A post's replies its author hid, as X's Hidden replies page lists them. */
+export const hiddenSurface = (postId: string) => `hidden:${postId}` as const;
 /** @public Who reposted and who liked a post, as X's Post activity lists them. */
 export const postPeopleSurface = (kind: "reposters" | "likers", postId: string) =>
   `${kind}:${postId}` as const;
@@ -268,6 +272,7 @@ export function surfacesOf(batch: Pick<EngineBatch, "op" | "key">): ReadonlyArra
   if (op === "HomeTimeline") return [tabKey(key, "tag") ?? "forYou"];
   if (op === "HomeLatestTimeline") return ["following"];
   if (op === "Bookmarks") return ["bookmarks"];
+  if (key !== null && op === "ModeratedTimeline") return [hiddenSurface(key)];
   if (key !== null && op === "Retweeters") return [postPeopleSurface("reposters", key)];
   if (key !== null && op === "Favoriters") return [postPeopleSurface("likers", key)];
   // The capture keys a profile's people pages by the person's id.
@@ -495,6 +500,8 @@ export interface EngineState {
   readonly cursors: Readonly<
     Partial<Record<AnySurface, { readonly top: string | null; readonly bottom: string | null }>>
   >;
+  /** X's buttons under each thread's replies, as its latest page of them left them (see `mergeInto`). */
+  readonly replyMore: Readonly<Partial<Record<AnySurface, ReadonlyArray<EngineReplyMore>>>>;
   /** What X's latest GetUserClaims says the account holds (`FOLDERS_CLAIM`, `FORMAT_CLAIM`); null until (if) it says. */
   readonly claims: ReadonlySet<string> | null;
   /** The user's bookmark folders in X's order; null until X listed them, which it does for Premium. */
@@ -644,6 +651,7 @@ export const emptyEngine: EngineState = {
   radar: { list: null, queries: new Map(), limit: null, counts: new Map() },
   xArticles: { byId: new Map(), Draft: null, Published: null },
   cursors: {},
+  replyMore: {},
   claims: null,
   bookmarkFolders: null,
   spaces: new Map(),
@@ -721,6 +729,9 @@ function swapVersion(state: EngineState, oldId: string, newId: string): EngineSt
   // Its open thread, for every reply order: joined to the new version's, the old rows after it.
   let { lists, waiting, nextTop } = next;
   const cursors: { -readonly [S in AnySurface]?: EngineState["cursors"][S] } = { ...next.cursors };
+  const replyMore: { -readonly [S in AnySurface]?: EngineState["replyMore"][S] } = {
+    ...next.replyMore,
+  };
   const entries: { -readonly [S in AnySurface]?: EngineState["entries"][S] } = { ...next.entries };
   for (const sort of REPLY_SORTS) {
     const from = postSurface(oldId, sort);
@@ -733,6 +744,8 @@ function swapVersion(state: EngineState, oldId: string, newId: string): EngineSt
     nextTop = join(nextTop);
     cursors[to] ??= cursors[from];
     delete cursors[from];
+    replyMore[to] ??= replyMore[from];
+    delete replyMore[from];
     entries[to] = new Map([...(entries[from] ?? []), ...(entries[to] ?? [])]);
     delete entries[from];
   }
@@ -749,7 +762,7 @@ function swapVersion(state: EngineState, oldId: string, newId: string): EngineSt
         : out,
     waiting,
   );
-  next = { ...next, lists, waiting, nextTop, cursors, entries };
+  next = { ...next, lists, waiting, nextTop, cursors, replyMore, entries };
   return next;
 }
 
@@ -1665,6 +1678,11 @@ function mergeInto(state: EngineState, batch: EngineBatch, surface: AnySurface):
     ...state,
     entries: { ...state.entries, [surface]: entries },
     cursors,
+    // A page of newer replies on top leaves them; any other page of the thread says what X shows now.
+    replyMore:
+      batch.op !== "TweetDetail" || page === "top"
+        ? state.replyMore
+        : { ...state.replyMore, [surface]: batch.replyMore ?? [] },
     people,
     sections,
     listIds,

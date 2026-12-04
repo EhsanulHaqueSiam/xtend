@@ -4,6 +4,7 @@ import { xtendRoute } from "./RichText";
 
 it("opens x.com posts, Articles, profiles, searches, the Follow page and Communities in Xtend's own screens, and everything else outside", () => {
   expect(xtendRoute("https://x.com/rauchg/status/123?s=20")).toBe("/post/123?h=rauchg");
+  expect(xtendRoute("https://x.com/rauchg/status/123/hidden")).toBe("/post/123/hidden?h=rauchg");
   expect(xtendRoute("https://x.com/rauchg/article/124")).toBe("/article/124?h=rauchg");
   expect(xtendRoute("https://twitter.com/levelsio")).toBe("/u/levelsio");
   expect(xtendRoute("https://x.com/search?q=%23buildinpublic")).toBe("/search?q=%23buildinpublic");

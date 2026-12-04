@@ -802,7 +802,14 @@ export function synth(): Readonly<Record<string, Fixture>> {
     meta: meta("post", "A post page: the focal post with a photo and four replies", [
       `/post/${focal.postId}?h=${focal.author.handle}`,
     ]),
-    batches: [batch("TweetDetail", focal.postId, [focal, ...replies], { users: PEOPLE })],
+    // X's thread with more behind its button; one page, so no cursor to scroll for more.
+    batches: [
+      batch("TweetDetail", focal.postId, [focal, ...replies], {
+        users: PEOPLE,
+        bottom: null,
+        replyMore: [{ cursor: "show-more-replies", label: "Show more replies" }],
+      }),
+    ],
   };
 
   // An X Article: its post carries the card, X's reader page the body. Built apart from `say` so

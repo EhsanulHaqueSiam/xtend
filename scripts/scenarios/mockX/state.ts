@@ -367,12 +367,43 @@ export function createMockState(options: MockOptions = {}) {
   };
 
   const replies = focal.posts.slice(1);
-  const threadOf = (id: string, mode: string | undefined): EngineBatch | null => {
+  /** The fixture's thread's replies behind X's buttons, which no other page lists. */
+  const behind = (n: number, text: string) => ({
+    ...replies[n % replies.length]!,
+    postId: String(720_000_000_000 + n),
+    text,
+  });
+  const showMore = [
+    behind(0, "Late to this, but the token docs alone are worth it."),
+    behind(1, "Does it ship with a Figma kit too?"),
+  ];
+  const spam = [behind(2, "Earn $500 a day from home, link in bio")];
+  /** The page each of X's buttons under the fixture's thread fetches, by its cursor. */
+  const buttonPages: Readonly<Record<string, EngineBatch>> = {
+    [focal.replyMore![0]!.cursor]: {
+      ...page("TweetDetail", focal.key, showMore),
+      replyMore: [{ cursor: "show-probable-spam", label: "Show probable spam" }],
+    },
+    "show-probable-spam": { ...page("TweetDetail", focal.key, spam), replyMore: [] },
+  };
+  /** The replies a post's author hid: two under the fixture's thread, none elsewhere. */
+  const hiddenOf = (id: string) =>
+    page(
+      "ModeratedTimeline",
+      id,
+      id === focal.key ? [behind(3, "This is just a copy of my repo."), behind(4, "ratio")] : [],
+      { top: null },
+    );
+  const threadOf = (id: string, mode: string | undefined, cursor?: string): EngineBatch | null => {
     const p = post(id);
     if (p === undefined) return null;
     const k = mode === undefined || mode === "Relevance" ? id : `${id}:${mode}`;
     if (id === focal.key) {
-      if (k === id) return live(focal);
+      if (k === id) {
+        if (cursor === undefined) return live(focal);
+        const more = buttonPages[cursor];
+        return more === undefined ? null : { ...more, cursor };
+      }
       const sorted = replies
         .map(livePost)
         .toSorted((a, b) =>
@@ -385,7 +416,7 @@ export function createMockState(options: MockOptions = {}) {
         key: k,
         posts: [livePost(focal.posts[0]!), ...sorted],
         top: `top-TweetDetail-${k}`,
-        bottom: `bottom-TweetDetail-${k}`,
+        replyMore: [],
         order: [id, ...sorted.map((r) => r.postId)],
       };
     }
@@ -756,7 +787,9 @@ export function createMockState(options: MockOptions = {}) {
         return b === null ? null : { ...b, cursor: cursor || null };
       }
       case "TweetDetail":
-        return threadOf(s(variables, "focalTweetId") ?? "", s(variables, "rankingMode"));
+        return threadOf(s(variables, "focalTweetId") ?? "", s(variables, "rankingMode"), cursor);
+      case "ModeratedTimeline":
+        return hiddenOf(s(variables, "rootTweetId") ?? "");
       // X's Space analytics: only the account's own, and only its first page here.
       case "spacesOverviewProviderQuery":
         return fixture(op, "spaces") ?? null;

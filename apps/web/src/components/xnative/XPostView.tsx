@@ -659,31 +659,40 @@ export function XPostView({
   };
   /**
    * X's own row for the user's click; X's dialogs (Report, Block, Send via Chat) show over the main
-   * area. Post activity and Post analytics, X's own pages, are Xtend's native screens of them.
+   * area. Post activity, Post analytics and Hidden replies, X's own pages, are Xtend's native screens of them.
    */
   const pressX = (label: string, menu: XPostMenu = "more") =>
-    label === "View post activity"
+    label === "View hidden replies"
       ? void navigate({
-          to: "/post/$id/activity",
+          to: "/post/$id/hidden",
           params: { id: post.postId },
-          search: { h: post.author.handle, tab: "quotes" },
+          search: { h: post.author.handle },
         })
-      : label === "View post analytics"
-        ? openAnalytics()
-        : searchInCommunity(label)
-          ? undefined
-          : pressRow(async () => {
-              // X's own "Follow @handle" / "Unfollow @handle" row for this author: what X's menu says
-              // afterwards holds like a Follow button's press.
-              const follow = /^(?:Follow|Unfollow) @(\w{1,15})$/.exec(label);
-              if (follow === null || follow[1]!.toLowerCase() !== post.author.handle.toLowerCase())
-                return xPostMenuPress(xPost, label, setOver, menu);
-              const pressed = await xPostFollowPress(xPost, label, setOver);
-              const following = pressed?.following ?? null;
-              if (following !== null)
-                setEngine(updateEngine((s) => askFollow(s, post.author.userId, following)));
-              return pressed?.outcome ?? null;
-            });
+      : label === "View post activity"
+        ? void navigate({
+            to: "/post/$id/activity",
+            params: { id: post.postId },
+            search: { h: post.author.handle, tab: "quotes" },
+          })
+        : label === "View post analytics"
+          ? openAnalytics()
+          : searchInCommunity(label)
+            ? undefined
+            : pressRow(async () => {
+                // X's own "Follow @handle" / "Unfollow @handle" row for this author: what X's menu says
+                // afterwards holds like a Follow button's press.
+                const follow = /^(?:Follow|Unfollow) @(\w{1,15})$/.exec(label);
+                if (
+                  follow === null ||
+                  follow[1]!.toLowerCase() !== post.author.handle.toLowerCase()
+                )
+                  return xPostMenuPress(xPost, label, setOver, menu);
+                const pressed = await xPostFollowPress(xPost, label, setOver);
+                const following = pressed?.following ?? null;
+                if (following !== null)
+                  setEngine(updateEngine((s) => askFollow(s, post.author.userId, following)));
+                return pressed?.outcome ?? null;
+              });
 
   const name = (
     <span className="flex min-w-0 items-center gap-1">

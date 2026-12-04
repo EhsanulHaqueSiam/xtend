@@ -616,6 +616,16 @@ const SCRIPT = String.raw`
     // Menus and dialogs handle their own clicks; the path is taken at dispatch, so a close button
     // that removed its layer still counts as inside it.
     if (!target || event.composedPath().includes(layers)) return;
+    // X's buttons under a thread's replies: the cell goes, X's page of replies and its next button come.
+    const showReplies = target.closest("[data-mock-show-replies]");
+    if (showReplies) {
+      const entry = shown;
+      const cursor = showReplies.dataset.mockShowReplies;
+      log("show-replies", cursor);
+      showReplies.closest('[data-testid="cellInnerDiv"]').remove();
+      void load(entry.path, cursor).then((view) => entry.el.querySelector("[data-list]")?.append(...fragment(view.html).childNodes));
+      return;
+    }
     const el = target.closest("[data-testid], [data-menu], [data-home-tab], [data-vote], [data-bell], [data-subscribe], [data-community-join], [data-community-pin], [data-href], a[href], [data-toggle-translation]");
     if (!el) return;
     const testid = el.dataset.testid ?? "";
