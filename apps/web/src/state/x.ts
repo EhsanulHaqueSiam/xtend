@@ -8,6 +8,8 @@ import {
 } from "@xtend/contracts";
 import * as Atom from "effect/reactivity/Atom";
 
+import type { FollowingSort } from "./engine";
+
 /**
  * The x.com webview: one element for the life of the window, so the user's
  * session, scroll and media never reload when Xtend moves it between the main
@@ -2143,6 +2145,31 @@ const sortMenuAt = (postId: string, labels: ReadonlyArray<string>): MenuAt => ({
   root: "sortAt",
   trigger: 'button[aria-haspopup="menu"]',
 });
+
+/** X's arrow beside Home's open Following tab, once X drew the tab. */
+const followingSortAt: MenuAt = {
+  find: () => `
+    let followingAt = null;
+    for (let i = 0; i < 50 && location.pathname === "/home" && !followingAt; i++) {
+      followingAt = [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].find((t) => t.textContent.trim() === "Following")?.parentElement ?? null;
+      if (!followingAt) await new Promise((r) => setTimeout(r, 100));
+    }`,
+  root: "followingAt",
+  trigger: '[aria-haspopup="menu"]',
+};
+
+/**
+ * Sorts Home's Following for the user's pick through X's own menu, the arrow beside the open tab;
+ * X fetches Following in that order. False when Following is not open on X's Home.
+ */
+export const xPickFollowingSort = (sort: FollowingSort) =>
+  xMenuRun(`
+    ${openMenu(followingSortAt)}
+    const item = items.find((i) => i.textContent.trim() === ${JSON.stringify(sort)});
+    if (!item || menuFor(trigger) !== opened) return (closeMenu(), false);
+    item.click();
+    return true;
+  `).then((done) => done === true);
 
 /**
  * Sorts a thread's replies for the user's pick by pressing X's own row `pick.label` under the post,

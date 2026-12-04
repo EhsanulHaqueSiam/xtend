@@ -751,6 +751,13 @@ export function createMockState(options: MockOptions = {}) {
         const tag = s(variables, "tag");
         if (tag !== undefined) return page(op, `tag:${tag}`, tag === PINNED_TAG ? pinnedTopic : []);
         const feed: Feed = op === "HomeTimeline" ? "forYou" : "following";
+        // Following sorted Popular (X's sort menu): its first page by likes, in one page.
+        if (variables.enableRanking === true) {
+          if (cursor) return null;
+          const b = feedFirst("following");
+          const likes = (id: string) => b.posts.find((p) => p.postId === id)?.metrics.likes ?? 0;
+          return { ...b, order: b.order.toSorted((x, y) => likes(y) - likes(x)), bottom: null };
+        }
         const n = pageOf(feed === "forYou" ? forYou : following, cursor);
         const b = n === null ? null : n === 1 ? feedFirst(feed) : feedPage(feed, n);
         return b === null ? null : { ...b, cursor: cursor || null };

@@ -51,12 +51,18 @@ const shortDate = (iso: string) =>
 /** A row of tabs as X draws them: links, or Home's buttons that switch its timeline. */
 const tabs = (
   label: string,
-  items: ReadonlyArray<{ label: string; href?: string; tab?: string; on: boolean }>,
+  items: ReadonlyArray<{
+    label: string;
+    href?: string;
+    tab?: string;
+    on: boolean;
+    menu?: string | undefined;
+  }>,
 ) =>
   `<nav role="tablist" aria-label="${esc(label)}" class="tabs">${items
     .map(
       (t) =>
-        `<${t.href === undefined ? "div" : `a href="${esc(t.href)}"`} role="tab" aria-selected="${t.on}" ${t.tab === undefined ? "" : `data-home-tab="${esc(t.tab)}"`} tabindex="0"><span>${esc(t.label)}</span></${t.href === undefined ? "div" : "a"}>`,
+        `<${t.href === undefined ? "div" : `a href="${esc(t.href)}"`} role="tab" aria-selected="${t.on}" ${t.tab === undefined ? "" : `data-home-tab="${esc(t.tab)}"`} tabindex="0"><span>${esc(t.label)}</span>${t.menu ?? ""}</${t.href === undefined ? "div" : "a"}>`,
     )
     .join("")}</nav>`;
 
@@ -535,12 +541,16 @@ export function route(
     return { title: page.title, requests: [], render: () => page.html };
   }
   if (url.pathname === "/home") {
+    // Following's sort rides on its tab (client.ts): X keeps it, Recent until the user picks.
+    const popular = homeTab === "following:popular";
+    const open = popular ? "following" : homeTab;
     const feed =
-      homeTab === "following"
+      open === "following"
         ? r("HomeLatestTimeline", {
             count: 20,
             includePromotedContent: true,
             latestControlAvailable: true,
+            enableRanking: popular,
           })
         : homeTab.startsWith("tag:")
           ? r("HomeTimeline", { count: 20, tag: homeTab.slice(4) })
@@ -571,7 +581,15 @@ export function route(
       render: ([, b]) =>
         `${tabs(
           "Home timeline",
-          all.map((t) => ({ ...t, on: t.tab === homeTab })),
+          all.map((t) => ({
+            ...t,
+            on: t.tab === open,
+            // X's arrow after the open Following tab's name opens its sort menu.
+            menu:
+              t.tab === open && open === "following"
+                ? `<button aria-haspopup="menu" aria-expanded="false" aria-label="Sort Following" data-menu="following"></button>`
+                : undefined,
+          })),
         )}
         <div class="composer">${editor(state, "What's happening?")}${toolBar('<button data-testid="tweetButtonInline" disabled>Post</button>')}</div>
         <section data-list>${postsOf(b ?? null, state)}</section>`,

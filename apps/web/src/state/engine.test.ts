@@ -152,6 +152,18 @@ it("keeps X's order, leaves quoted posts out of the list, and holds newer posts 
   state = showWaiting(state, "following");
   expect(state.lists.following).toEqual(["3", "2", "1", "0"]);
 
+  // Following sorted Popular is its own list, and the sort X shows now.
+  expect(state.followingSort).toBe("Recent");
+  state = mergeBatch(
+    state,
+    batch("HomeLatestTimeline", [post("1", "2026-10-31T01:00:00Z")], { key: "popular" }),
+  );
+  expect([state.followingSort, state.lists["following:popular"], state.lists.following]).toEqual([
+    "Popular",
+    ["1"],
+    ["3", "2", "1", "0"],
+  ]);
+
   // An operation no screen draws only feeds the store.
   state = mergeBatch(state, batch("UserFollowers", [post("7", "2026-10-29T00:00:00Z")]));
   expect(state.posts.has("7")).toBe(true);
