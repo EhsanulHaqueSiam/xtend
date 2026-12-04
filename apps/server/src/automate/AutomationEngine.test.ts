@@ -303,6 +303,16 @@ describe("AutomationEngine", () => {
       expect(runs.map((r) => r.subjectId)).toEqual(["fresh"]);
       expect(liked).toEqual(["fresh"]);
       expect(runs[0]?.xId).toBe("fresh");
+
+      const shared = post("shared", HOUR, 10);
+      fake.timelineExtra = [{ ...shared, metrics: { ...shared.metrics, reposts: 5 } }];
+      const byReposts = yield* rules.upsert(
+        likeRule({
+          name: "reposts",
+          trigger: { kind: "post_crosses_threshold", metric: "reposts", threshold: 3 },
+        }),
+      );
+      expect((yield* engine.runRule(byReposts.id)).map((r) => r.subjectId)).toEqual(["shared"]);
     }).pipe(Effect.provide(layerTest)),
   );
 
