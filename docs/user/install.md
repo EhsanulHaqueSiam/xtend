@@ -48,9 +48,13 @@ clock. With the app open, the app runs the service. To keep them firing with the
 xtend service install
 ```
 
-This writes a launchd agent on macOS that starts the service at login and restarts it if it
-stops. `xtend service status` shows whether it is loaded; `xtend service uninstall` removes it.
-Settings, Service, shows which one is running the service: the app, launchd, or a remote
-machine.
+This starts the service at login and restarts it if it stops: a launchd agent on macOS, a
+systemd user unit on Linux, a scheduled task on Windows. `xtend service status` shows which one
+and whether it is loaded; `xtend service uninstall` removes it. Settings, Service, shows what is
+running the service: the app, the OS service, or a remote machine.
+
+On Linux, install from the CLI package (`xtend-cli-*.tgz`), not the AppImage: the AppImage's
+files move every time it starts. A systemd user unit stops when you log out unless you run
+`loginctl enable-linger` once.
 
 See [Remote service](./remote-service.md) to run the service on another machine.

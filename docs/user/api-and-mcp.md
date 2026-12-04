@@ -17,7 +17,7 @@ xtend report <handle>      the stored score report as JSON
 xtend spend                this month's spend against the budget
 xtend agents run <name>    run a Leads agent by name (paid)
 xtend mcp                  serve MCP over stdio
-xtend service install      keep the service running with the app closed (macOS launchd)
+xtend service install      keep the service running with the app closed (launchd, systemd or a Windows task)
 xtend service uninstall
 xtend service status
 xtend triage               a scrubbed folder for a coding agent to investigate a problem

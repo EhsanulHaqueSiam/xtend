@@ -112,5 +112,5 @@ how old it is before offering a paid refresh.
 ## When it fails
 
 `xtend doctor` checks the base dir, database, service, trace file, treg token (set or not, never
-the value) and launchd, read-only. `xtend trace --since 1h` summarizes recent failures. For a bug,
+the value) and the OS service, read-only. `xtend trace --since 1h` summarizes recent failures. For a bug,
 `xtend triage` writes a scrubbed folder for a coding agent. None of them spend.

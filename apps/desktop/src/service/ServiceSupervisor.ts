@@ -3,13 +3,13 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { osServiceQuery } from "@xtend/contracts";
 import { app } from "electron";
 
 import { decide, nextRestart, type ServiceMode } from "./supervision.ts";
 
 const HEALTH_TIMEOUT_MS = 1_500;
 const START_TIMEOUT_MS = 30_000;
-const LAUNCHD_LABEL = "com.xtend.service";
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
 export interface SupervisorOptions {
@@ -39,12 +39,14 @@ const healthy = async (serviceUrl: string): Promise<boolean> => {
   }
 };
 
-const launchdLoaded = () =>
-  process.platform === "darwin" &&
-  NodeChildProcess.spawnSync("launchctl", [
-    "print",
-    `gui/${NodeOS.userInfo().uid}/${LAUNCHD_LABEL}`,
-  ]).status === 0;
+/** The supervisor `xtend service install` registered the service with, if it did. */
+const osServiceLoaded = () => {
+  const query = osServiceQuery(process.platform, NodeOS.userInfo().uid);
+  return query !== undefined &&
+    NodeChildProcess.spawnSync(query.command, query.args, { windowsHide: true }).status === 0
+    ? query.supervisor
+    : undefined;
+};
 
 /** The service entry: the bundle next to the app's resources, or the source tree in dev. */
 const serviceEntry = () =>
@@ -63,7 +65,7 @@ async function waitForHealth(serviceUrl: string, deadline: number): Promise<bool
 
 /**
  * Makes sure a service answers on the configured URL before the window opens:
- * a remote URL is only probed, a launchd agent is waited for, and otherwise the
+ * a remote URL is only probed, an OS service is waited for, and otherwise the
  * service runs as a child of this process, restarted with backoff until quit.
  */
 export async function superviseService(options: SupervisorOptions): Promise<Supervision> {
@@ -72,7 +74,7 @@ export async function superviseService(options: SupervisorOptions): Promise<Supe
     remote: options.remote,
     reachable: await healthy(options.serviceUrl),
     loopback: LOCAL_HOSTS.has(url.hostname),
-    launchdLoaded: launchdLoaded(),
+    osService: osServiceLoaded(),
   };
   const decision = decide(probe);
   options.log("service probe", { ...probe, ...decision });

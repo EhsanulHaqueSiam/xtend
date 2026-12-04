@@ -33,7 +33,7 @@ import { runMcpStdio } from "./cli/mcp.ts";
 import { loginPath } from "./ai/loginPath.ts";
 import * as ServerConfig from "./config.ts";
 import { runServer } from "./server.ts";
-import * as Launchd from "./service/launchd.ts";
+import * as OsService from "./service/osService.ts";
 import * as Triage from "./triage/Triage.ts";
 import { RATE_CARD } from "./x/XClient.ts";
 
@@ -209,35 +209,47 @@ const mcp = Command.make("mcp").pipe(
 
 const serviceInstall = Command.make("install").pipe(
   Command.withDescription(
-    "Install a launchd agent that keeps the service running with the app closed.",
+    "Keep the service running with the app closed: a launchd agent on macOS, a systemd user unit on Linux, a scheduled task on Windows.",
   ),
   Command.withHandler(() =>
     Effect.gen(function* () {
       const flags = yield* root;
       const config = yield* resolveConfig(flags);
-      const file = Launchd.install({
+      const installed = yield* OsService.install({
         baseDir: config.baseDir,
         port: config.port,
         host: Option.getOrUndefined(flags.host),
         allowedOrigins: config.allowedOrigins,
       });
-      yield* Console.log(`installed ${file}`);
+      yield* Console.log(`installed ${installed}`);
     }),
   ),
 );
 const serviceUninstall = Command.make("uninstall").pipe(
-  Command.withDescription("Stop and remove the launchd agent."),
-  Command.withHandler(() => Console.log(Launchd.uninstall() ? "removed" : "nothing installed")),
+  Command.withDescription("Stop and remove what `service install` installed."),
+  Command.withHandler(() =>
+    OsService.uninstall().pipe(
+      Effect.flatMap((existed) => Console.log(existed ? "removed" : "nothing installed")),
+    ),
+  ),
 );
 const serviceStatus = Command.make("status").pipe(
-  Command.withDescription("Whether the launchd agent is installed and loaded."),
+  Command.withDescription(
+    "Which OS supervisor runs the service, and whether it is installed and loaded.",
+  ),
   Command.withHandler(() => {
-    const s = Launchd.status();
-    return Console.log(`installed: ${s.installed}\nloaded: ${s.loaded}`);
+    const s = OsService.status();
+    return Console.log(
+      s === undefined
+        ? `no service supervisor for ${process.platform}`
+        : `mechanism: ${s.mechanism}\ninstalled: ${s.installed}\nloaded: ${s.loaded}`,
+    );
   }),
 );
 const service = Command.make("service").pipe(
-  Command.withDescription("launchd supervision of the service."),
+  Command.withDescription(
+    "Run the service under the OS supervisor (launchd, systemd or Task Scheduler).",
+  ),
   Command.withSubcommands([serviceInstall, serviceUninstall, serviceStatus]),
 );
 
@@ -265,7 +277,7 @@ const trace = Command.make("trace", {
 
 const doctor = Command.make("doctor").pipe(
   Command.withDescription(
-    "Check the base dir, database, service, trace file, treg token, assist CLI and launchd. Read-only.",
+    "Check the base dir, database, service, trace file, treg token, assist CLI and OS service. Read-only.",
   ),
   Command.withHandler(() =>
     Effect.gen(function* () {
@@ -276,7 +288,7 @@ const doctor = Command.make("doctor").pipe(
         serviceUrl: process.env.XTEND_SERVICE_URL ?? `http://127.0.0.1:${config.port}`,
         version: config.version,
         pathEnv: yield* loginPath,
-        launchd: process.platform === "darwin" ? Launchd.status() : undefined,
+        osService: OsService.status(),
         homeDir: process.env.HOME ?? process.env.USERPROFILE ?? ".",
       }).pipe(Effect.provide(NodeHttpClient.layerNodeHttp));
       yield* Console.log(Doctor.formatChecks(checks));
@@ -311,7 +323,7 @@ const triage = Command.make("triage", {
 
 /**
  * A desktop's child stops with the desktop. An Electron that crashed sends no SIGTERM, but the OS
- * closes its end of the child's stdin pipe. launchd and a shell give stdin no such meaning, so
+ * closes its end of the child's stdin pipe. An OS supervisor and a shell give stdin no such meaning, so
  * only a child watches it.
  */
 export const stopWithDesktop =
