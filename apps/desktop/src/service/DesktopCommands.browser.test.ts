@@ -2,7 +2,7 @@ import type { DesktopCommand } from "@xtend/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers } from "../testing/fakeTimers.ts";
-import { editCreates, editThroughComposer, postThroughComposer } from "./DesktopCommands.ts";
+import { createRequests, editThroughComposer, postThroughComposer } from "./DesktopCommands.ts";
 
 // Deadlines count from this fixed instant on the faked clock.
 const T0 = Date.parse("2026-11-02T12:00:00.000Z");
@@ -409,13 +409,30 @@ const run = async (
   const start = location.href;
   const log: Array<string> = [];
   fakeX(markup, log, options);
+  // X's create for the press of Post, as the capture hands it over, then X's answer.
+  const creates = createRequests();
+  const press = (event: Event) => {
+    if (!(event.target as HTMLElement).closest('[data-testid="tweetButton"]')) return;
+    const reply =
+      command.replyToPostId === undefined
+        ? undefined
+        : { in_reply_to_tweet_id: command.replyToPostId };
+    creates.request(
+      "r1",
+      Promise.resolve(JSON.stringify({ variables: { tweet_text: command.text, reply } })),
+    );
+    void Promise.resolve().then(() => creates.answered("r1", "777"));
+  };
+  document.body.addEventListener("click", press);
   const posting = postThroughComposer(
     { loadURL: async () => {} },
     domCdp(log),
     command,
-    async () => "777",
+    creates,
     T0 + 60_000,
-  ).catch((error: unknown) => error);
+  )
+    .catch((error: unknown) => error)
+    .finally(() => document.body.removeEventListener("click", press));
   await vi.runAllTimersAsync();
   const path = location.pathname;
   history.replaceState(null, "", start);
@@ -751,7 +768,11 @@ interface EditPage {
  * row opens X's composer on /compose/post, the post's id in the route's state as X's history keeps
  * it, with the post's text. Update sends at once, or after X's confirm on the last edit.
  */
-function fakeEditPage(log: Array<string>, creates: ReturnType<typeof editCreates>, page: EditPage) {
+function fakeEditPage(
+  log: Array<string>,
+  creates: ReturnType<typeof createRequests>,
+  page: EditPage,
+) {
   // The post's page fresh from its load: no menu hold left by an earlier edit.
   Reflect.deleteProperty(window, "__xtendMenuQueue");
   history.replaceState(null, "", "/you/status/701");
@@ -834,7 +855,7 @@ const edit = async (
   const start = location.href;
   const log: Array<string> = [];
   const loads: Array<string> = [];
-  const creates = editCreates();
+  const creates = createRequests();
   fakeEditPage(log, creates, page);
   const editing = editThroughComposer(
     { loadURL: async (url: string) => void loads.push(url) },
