@@ -835,3 +835,26 @@ it("lands where it was left on a list opened again in the same screen, as Back t
   await screen.rerender(list("following"));
   await expect.poll(() => scroller.scrollTop).toBe(left);
 });
+
+it("says when X rate-limits the account and when lists load more, and stops saying it once that passes", async () => {
+  const bridge = installFakeBridge();
+  await using screen = await render(
+    <div style={{ height: 800, display: "flex" }}>
+      <EngineSync />
+      <Timeline surface="following" header={null} empty="Loading" onReopen={() => {}} />
+    </div>,
+    { service: {} },
+  );
+  // Far off and long past, so the test reads no clock.
+  const until = new Date("2999-01-01T10:07:00.000Z");
+  bridge.emitEngine({ ...batch("HomeLatestTimeline", []), rateLimitedUntil: until.toISOString() });
+  const at = until.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent(`X is limiting this account's requests. Lists load more after ${at}.`);
+  bridge.emitEngine({
+    ...batch("HomeLatestTimeline", []),
+    rateLimitedUntil: "2000-01-01T00:00:00.000Z",
+  });
+  await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
+});

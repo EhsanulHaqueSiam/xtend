@@ -18,6 +18,7 @@ import {
   isKnownFollowersUrl,
   isProfileSaveUrl,
   isSpaceCaptionsUrl,
+  rateLimitBatch,
   renderEngineBatch,
   renderKnownFollowers,
   renderProfileSave,
@@ -176,6 +177,11 @@ export function attachSessionCapture(
       }
       // The rest of X's Grok traffic is the user's chats too, and no screen reads it.
       if (isGrokUrl(url) && !GROK_OPS.has(grokOp(url) ?? "")) return;
+      if (response?.status === 429 && isGraphqlUrl(url)) {
+        const op = new URL(url).pathname.split("/").at(-1) ?? "";
+        options.onRender?.(rateLimitBatch(op, isRecord(response.headers) ? response.headers : {}));
+        return;
+      }
       const mime = typeof response?.mimeType === "string" ? response.mimeType : "";
       // GraphQL, and X's REST answers the screens use: its count of followers you know, the
       // user's profile as X's own Edit profile saved it, and a Space recording's chat (captions,
