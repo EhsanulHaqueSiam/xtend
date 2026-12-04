@@ -43,7 +43,7 @@ function HomeScreen() {
         tab.label,
         xShows("/home") && received.current
           ? undefined
-          : (xShows("/home") ? xNavigate : xGo)("https://x.com/home"),
+          : (xShows("/home") ? xNavigate : xGo)("https://x.com/home", signal),
         signal,
       ),
     [tab.label],
