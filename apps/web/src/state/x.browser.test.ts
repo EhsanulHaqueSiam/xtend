@@ -1096,6 +1096,33 @@ it("stops a scroll for more when a newer one starts on its page, putting X's pag
   }
 });
 
+it("holds X's scroll through a trend's menu, so a scroll for more never takes the trend's cell away mid-read", async () => {
+  using _clock = fakeTimers();
+  const start = location.pathname + location.search;
+  history.replaceState(null, "", "/explore");
+  document.body.innerHTML = `<div style="height:5000px"><div data-testid="trend"><div style="font-weight:700"><span>T1</span></div><button data-testid="caret" aria-haspopup="menu" aria-expanded="false"></button></div><article><a href="/theo/status/42"><time></time></a></article></div>`;
+  const caret = document.querySelector('[data-testid="caret"]')!;
+  // X draws the menu a moment after the press.
+  caret.addEventListener("click", () =>
+    setTimeout(() => drawMenu(caret, { "Not interested in this": () => {} }), 250),
+  );
+  inThisPage();
+  // X's page at its end: X virtualizes the trend's cell away.
+  using _scrolls = scrollsTo(1, () => document.querySelector('[data-testid="trend"]')?.remove());
+  using _back = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+  try {
+    const reading = xTrendMenu("T1");
+    await vi.advanceTimersByTimeAsync(0);
+    const paging = xScrollMore();
+    await vi.runAllTimersAsync();
+    expect(await reading).toEqual(["Not interested in this"]);
+    await paging;
+  } finally {
+    history.replaceState(null, "", start);
+    registerXWebview(null);
+  }
+});
+
 it("waits out a trend lookup before a stopped scroll for more puts X's page back, and only then lets the newer one start", async () => {
   using _clock = fakeTimers();
   const start = location.pathname + location.search;
