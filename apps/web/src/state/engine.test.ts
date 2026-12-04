@@ -1669,3 +1669,18 @@ it("swaps a version in without a phantom pill, merges both threads, and puts a r
   expect(at(state.lists, postSurface("703"))).toEqual(["703", "950", "900", "600"]);
   expect(state.posts.get("703")?.metrics.replies).toBe(1);
 });
+
+it("holds X's rate limit apart from the lists, so they keep what X sent before it", () => {
+  const listed = mergeBatch(
+    emptyEngine,
+    batch("HomeTimeline", [post("1", "2026-10-29T00:00:00Z")]),
+  );
+  const limited = mergeBatch(
+    listed,
+    batch("HomeTimeline", [], { rateLimitedUntil: "2026-12-04T10:07:00.000Z" }),
+  );
+  expect([limited.rateLimitedUntil, limited.lists]).toEqual([
+    "2026-12-04T10:07:00.000Z",
+    listed.lists,
+  ]);
+});
