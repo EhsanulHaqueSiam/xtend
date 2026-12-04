@@ -37,18 +37,27 @@ function HomeScreen() {
   useEffect(() => {
     received.current = has;
   }, [has]);
-  const open = useCallback(() => {
-    if (xShows("/home") && received.current) void xPickHomeTab(tab.label);
-    else
-      void (xShows("/home") ? xNavigate : xGo)("https://x.com/home").then(() =>
-        xPickHomeTab(tab.label),
-      );
-  }, [tab.label]);
+  const open = useCallback(
+    (signal?: AbortSignal) =>
+      void xPickHomeTab(
+        tab.label,
+        xShows("/home") && received.current
+          ? undefined
+          : (xShows("/home") ? xNavigate : xGo)("https://x.com/home"),
+        signal,
+      ),
+    [tab.label],
+  );
   // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- moves the engine (the session view) to this screen's X page while it is open.
-  useEffect(open, [open]);
+  useEffect(() => {
+    // A feed left before X's Home loaded never picks its tab after the newer one.
+    const left = new AbortController();
+    open(left.signal);
+    return () => left.abort();
+  }, [open]);
   // ⌘R: X's Home in full, as reloading x.com does, then this tab again.
   const reload = useCallback(
-    () => void xNavigate("https://x.com/home").then(() => xPickHomeTab(tab.label)),
+    () => void xPickHomeTab(tab.label, xNavigate("https://x.com/home")),
     [tab.label],
   );
   // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- listens for the window losing and regaining focus while Home shows.
@@ -87,7 +96,7 @@ function HomeScreen() {
       top={<HomeComposer />}
       keepPlace
       empty="Loading your timeline from X."
-      onReopen={open}
+      onReopen={() => open()}
       onRefresh={reload}
     />
   );

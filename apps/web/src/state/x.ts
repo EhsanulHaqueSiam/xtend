@@ -301,25 +301,40 @@ export const xScrollMore = (signal: AbortSignal = new AbortController().signal) 
     signal,
   );
 
+/** Tab picks made, so only the newest one clicks; mirrored in X's page as `__xtendTabPick`. */
+let tabPicks = 0;
+
 /**
- * Picks a tab on X's page (Home's "Following", a Community's "Latest") once X has drawn it, only
- * while the engine is still on the page it was asked on or under it (Explore's /explore/tabs/...):
- * a profile's people pages have a Following tab of their own.
+ * Picks tab `label` once `loaded` settles and X drew it, only on the page it was asked on or under
+ * it: a profile's people pages have a Following tab of their own. Only the newest pick clicks; an
+ * older one whose load lands last gives up, as does one whose screen was left (`signal`).
  */
-export const xPickHomeTab = (label: string) =>
-  xRun(`new Promise((done) => {
+export const xPickHomeTab = async (
+  label: string,
+  loaded?: Promise<unknown>,
+  signal?: AbortSignal,
+) => {
+  const pick = ++tabPicks;
+  await loaded;
+  if (pick !== tabPicks || signal?.aborted === true) return false;
+  return (
+    (await xRun(`new Promise((done) => {
+    window.__xtendTabPick = ${pick};
     const page = location.pathname;
     let tries = 0;
     const timer = setInterval(() => {
+      const mine = window.__xtendTabPick === ${pick};
       const here = location.pathname === page || location.pathname.startsWith(page + "/");
-      const tab = here ? [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent.trim() === ${JSON.stringify(label)}) : undefined;
-      if (tab !== undefined || !here || ++tries > 40) {
+      const tab = here && mine ? [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent.trim() === ${JSON.stringify(label)}) : undefined;
+      if (tab !== undefined || !here || !mine || ++tries > 40) {
         clearInterval(timer);
         if (tab !== undefined && tab.getAttribute("aria-selected") !== "true") tab.click();
         done(tab !== undefined);
       }
     }, 150);
-  })`);
+  })`)) === true
+  );
+};
 
 /**
  * Picks X's tab `label` (Top, Latest) on Community `communityId`'s search for `query`, once
