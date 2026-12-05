@@ -13,6 +13,7 @@ import {
   isTextBlock,
   joinInline,
   MEDIA_MAX_BYTES,
+  mediaCostUsd,
   parseArticle,
   readInline,
   type ReplySettings,
@@ -66,7 +67,7 @@ import {
   publishArticleAtom,
   updateDraftAtom,
 } from "../../state/compose";
-import { useQuoteLabel } from "../../state/costs";
+import { useQuoteLabel, useRates } from "../../state/costs";
 import { queueAtom, scheduleAtom, unscheduleAtom } from "../../state/plan";
 import { settingsAtom, useSessionLane } from "../../state/settings";
 import { failText } from "../compose/AssistPanel";
@@ -302,6 +303,7 @@ function Editor({
   const unschedule = useAtomSet(unscheduleAtom, { mode: "promiseExit" });
   const assist = useAtomSet(assistArticleAtom, { mode: "promiseExit" });
   const quote = AsyncResult.getOrElse(useAtomValue(composeQuoteAtom), () => null);
+  const rates = useRates();
   const context = AsyncResult.getOrElse(useAtomValue(composeContextAtom), () => null);
   const settings = AsyncResult.getOrElse(useAtomValue(settingsAtom), () => null);
   const sessionLane = useSessionLane();
@@ -702,7 +704,11 @@ function Editor({
   const inlineMedia = blocks.some((b) => b.kind === "media" || b.kind === "gif");
   const mediaCount =
     media.filter((m) => m.blockIndex > 0).length + blocks.filter((b) => b.kind === "gif").length;
-  const apiUsd = quote === null ? null : quote.articleUsd * 2;
+  // X's draft and publish requests, and the cover's upload.
+  const apiUsd =
+    quote === null || rates === null
+      ? null
+      : quote.articleUsd * 2 + (cover === undefined ? 0 : mediaCostUsd(rates, cover));
   // Why X's own editor cannot take it now; then the X API at its price is the way out instead.
   const laneBlock = !isElectron
     ? "Publish now needs X's editor, which runs in the desktop app"
@@ -731,7 +737,7 @@ function Editor({
             label: "Publish now through the X API",
             detail: "No caption, everyone can reply · X API",
             cost: apiUsd === null ? <Cost label="…" /> : <Cost usd={apiUsd} />,
-            blocked: blocker ?? apiBlock(cover, inlineMedia, replySettings, apiUsd),
+            blocked: blocker ?? apiBlock(inlineMedia, replySettings, apiUsd),
           },
         ]),
     {
@@ -742,14 +748,14 @@ function Editor({
           ? "Next free slot · X API"
           : `Next slot, ${fmtWhen(context.nextSlot)} · X API`,
       cost: apiUsd === null ? <Cost label="…" /> : <Cost usd={apiUsd} />,
-      blocked: blocker ?? apiBlock(cover, inlineMedia, replySettings, apiUsd),
+      blocked: blocker ?? apiBlock(inlineMedia, replySettings, apiUsd),
     },
     {
       id: "schedule",
       label: "Schedule",
       detail: "Pick a time · X API",
       cost: apiUsd === null ? <Cost label="…" /> : <Cost usd={apiUsd} />,
-      blocked: blocker ?? apiBlock(cover, inlineMedia, replySettings, apiUsd),
+      blocked: blocker ?? apiBlock(inlineMedia, replySettings, apiUsd),
     },
   ];
   const titleCount = charCount(title);
@@ -1183,21 +1189,14 @@ const sameOutcome = (o: Outcome, d: Draft | null) => {
   );
 };
 
-const apiBlock = (
-  cover: DraftMedia | undefined,
-  inlineMedia: boolean,
-  replies: ReplySettings,
-  usd: number | null,
-) =>
+const apiBlock = (inlineMedia: boolean, replies: ReplySettings, usd: number | null) =>
   inlineMedia
     ? ARTICLE_MEDIA_BLOCKED
-    : cover !== undefined
-      ? "A cover goes out only with Publish now: the X API lane cannot upload media yet"
-      : replies !== "everyone"
-        ? "Through the X API everyone can reply: Publish now sets who can reply"
-        : usd === null
-          ? "Waiting for the price"
-          : null;
+    : replies !== "everyone"
+      ? "Through the X API everyone can reply: Publish now sets who can reply"
+      : usd === null
+        ? "Waiting for the price"
+        : null;
 
 function Check({
   label,

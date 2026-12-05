@@ -11,6 +11,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
 import * as Events from "../events/Events.ts";
@@ -18,6 +19,7 @@ import * as Sqlite from "../persistence/Sqlite.ts";
 import * as SettingsStore from "../settings/SettingsStore.ts";
 import * as TokenCipher from "../settings/TokenCipher.ts";
 import { xClientStub } from "../testing/xClientStub.ts";
+import type * as XClient from "../x/XClient.ts";
 import * as Articles from "./Articles.ts";
 import * as DraftStore from "./DraftStore.ts";
 import * as Publisher from "./Publisher.ts";
@@ -27,7 +29,14 @@ import { desktopStub } from "./testStubs.ts";
 // Records every post X accepted. Text with "boom" is refused by X, "noid" is accepted without an
 // id, "lost" times out and "garbled" gets an unreadable 200 (either may be on X), and "crash" dies
 // while `crash.on` is set, as a bug in the client would. The desktop answers per `desktop.answer`.
-const calls: Array<{ readonly text: string; readonly replyToPostId: string | undefined }> = [];
+const calls: Array<{
+  readonly text: string;
+  readonly replyToPostId: string | undefined;
+  readonly mediaIds?: ReadonlyArray<string>;
+}> = [];
+// Files X's API was sent, bytes left out; each gets the media id `u<n>`. Any file reads as a few
+// bytes except `/m/big.png`, which is over the API's 5 MB for an image.
+const uploads: Array<Omit<XClient.UploadMediaInput, "bytes">> = [];
 const crash = { on: false };
 const desktop = { answer: "ok" as "ok" | DesktopUnavailableError["reason"] };
 const desktopCalls: Array<DesktopCommand> = [];
@@ -38,6 +47,7 @@ const article = {
   failure: null as XApiError | null,
   published: null as { readonly articleId: string; readonly postId: string } | null,
   calls: 0,
+  cover: undefined as { readonly mediaId: string; readonly category: string } | undefined,
 };
 // Completed by the next post X accepts, and by the next draft marked posted: a test whose caller
 // leaves mid-thread waits on these instead of on time.
@@ -65,9 +75,10 @@ const draftsWatched = Layer.effect(
   }),
 ).pipe(Layer.provide(DraftStore.layer));
 const articlesFake = Layer.succeed(Articles.Articles)({
-  publish: () =>
+  publish: (_draft, _purpose, cover) =>
     Effect.suspend(() => {
       article.calls++;
+      article.cover = cover;
       return article.failure !== null
         ? Effect.fail(article.failure)
         : article.published !== null
@@ -86,6 +97,10 @@ const layerTest = Publisher.layer.pipe(
       NodeCrypto.layer,
       TokenCipher.layerTest,
       Events.layer,
+      FileSystem.layerNoop({
+        readFile: (path) =>
+          Effect.succeed(new Uint8Array(path === "/m/big.png" ? 5 * 1024 * 1024 + 1 : 3)),
+      }),
       desktopStub(desktopCalls, (command) =>
         desktop.answer === "ok"
           ? (Effect.succeed(
@@ -116,9 +131,21 @@ const layerTest = Publisher.layer.pipe(
                   status: null,
                   detail: word,
                 });
-            calls.push({ text: input.text, replyToPostId: input.replyToPostId });
+            calls.push({
+              text: input.text,
+              replyToPostId: input.replyToPostId,
+              ...(input.mediaIds === undefined ? {} : { mediaIds: input.mediaIds }),
+            });
             if (next.post !== null) yield* Deferred.succeed(next.post, undefined);
             return { postId: input.text.includes("noid") ? "" : String(calls.length), costUsd: 0 };
+          }),
+        uploadMedia: ({ bytes: _bytes, ...input }) =>
+          Effect.sync(() => {
+            uploads.push(input);
+            return {
+              mediaId: `u${uploads.length}`,
+              category: input.kind === "video" ? "tweet_video" : "tweet_image",
+            };
           }),
       }),
     ),
@@ -127,12 +154,14 @@ const layerTest = Publisher.layer.pipe(
 
 const reset = () => {
   calls.length = 0;
+  uploads.length = 0;
   desktopCalls.length = 0;
   crash.on = false;
   desktop.answer = "ok";
   article.failure = null;
   article.published = null;
   article.calls = 0;
+  article.cover = undefined;
   next.post = null;
   next.posted = null;
 };
@@ -614,70 +643,164 @@ describe("Publisher", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("blocks with media go through the x.com session, only when the setting is on", () =>
+  it.effect(
+    "a clicked post with media goes through the x.com session while the lane is on, else through the API it was priced for",
+    () =>
+      Effect.gen(function* () {
+        reset();
+        const drafts = yield* DraftStore.DraftStore;
+        const publisher = yield* Publisher.Publisher;
+        // Compose's Post now is a click; only a click may drive the session.
+        const click = { ...postNow, clicked: true };
+        const settings = yield* SettingsStore.SettingsStore;
+        const mediaDraft = Effect.gen(function* () {
+          const d = yield* drafts.create({
+            blocks: [{ text: "look" }, { text: "plain" }],
+            quoteUrl: "https://x.com/levelsio/status/7",
+          });
+          yield* drafts.mediaInsert(d.id, {
+            id: `m-${d.id}`,
+            blockIndex: 0,
+            path: "/m/a.png",
+            kind: "image",
+            alt: "",
+          });
+          return d;
+        });
+
+        yield* settings.update({ sessionPostingEnabled: false });
+        // A click that showed no price never goes paid.
+        const free = yield* publisher.post((yield* mediaDraft).id, { ...click, sessionOnly: true });
+        expect(free.error).toContain("Session actions are off");
+        expect([desktopCalls, uploads, calls]).toEqual([[], [], []]);
+        const paid = yield* publisher.post((yield* mediaDraft).id, click);
+        expect(paid.status).toBe("posted");
+        expect(uploads).toEqual([{ kind: "image", ext: "png", alt: "", purpose: postNow.purpose }]);
+        expect(calls[0]).toMatchObject({ mediaIds: ["u1"] });
+        expect(desktopCalls).toHaveLength(0);
+        calls.length = 0;
+
+        yield* settings.update({ sessionPostingEnabled: true });
+        const d = yield* mediaDraft;
+        const on = yield* publisher.post(d.id, click);
+        expect(on.status).toBe("posted");
+        // The quote link rides on the first post; the clicked thread's second post replies to it, free.
+        expect(desktopCalls).toEqual([
+          {
+            type: "sessionPost",
+            text: "look\nhttps://x.com/levelsio/status/7",
+            mediaPaths: ["/m/a.png"],
+          },
+          { type: "sessionPost", text: "plain", mediaPaths: [], replyToPostId: "10" },
+        ]);
+        expect(calls).toEqual([]);
+        expect(on.postIds).toEqual(["10", "20"]);
+
+        // A post may be only its images, each with its alt text for X's composer, and X's composer
+        // limits who replies to it.
+        const photo = yield* drafts.create({ blocks: [{ text: "" }], replySettings: "verified" });
+        for (const [id, alt] of [
+          ["p", "A cat asleep on a desk"],
+          ["q", ""],
+        ] as const)
+          yield* drafts.mediaInsert(photo.id, {
+            id,
+            blockIndex: 0,
+            path: `/m/${id}.png`,
+            kind: "image",
+            alt,
+          });
+        expect((yield* publisher.post(photo.id, click)).status).toBe("posted");
+        expect(desktopCalls.at(-1)).toEqual({
+          type: "sessionPost",
+          text: "",
+          mediaPaths: ["/m/p.png", "/m/q.png"],
+          alts: ["A cat asleep on a desk", ""],
+          replySettings: "verified",
+        });
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "an unattended post uploads its media through the X API, refusing before the first paid upload what X or the budget would not take",
+    () =>
+      Effect.gen(function* () {
+        reset();
+        const drafts = yield* DraftStore.DraftStore;
+        const publisher = yield* Publisher.Publisher;
+        const settings = yield* SettingsStore.SettingsStore;
+        const withMedia = (
+          files: ReadonlyArray<readonly [number, string, "image" | "video", string]>,
+        ) =>
+          Effect.gen(function* () {
+            const d = yield* drafts.create({ blocks: [{ text: "look" }, { text: "clip" }] });
+            for (const [i, [blockIndex, path, kind, alt]] of files.entries())
+              yield* drafts.mediaInsert(d.id, { id: `${d.id}-${i}`, blockIndex, path, kind, alt });
+            return d;
+          });
+
+        const d = yield* withMedia([
+          [0, "/m/a.png", "image", "our desk"],
+          [0, "/m/b.jpg", "image", ""],
+          [1, "/m/c.mp4", "video", "ignored"],
+        ]);
+        expect((yield* publisher.post(d.id, scheduled)).status).toBe("posted");
+        // Alt text goes with images only; X's metadata route takes none for a video.
+        expect(uploads).toEqual([
+          { kind: "image", ext: "png", alt: "our desk", purpose: "plan.scheduler" },
+          { kind: "image", ext: "jpg", alt: "", purpose: "plan.scheduler" },
+          { kind: "video", ext: "mp4", purpose: "plan.scheduler" },
+        ]);
+        expect(calls).toEqual([
+          { text: "look", replyToPostId: undefined, mediaIds: ["u1", "u2"] },
+          { text: "clip", replyToPostId: "1", mediaIds: ["u3"] },
+        ]);
+        expect(desktopCalls).toEqual([]);
+        uploads.length = 0;
+        calls.length = 0;
+
+        // The small image is never paid for when the big one beside it would be refused.
+        const big = yield* withMedia([
+          [0, "/m/a.png", "image", ""],
+          [0, "/m/big.png", "image", ""],
+        ]);
+        expect((yield* publisher.post(big.id, scheduled)).error).toContain("images up to 5 MB");
+        yield* settings.update({ monthlyBudgetUsd: 0.02 });
+        const over = yield* withMedia([[0, "/m/a.png", "image", ""]]);
+        const refused = yield* publisher.post(over.id, scheduled);
+        expect(refused.status).toBe("queued");
+        expect(refused.error).toContain("Its $0.030 with media would go over the monthly budget");
+        expect([uploads, calls]).toEqual([[], []]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("an article's cover goes up through the X API once, with X's draft", () =>
     Effect.gen(function* () {
       reset();
+      article.published = { articleId: "5", postId: "81" };
       const drafts = yield* DraftStore.DraftStore;
       const publisher = yield* Publisher.Publisher;
-      // Compose's Post now is a click; only a click may drive the session.
-      const click = { ...postNow, clicked: true };
-      const settings = yield* SettingsStore.SettingsStore;
-      const d = yield* drafts.create({
-        blocks: [{ text: "look" }, { text: "plain" }],
-        quoteUrl: "https://x.com/levelsio/status/7",
-      });
-      yield* drafts.mediaInsert(d.id, {
-        id: "m",
-        blockIndex: 0,
-        path: "/m/a.png",
-        kind: "image",
-        alt: "",
-      });
-
-      yield* settings.update({ sessionPostingEnabled: false });
-      const off = yield* publisher.post(d.id, click);
-      expect(off.status).toBe("failed");
-      expect(off.error).toContain("Session actions are off");
-      expect(desktopCalls).toHaveLength(0);
-      expect(calls).toHaveLength(0);
-
-      yield* settings.update({ sessionPostingEnabled: true });
-      const on = yield* publisher.post(d.id, click);
-      expect(on.status).toBe("posted");
-      // The quote link rides on the first post; the clicked thread's second post replies to it, free.
-      expect(desktopCalls).toEqual([
-        {
-          type: "sessionPost",
-          text: "look\nhttps://x.com/levelsio/status/7",
-          mediaPaths: ["/m/a.png"],
-        },
-        { type: "sessionPost", text: "plain", mediaPaths: [], replyToPostId: "10" },
-      ]);
-      expect(calls).toEqual([]);
-      expect(on.postIds).toEqual(["10", "20"]);
-
-      // A post may be only its images, each with its alt text for X's composer, and X's composer
-      // limits who replies to it.
-      const photo = yield* drafts.create({ blocks: [{ text: "" }], replySettings: "verified" });
-      for (const [id, alt] of [
-        ["p", "A cat asleep on a desk"],
-        ["q", ""],
-      ] as const)
-        yield* drafts.mediaInsert(photo.id, {
-          id,
+      const covered = Effect.gen(function* () {
+        const d = yield* drafts.create({ kind: "article", title: "T", body: "a" });
+        yield* drafts.mediaInsert(d.id, {
+          id: `c-${d.id}`,
           blockIndex: 0,
-          path: `/m/${id}.png`,
+          path: "/m/cover.webp",
           kind: "image",
-          alt,
+          alt: "",
         });
-      expect((yield* publisher.post(photo.id, click)).status).toBe("posted");
-      expect(desktopCalls.at(-1)).toEqual({
-        type: "sessionPost",
-        text: "",
-        mediaPaths: ["/m/p.png", "/m/q.png"],
-        alts: ["A cat asleep on a desk", ""],
-        replySettings: "verified",
+        return d;
       });
+      expect((yield* publisher.post((yield* covered).id, scheduled)).status).toBe("posted");
+      expect([uploads, article.cover]).toEqual([
+        [{ kind: "image", ext: "webp", alt: "", purpose: "plan.scheduler" }],
+        { mediaId: "u1", category: "tweet_image" },
+      ]);
+      // A retry after X's draft was made reuses it, cover and all.
+      const retried = yield* covered;
+      yield* drafts.setOutcome(retried.id, { articleId: "5" });
+      expect((yield* publisher.post(retried.id, scheduled)).status).toBe("posted");
+      expect([uploads.length, article.cover]).toEqual([1, undefined]);
     }).pipe(Effect.provide(layerTest)),
   );
 

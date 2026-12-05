@@ -47,8 +47,8 @@ shipped (on Writing that clears your voice notes and keywords); it asks for a se
 
 Desktop only, where your X session lives.
 
-- **Act through X for what I click**: on by default. Replies you send from Engage and posts with
-  media go through your own X session, one at a time at a human pace, free. Off, replies go
+- **Act through X for what I click**: on by default. Replies you send from Engage and posts you
+  send now go through your own X session, one at a time at a human pace, free. Off, replies go
   through the API at the listed price. Rules never use your session. See
   [x.com inside Xtend](./x-view.md).
 - **Clean X**: one switch per part of x.com to hide, with CSS only. Applied at once; it is a
