@@ -1688,7 +1688,7 @@ const benchmarks = [
         return upsell && `${audience}; no Premium: X's paywall on X live`;
       }
       // The engine on X's Live page (which may add its filter to the URL), and the rows Xtend's
-      // table draws for the store's broadcasts (filter All).
+      // table draws for the store's broadcasts (filter All): a long list draws only what fits.
       if (
         !(await until(
           async () => (await engine("location.pathname")) === "/i/account_analytics/live",
@@ -1698,7 +1698,7 @@ const benchmarks = [
         return false;
       const drawn = await until(() =>
         app(
-          `String(document.querySelectorAll('main [data-x="broadcast-row"]').length) === ${JSON.stringify(live)} && ${JSON.stringify(live)}`,
+          `(() => { const n = document.querySelectorAll('main [data-x="broadcast-row"]').length; return (n === ${Number(live)} || (n > 0 && n < ${Number(live)})) && ${JSON.stringify(live)}; })()`,
         ),
       );
       if (drawn !== live)

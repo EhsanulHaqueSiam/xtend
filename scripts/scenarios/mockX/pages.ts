@@ -301,6 +301,13 @@ const ANALYTICS_DAYS: Readonly<Record<string, number>> = {
   "3M": 90,
   "1Y": 365,
 };
+/** X's ranges on a broadcast's page (bundle.AccountAnalytics), and the days each asks for. */
+const LIVE_RANGES = [
+  ["48H", 2],
+  ["7D", 7],
+  ["2W", 14],
+  ["4W", 28],
+] as const;
 /** The engagements X's overview sums. */
 const ANALYTICS_ENGAGING = ["Bookmark", "Likes", "ProfileVisits", "Retweets", "Replies", "Share"];
 
@@ -316,6 +323,8 @@ interface Route {
   readonly redirect?: string;
   /** The rows a next page appends, for a page that lists no posts of its own (X's queues). */
   readonly more?: (batch: EngineBatch | null) => string;
+  /** The variable a next page asks with, where X's list keeps its cursor in its own shape. */
+  readonly cursor?: (next: string) => unknown;
 }
 
 const RESERVED = new Set([
@@ -879,34 +888,65 @@ export function route(
   // X's upsell. X's rows are links here; Xtend opens a broadcast's page by its URL.
   if (lower === "i" && second === "account_analytics" && third === "live") {
     if (!state.premium) return route(state, "/i/account_analytics", homeTab);
-    if (fourth !== undefined)
+    if (fourth !== undefined) {
+      // X's range since the broadcast happened, 48H until another is pressed. Its buttons carry
+      // `live:` so a range press here never reads as another analytics page's.
+      const picked = /^live:(\w+)/.exec(homeTab)?.[1] ?? "";
+      const range = LIVE_RANGES.find(([l]) => l === picked) ?? LIVE_RANGES[0];
+      const shown = state.fixture("liveDetailsQuery", fourth)?.liveAnalytics;
+      const start =
+        shown?.kind === "broadcast" && shown.broadcast.startedAt !== null
+          ? Date.parse(shown.broadcast.startedAt)
+          : null;
       return {
         title: "Analytics / X",
-        requests: [r("liveDetailsQuery", { broadcastId: fourth })],
+        // X asks a broadcast's hours for its range from its start, once its numbers are in.
+        requests: [
+          r("liveDetailsQuery", { broadcastId: fourth }),
+          ...(start === null
+            ? []
+            : [
+                r("liveDetailsTimeSeriesQuery", {
+                  broadcastId: fourth,
+                  startTime: Math.floor(start / 1000) * 1000,
+                  endTime: Math.floor((start + range[1] * DAY_MS) / 1000) * 1000,
+                }),
+              ]),
+        ],
         render: ([b]) => {
           const a = b?.liveAnalytics;
           return `${header("Livestream Analytics")}${
             a?.kind !== "broadcast"
               ? ""
-              : `<h1>${esc(a.broadcast.title || "Untitled Broadcast")}</h1><div>Broadcast Metrics</div><div data-testid="live-metric">Views <span>${a.broadcast.views}</span></div><div>Live Viewers</div><div>Peak Viewers: <span>${Math.max(0, ...a.broadcast.concurrent)}</span></div>`
+              : `<h1>${esc(a.broadcast.title || "Untitled Broadcast")}</h1><div>Broadcast Metrics</div><div data-testid="live-metric">Views <span>${a.broadcast.views}</span></div><div>Live Viewers</div><div>Peak Viewers: <span>${Math.max(0, ...a.broadcast.concurrent)}</span></div><div class="ranges">${LIVE_RANGES.map(
+                  ([l]) =>
+                    `<button type="button" data-range="live:${l}" class="${l === range[0] ? "bg-btn-primary" : "border-normal"}">${l}</button>`,
+                ).join("")}</div>`
           }`;
         },
       };
+    }
+    // X lists them in a box of its own and asks for its next page, with its `{ offset }` cursor,
+    // as a row under the list comes into view (`data-x-sentinel`).
+    const liveRows = (b: EngineBatch | null) =>
+      (b?.liveAnalytics?.kind === "list" ? b.liveAnalytics.broadcasts : [])
+        .map(
+          (lb) =>
+            `<tr data-testid="live-analytics-row" style="height:80px"><td>${esc(lb.state)}</td><td><a href="/i/account_analytics/live/${esc(lb.broadcastId)}">${esc(lb.title || "Untitled")}</a></td><td>${lb.minutesWatched}</td><td>${lb.views}</td><td>${lb.viewers}</td></tr>`,
+        )
+        .join("");
     return {
       title: "Analytics / X",
       requests: [r("liveOverviewProviderQuery", { cursor: null, limit: 30 })],
+      paged: 0,
+      more: liveRows,
+      cursor: (offset) => ({ offset }),
       render: ([b]) => {
         const a = b?.liveAnalytics;
-        const rows = a?.kind === "list" ? a.broadcasts : [];
         return `${header("Analytics")}<div role="combobox">All</div><button type="button" aria-label="Sort by">⇅</button>${
-          rows.length === 0
+          a?.kind !== "list" || a.broadcasts.length === 0
             ? "<p>No broadcasts available for the selected filter</p>"
-            : `<table><thead><tr><th>Status</th><th>Broadcast</th><th>Minutes Watched</th><th>Views</th><th>Viewers</th></tr></thead><tbody>${rows
-                .map(
-                  (lb) =>
-                    `<tr data-testid="live-analytics-row"><td>${esc(lb.state)}</td><td><a href="/i/account_analytics/live/${esc(lb.broadcastId)}">${esc(lb.title || "Untitled")}</a></td><td>${lb.minutesWatched}</td><td>${lb.views}</td><td>${lb.viewers}</td></tr>`,
-                )
-                .join("")}</tbody></table>`
+            : `<div style="height:calc(100vh - 60px);overflow-y:auto"><table><thead><tr><th>Status</th><th>Broadcast</th><th>Minutes Watched</th><th>Views</th><th>Viewers</th></tr></thead><tbody data-list>${liveRows(b ?? null)}</tbody></table>${a.more ? '<div data-x-sentinel style="padding:16px"></div>' : ""}</div>`
         }`;
       },
     };

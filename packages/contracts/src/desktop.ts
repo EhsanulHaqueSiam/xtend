@@ -373,10 +373,35 @@ export interface EngineBroadcastRow {
   readonly minutesWatched: number;
 }
 
+/** A broadcast's counts in one of X's columns (Live, Replay); a row's own counts are X's Total. */
+export interface EngineBroadcastCounts {
+  readonly views: number;
+  readonly viewers: number;
+  readonly minutesWatched: number;
+}
+
+/** Views from one country (X's code for it) or one device (X's own name for it). */
+export interface EngineBroadcastViews {
+  readonly key: string;
+  readonly views: number;
+}
+
 /** X's numbers for one of the user's broadcasts (liveDetailsQuery). */
 export interface EngineBroadcastStats extends EngineBroadcastRow {
   /** Viewers at each minute of the broadcast (`concurrent_viewers_time_series`); X's peak is its largest. */
   readonly concurrent: ReadonlyArray<number>;
+  readonly live: EngineBroadcastCounts;
+  readonly replay: EngineBroadcastCounts;
+  /** X's views by country and by device (`total_demographic_counts`), as X sends them. */
+  readonly countries: ReadonlyArray<EngineBroadcastViews>;
+  readonly devices: ReadonlyArray<EngineBroadcastViews>;
+}
+
+/** One hour of a broadcast's views and minutes watched (liveDetailsTimeSeriesQuery). */
+export interface EngineBroadcastHour {
+  readonly at: string;
+  readonly views: number;
+  readonly minutesWatched: number;
 }
 
 /** One X Space as X's AudioSpaceById answers: live, scheduled, ended or recorded. */
@@ -838,17 +863,26 @@ export interface EngineBatch {
     | { readonly kind: "list"; readonly spaces: ReadonlyArray<EngineSpaceRow> }
     | { readonly kind: "space"; readonly space: EngineSpaceStats };
   /**
-   * X's Live analytics: the first page of the user's broadcasts and whether X has more, one
-   * broadcast's numbers, or one X answered with none (deleted).
+   * X's Live analytics: a page of the user's broadcasts (`first` replaces the list, a later one
+   * adds to it; `more` while X has a next page), one broadcast's numbers, one X answered with none
+   * (deleted), or a broadcast's hours over the `days` from `from` that X's range asked for.
    */
   readonly liveAnalytics?:
     | {
         readonly kind: "list";
         readonly broadcasts: ReadonlyArray<EngineBroadcastRow>;
+        readonly first: boolean;
         readonly more: boolean;
       }
     | { readonly kind: "broadcast"; readonly broadcast: EngineBroadcastStats }
-    | { readonly kind: "unavailable"; readonly broadcastId: string };
+    | { readonly kind: "unavailable"; readonly broadcastId: string }
+    | {
+        readonly kind: "hours";
+        readonly broadcastId: string;
+        readonly from: string;
+        readonly days: number;
+        readonly hours: ReadonlyArray<EngineBroadcastHour>;
+      };
   /** The Space X answered AudioSpaceById for with no Space (ended, removed, private, or an error). */
   readonly spaceUnavailable?: string;
   /** What the response told the moderators of each Community it names (`EngineCommunityAdmin`). */

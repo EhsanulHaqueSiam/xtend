@@ -726,6 +726,70 @@ export const xAnalyticsUpsell = async (
 /** X's Live analytics page; a broadcast's own page is `/<broadcastId>` under it. */
 export const LIVE_ANALYTICS = "/i/account_analytics/live";
 
+/**
+ * Asks X's Live page for its next page of the user's broadcasts, as X's own list does when its end
+ * comes into view: scrolls the box X lists them in to its end until X adds a row or gives up, then
+ * puts the box back, so X asks for no more by itself. X loading anew or `signal` ends it.
+ */
+export const xMoreBroadcasts = (signal: AbortSignal) =>
+  xRunHeld(
+    `(async () => {
+    const here = () => location.pathname === ${JSON.stringify(LIVE_ANALYTICS)};
+    const rows = () => document.querySelectorAll("tbody tr");
+    const last = rows()[rows().length - 1];
+    if (!here() || last === undefined) return false;
+    let box = last.parentElement;
+    while (box !== null && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    box ??= document.scrollingElement;
+    const before = rows().length;
+    const from = box.scrollTop;
+    try {
+      for (let i = 0; i < 40 && here(); i++) {
+        box.scrollTop = box.scrollHeight;
+        await new Promise((r) => setTimeout(r, 150));
+        if (rows().length > before) return true;
+      }
+      return false;
+    } finally {
+      box.scrollTop = from;
+    }
+  })()`,
+    signal,
+  );
+
+/**
+ * Presses X's range button `label` (48H, 7D, 2W, 4W) on broadcast `broadcastId`'s own page once
+ * `loaded` settles and X has drawn its Broadcast Metrics; X then asks for that range's hours.
+ */
+export const xPickBroadcastRange = async (
+  broadcastId: string,
+  label: string,
+  loaded: Promise<unknown>,
+  signal: AbortSignal,
+) => {
+  await loaded;
+  if (signal.aborted) return false;
+  const run = await nextRun();
+  const drawn = analyticsDrawn(`${LIVE_ANALYTICS}/${broadcastId}`, ["Broadcast Metrics"]);
+  const pressed = await xRunHeld(
+    `(async () => {
+    for (let i = 0; i < 40 && ${stillMine(run)}; i++) {
+      const button = ${drawn}
+        ? [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)})
+        : undefined;
+      if (button !== undefined) {
+        button.click();
+        return true;
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    return false;
+  })()`,
+    signal,
+  );
+  return pressed === true;
+};
+
 /** X's Radar (Premium): the user's saved queries; a query's page is `/<id>`, X's form `/new`. */
 export const RADAR_URL = "https://x.com/i/radar";
 

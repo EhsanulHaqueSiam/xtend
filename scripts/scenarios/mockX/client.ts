@@ -345,6 +345,8 @@ const SCRIPT = String.raw`
     }
     column.append(entry.el);
     shown = entry;
+    const sentinel = entry.el.querySelector("[data-x-sentinel]");
+    if (sentinel) sentinels.observe(sentinel);
     document.title = entry.title;
     scrollTo(0, entry.scroll);
     drawTrends();
@@ -366,7 +368,8 @@ const SCRIPT = String.raw`
   function more() {
     const entry = shown;
     if (loadingMore) return loadingMore;
-    if (!entry || !entry.next) return Promise.resolve();
+    // A list in a box of its own pages by its sentinel, never by the page's scroll.
+    if (!entry || !entry.next || entry.el.querySelector("[data-x-sentinel]")) return Promise.resolve();
     if (innerHeight + scrollY < document.documentElement.scrollHeight - 300) return Promise.resolve();
     loadingMore = (async () => {
       const view = await load(entry.path, entry.next);
@@ -376,6 +379,19 @@ const SCRIPT = String.raw`
     return loadingMore;
   }
   addEventListener("scroll", () => { drawTrends(); void more(); }, { passive: true });
+  // X's Space analytics list scrolls in its own box and asks for its next page as the row under
+  // it comes into view, as X's IntersectionObserver does; its last page takes that row away.
+  const sentinels = new IntersectionObserver((seen) => {
+    const sentinel = seen.at(-1);
+    const entry = shown;
+    if (!sentinel?.isIntersecting || !entry?.el.contains(sentinel.target) || !entry.next || loadingMore) return;
+    loadingMore = (async () => {
+      const view = await load(entry.path, entry.next);
+      entry.el.querySelector("[data-list]")?.append(...fragment(view.html).childNodes);
+      entry.next = view.next;
+      if (!entry.next) sentinel.target.remove();
+    })().finally(() => { loadingMore = null; });
+  }, { rootMargin: "100px" });
   // X's list checks its end again as its cells resize: parked at its end, it fetches by itself. A
   // test resizes cells through this, once any page in flight has landed, and X then checks.
   window.__mockCellsResized = async (resize) => {

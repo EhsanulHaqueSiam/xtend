@@ -6,6 +6,7 @@ import type {
   EngineArticle,
   EngineArticleBlock,
   EngineBatch,
+  EngineBroadcastRow,
   EngineCard,
   EngineCommunity,
   EngineEntities,
@@ -425,6 +426,29 @@ export const LIVE_SPACE = "900000700001";
 /** The user's own made-up recorded Space, and one they scheduled. */
 export const RECORDED_SPACE = "900000700003";
 const SCHEDULED_SPACE = "900000700004";
+/** `n` made-up broadcasts the user ran before `before`, a week apart, numbered from `from`. */
+export const earlierBroadcasts = (
+  before: Pick<EngineBroadcastRow, "startedAt" | "endedAt">,
+  from: number,
+  n: number,
+): Array<EngineBroadcastRow> =>
+  Array.from({ length: n }, (_, i) => {
+    const weeks = (from + i) * 7 * 86_400_000;
+    const at = (iso: string | null) =>
+      iso === null ? null : new Date(Date.parse(iso) - weeks).toISOString();
+    return {
+      broadcastId: `90000081${String(from + i).padStart(4, "0")}`,
+      title: `Earlier broadcast ${from + i}`,
+      state: "Ended",
+      startedAt: at(before.startedAt),
+      endedAt: at(before.endedAt),
+      scheduledStart: null,
+      imageUrl: null,
+      views: 60 + from + i,
+      viewers: 20 + from + i,
+      minutesWatched: 120 + from + i,
+    };
+  });
 /** A made-up Space X answers with no Space, as for one ended and removed. */
 export const GONE_SPACE = "900000700007";
 /** The user's own made-up ended broadcast, with X's numbers for it. */
@@ -576,6 +600,7 @@ const UNPAGED = new Set([
   "spacesDetailsProviderQuery",
   "liveOverviewProviderQuery",
   "liveDetailsQuery",
+  "liveDetailsTimeSeriesQuery",
 ]);
 /** A batch with the parts every response shares empty. */
 const batch = (
@@ -1561,11 +1586,13 @@ export function synth(): Readonly<Record<string, Fixture>> {
           };
         }),
       }),
+      // X's first page of 30, and more to come (mock X makes up the next page).
       batch("liveOverviewProviderQuery", "live", [], {
         liveAnalytics: {
           kind: "list",
-          broadcasts: [ended, office, scheduled],
-          more: false,
+          broadcasts: [ended, office, scheduled, ...earlierBroadcasts(ended, 1, 27)],
+          first: true,
+          more: true,
         },
       }),
       // A broadcast since deleted: X answers its page with none.
@@ -1581,9 +1608,41 @@ export function synth(): Readonly<Record<string, Fixture>> {
             concurrent: Array.from({ length: 73 }, (_, i) =>
               Math.round(120 * Math.sin((Math.PI * i) / 72) ** 0.6),
             ),
+            live: { views: 900, viewers: 300, minutesWatched: 3_000 },
+            replay: { views: 384, viewers: 102, minutesWatched: 910 },
+            countries: [
+              { key: "BD", views: 610 },
+              { key: "US", views: 280 },
+              { key: "IN", views: 190 },
+              { key: "GB", views: 104 },
+              { key: "DE", views: 60 },
+              { key: "CA", views: 40 },
+            ],
+            devices: [
+              { key: "iPhone", views: 540 },
+              { key: "Android", views: 410 },
+              { key: "Web", views: 300 },
+              { key: "Unknown", views: 34 },
+            ],
           },
         },
       }),
+      // Its hours for X's 48H and 7D: the live hours, then the replay's tail.
+      ...[2, 7].map((days) =>
+        batch("liveDetailsTimeSeriesQuery", `${ENDED_BROADCAST}:${days}`, [], {
+          liveAnalytics: {
+            kind: "hours",
+            broadcastId: ENDED_BROADCAST,
+            from: ended.startedAt!,
+            days,
+            hours: Array.from({ length: days * 24 }, (_, h) => ({
+              at: new Date(Date.parse(ended.startedAt!) + h * 3_600_000).toISOString(),
+              views: h < 2 ? [820, 380][h]! : Math.round(40 * Math.exp(-h / 8)),
+              minutesWatched: h < 2 ? [2_400, 1_100][h]! : Math.round(60 * Math.exp(-h / 8)),
+            })),
+          },
+        }),
+      ),
     ],
   };
 
