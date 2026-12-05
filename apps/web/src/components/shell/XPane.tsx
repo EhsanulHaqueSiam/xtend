@@ -305,9 +305,10 @@ export function XPane({
         // Over a native screen too while X's own dialog is up, sticky header included.
         mode === "main" && "z-30 col-start-2",
         mode === "panel" && "relative col-start-3 border-l border-border",
-        // Parked under the app, not off screen or invisible: Chromium stops drawing a frame
-        // outside the viewport, and X fetches its next page only from a drawn frame.
-        mode === "hidden" && "pointer-events-none fixed top-0 left-0 -z-10 h-full opacity-0",
+        // Parked under the app, never off screen, invisible or at opacity 0: Chromium skips
+        // drawing those and gives X's page a frame a second, so its scroll events, redraws and
+        // next pages lag the engine's steps. 1% under the opaque app is drawn and never seen.
+        mode === "hidden" && "pointer-events-none fixed top-0 left-0 -z-10 h-full opacity-[0.01]",
       )}
       style={mode === "hidden" ? { width } : mode === "main" ? { marginRight: inset } : undefined}
     >

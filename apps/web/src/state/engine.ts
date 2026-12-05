@@ -1,4 +1,5 @@
 import type {
+  EngineAbout,
   EngineAccountAnalytics,
   EngineActiveFollowers,
   EngineActiveHour,
@@ -29,6 +30,7 @@ import type {
   EngineProfileSave,
   EnginePrompt,
   EngineRadarCount,
+  EngineReplyMore,
   EngineXArticle,
   EngineRadarQuery,
   EngineSpace,
@@ -59,6 +61,7 @@ import * as Atom from "effect/reactivity/Atom";
 export type Surface =
   | "forYou"
   | "following"
+  | "following:popular"
   | "search"
   | "post"
   | "bookmarks"
@@ -91,7 +94,7 @@ export type ProfileTab =
   | "highlights"
   | "subs";
 /** @public X's search tabs, by the product name X's request carries. */
-export type SearchProduct = "Top" | "Latest" | "People" | "Media";
+export type SearchProduct = "Top" | "Latest" | "People" | "Media" | "Lists";
 
 /**
  * Pages keyed by what they show, so a page X serves again from its own cache (no fetch) still has
@@ -103,6 +106,7 @@ type KeyedSurface =
   | `explore:${string}`
   | `search:${SearchProduct}:${string}`
   | `post:${string}`
+  | `hidden:${string}`
   | `reposters:${string}`
   | `likers:${string}`
   | `listMembers:${string}`
@@ -112,6 +116,7 @@ type KeyedSurface =
   | `communityMedia:${string}`
   | `communityAbout:${string}`
   | `communitySearch:${string}`
+  | `history:${string}`
   | `inspiration:${string}`
   | `communitiesSearch:${string}`
   | `communityPostsSearch:${"Top" | "Latest"}:${string}`
@@ -130,15 +135,22 @@ export const searchSurface = (product: SearchProduct, query: string) =>
 /** X's reply orders for a thread, as TweetDetail's `rankingMode` names them; Relevance is X's default. */
 export const REPLY_SORTS = ["Relevance", "Recency", "Likes"] as const;
 export type ReplySort = (typeof REPLY_SORTS)[number];
+/** X's sorts of Home's Following, as its menu names them; each has its own list. */
+export const FOLLOWING_SORTS = ["Popular", "Recent"] as const;
+export type FollowingSort = (typeof FOLLOWING_SORTS)[number];
 /** @public A thread's list per reply order: X sends each order's replies afresh, in its own order. */
 export const postSurface = (postId: string, sort: ReplySort = "Relevance") =>
   sort === "Relevance" ? (`post:${postId}` as const) : (`post:${postId}:${sort}` as const);
+/** @public A post's replies its author hid, as X's Hidden replies page lists them. */
+export const hiddenSurface = (postId: string) => `hidden:${postId}` as const;
 /** @public Who reposted and who liked a post, as X's Post activity lists them. */
 export const postPeopleSurface = (kind: "reposters" | "likers", postId: string) =>
   `${kind}:${postId}` as const;
 /** @public A List's members and followers, as X's List members and followers pages list them. */
 export const listPeopleSurface = (kind: "listMembers" | "listFollowers", listId: string) =>
   `${kind}:${listId}` as const;
+/** @public Marks X's answer for a post's Edit History page, which names its latest version. */
+export const historySurface = (postId: string) => `history:${postId}` as const;
 /** A profile's people pages, as X names their paths (x.com/<handle>/followers_you_follow). */
 export type FollowersTab =
   | "verified_followers"
@@ -242,6 +254,7 @@ const SEARCH_PRODUCTS: ReadonlyArray<string> = [
   "Latest",
   "People",
   "Media",
+  "Lists",
 ] satisfies ReadonlyArray<SearchProduct>;
 const isProduct = (p: string): p is SearchProduct => SEARCH_PRODUCTS.includes(p);
 
@@ -273,8 +286,9 @@ export function surfacesOf(batch: Pick<EngineBatch, "op" | "key">): ReadonlyArra
   // The capture keys a sorted thread `<id>:<rankingMode>`, which is that sort's own surface.
   if (op === "TweetDetail") return key === null ? ["post"] : [`post:${key}`, "post"];
   if (op === "HomeTimeline") return [tabKey(key, "tag") ?? "forYou"];
-  if (op === "HomeLatestTimeline") return ["following"];
+  if (op === "HomeLatestTimeline") return [key === "popular" ? "following:popular" : "following"];
   if (op === "Bookmarks") return ["bookmarks"];
+  if (key !== null && op === "ModeratedTimeline") return [hiddenSurface(key)];
   if (key !== null && op === "Retweeters") return [postPeopleSurface("reposters", key)];
   if (key !== null && op === "Favoriters") return [postPeopleSurface("likers", key)];
   // The capture keys a profile's people pages by the person's id.
@@ -282,6 +296,7 @@ export function surfacesOf(batch: Pick<EngineBatch, "op" | "key">): ReadonlyArra
   if (key !== null && followers !== undefined) return [followersSurface(followers, key)];
   // The signed-in account's likes, under X's History beside Bookmarks.
   if (op === "Likes") return ["likes"];
+  if (key !== null && op === "TweetEditHistory") return [historySurface(key)];
   if (op === "ListsManagementPageTimeline") return ["lists"];
   const hub = COMMUNITIES_OPS[op];
   if (hub !== undefined) return [hub];
@@ -347,6 +362,7 @@ type PerSurface<A> = Readonly<Record<Surface, ReadonlyArray<A>>> &
 const NONE: PerSurface<never> = {
   forYou: [],
   following: [],
+  "following:popular": [],
   search: [],
   post: [],
   bookmarks: [],
@@ -477,15 +493,25 @@ export interface EngineState {
   readonly articles: ReadonlyMap<string, EngineArticle>;
   /** Home's pinned tabs after For you and Following, as X named them. */
   readonly homeTabs: ReadonlyArray<EngineHomeTab>;
+  /** How X sorts Following now, as its latest Following answer said; null until X sent one. */
+  readonly followingSort: FollowingSort | null;
   readonly exploreTabs: ReadonlyArray<EngineExploreTab>;
   /** X's Inspiration filters as its latest answer had them: what X's page shows now. */
   readonly inspiration: Inspiration | null;
   /** The signed-in account (the composer's avatar), once X's page has loaded. */
   readonly viewer: EngineViewer | null;
+  readonly chatUnread: number;
+  /** Until when X rate-limits the account (an ISO time), from its last 429; null before any. */
+  readonly rateLimitedUntil: string | null;
   /** X's Post Analytics per post id, as X last counted them (see `EngineBatch.analytics`). */
   readonly analytics: ReadonlyMap<string, Readonly<Record<string, number>>>;
-  /** How many people the viewer follows follow each user, by user id (see `EngineBatch.knownFollowers`). */
-  readonly knownFollowers: ReadonlyMap<string, number>;
+  /** How many people the viewer follows follow each user, and the first few (see `EngineBatch.knownFollowers`). */
+  readonly knownFollowers: ReadonlyMap<
+    string,
+    { readonly count: number; readonly preview: NonNullable<EngineBatch["knownFollowerPreview"]> }
+  >;
+  /** X's About this account by lowercased handle; null where X has no such account. */
+  readonly abouts: ReadonlyMap<string, EngineAbout | null>;
   readonly accountAnalytics: AccountAnalytics;
   /** X's news stories by trend id (see `EngineBatch.story`). */
   readonly stories: ReadonlyMap<string, EngineStory>;
@@ -502,6 +528,8 @@ export interface EngineState {
   readonly cursors: Readonly<
     Partial<Record<AnySurface, { readonly top: string | null; readonly bottom: string | null }>>
   >;
+  /** X's buttons under each thread's replies, as its latest page of them left them (see `mergeInto`). */
+  readonly replyMore: Readonly<Partial<Record<AnySurface, ReadonlyArray<EngineReplyMore>>>>;
   /** What X's latest GetUserClaims says the account holds (`FOLDERS_CLAIM`, `FORMAT_CLAIM`); null until (if) it says. */
   readonly claims: ReadonlySet<string> | null;
   /** The user's bookmark folders in X's order; null until X listed them, which it does for Premium. */
@@ -679,11 +707,15 @@ export const emptyEngine: EngineState = {
   prompts: new Map(),
   articles: new Map(),
   homeTabs: [],
+  followingSort: null,
   exploreTabs: [],
   inspiration: null,
   viewer: null,
+  chatUnread: 0,
+  rateLimitedUntil: null,
   analytics: new Map(),
   knownFollowers: new Map(),
+  abouts: new Map(),
   accountAnalytics: {
     access: null,
     answers: new Map(),
@@ -700,6 +732,7 @@ export const emptyEngine: EngineState = {
   radar: { list: null, queries: new Map(), limit: null, counts: new Map() },
   xArticles: { byId: new Map(), Draft: null, Published: null },
   cursors: {},
+  replyMore: {},
   claims: null,
   bookmarkFolders: null,
   spaces: new Map(),
@@ -781,6 +814,9 @@ function swapVersion(state: EngineState, oldId: string, newId: string): EngineSt
   // Its open thread, for every reply order: joined to the new version's, the old rows after it.
   let { lists, waiting, nextTop } = next;
   const cursors: { -readonly [S in AnySurface]?: EngineState["cursors"][S] } = { ...next.cursors };
+  const replyMore: { -readonly [S in AnySurface]?: EngineState["replyMore"][S] } = {
+    ...next.replyMore,
+  };
   const entries: { -readonly [S in AnySurface]?: EngineState["entries"][S] } = { ...next.entries };
   for (const sort of REPLY_SORTS) {
     const from = postSurface(oldId, sort);
@@ -793,6 +829,8 @@ function swapVersion(state: EngineState, oldId: string, newId: string): EngineSt
     nextTop = join(nextTop);
     cursors[to] ??= cursors[from];
     delete cursors[from];
+    replyMore[to] ??= replyMore[from];
+    delete replyMore[from];
     entries[to] = new Map([...(entries[from] ?? []), ...(entries[to] ?? [])]);
     delete entries[from];
   }
@@ -809,7 +847,7 @@ function swapVersion(state: EngineState, oldId: string, newId: string): EngineSt
         : out,
     waiting,
   );
-  next = { ...next, lists, waiting, nextTop, cursors, entries };
+  next = { ...next, lists, waiting, nextTop, cursors, replyMore, entries };
   return next;
 }
 
@@ -853,6 +891,8 @@ function join<A>(
  */
 export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState {
   if (batch.profileSaved !== undefined) return saveProfile(state, batch.profileSaved);
+  if (batch.rateLimitedUntil !== undefined)
+    return { ...state, rateLimitedUntil: batch.rateLimitedUntil };
   const posts = new Map(state.posts);
   for (const post of batch.posts)
     // X's Radar sends a post without its media, quote or the viewer's own state: a fuller copy stays.
@@ -862,9 +902,8 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
   if (batch.users.length > 0) {
     const next = new Map(users);
     for (const user of batch.users) {
-      // A response that does not say whether they offer Subscriptions keeps an earlier one's word.
-      const offers = user.offersSubscriptions ?? next.get(user.userId)?.offersSubscriptions;
-      next.set(user.userId, offers === undefined ? user : { ...user, offersSubscriptions: offers });
+      // Timeline responses can omit fields X already sent about this person.
+      next.set(user.userId, { ...next.get(user.userId), ...user });
     }
     users = next;
     const agreed = batch.users.filter((u) => asked.get(u.userId) === u.youFollow);
@@ -971,6 +1010,12 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
       batch.communityCreate === undefined ? state.communityCreate : batch.communityCreate,
     prompts: promptsOf(state, batch),
     homeTabs: batch.homeTabs ?? pinTabs(state.homeTabs, toggled),
+    followingSort:
+      batch.op !== "HomeLatestTimeline"
+        ? state.followingSort
+        : batch.key === "popular"
+          ? "Popular"
+          : "Recent",
     exploreTabs: batch.exploreTabs ?? state.exploreTabs,
     articles:
       batch.articles === undefined
@@ -987,6 +1032,13 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
               batch.viewer.userId ??
               (state.viewer?.handle === batch.viewer.handle ? state.viewer.userId : null),
           },
+    chatUnread:
+      batch.chatUnread ??
+      (batch.viewer !== null &&
+      state.viewer !== null &&
+      batch.viewer.handle.toLowerCase() !== state.viewer.handle.toLowerCase()
+        ? 0
+        : state.chatUnread),
     analytics:
       batch.analytics === undefined || batch.key === null
         ? state.analytics
@@ -994,7 +1046,14 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
     knownFollowers:
       batch.knownFollowers === undefined || batch.key === null
         ? state.knownFollowers
-        : new Map(state.knownFollowers).set(batch.key, batch.knownFollowers),
+        : new Map(state.knownFollowers).set(batch.key, {
+            count: batch.knownFollowers,
+            preview: batch.knownFollowerPreview ?? [],
+          }),
+    abouts:
+      batch.about === undefined || batch.key === null
+        ? state.abouts
+        : new Map(state.abouts).set(batch.key, batch.about),
     accountAnalytics: mergeAccountAnalytics(state.accountAnalytics, batch),
     stories:
       batch.story === undefined || batch.key === null
@@ -1591,6 +1650,7 @@ function placeCreated(state: EngineState, post: EnginePost): EngineState {
     const surfaces: ReadonlyArray<AnySurface> = [
       "forYou",
       "following",
+      "following:popular",
       profileSurface("posts", post.author.userId),
     ];
     return {
@@ -1772,6 +1832,11 @@ function mergeInto(state: EngineState, batch: EngineBatch, surface: AnySurface):
     ...state,
     entries: { ...state.entries, [surface]: entries },
     cursors,
+    // A page of newer replies on top leaves them; any other page of the thread says what X shows now.
+    replyMore:
+      batch.op !== "TweetDetail" || page === "top"
+        ? state.replyMore
+        : { ...state.replyMore, [surface]: batch.replyMore ?? [] },
     people,
     sections,
     listIds,
@@ -2042,6 +2107,7 @@ export const engineAtom = Atom.make(emptyEngine).pipe(Atom.keepAlive);
 
 /** The account X's page is signed in as, once it has said; a screen re-renders only when it changes. */
 export const viewerHandleAtom = Atom.make((get) => get(engineAtom).viewer?.handle ?? null);
+export const chatUnreadAtom = Atom.make((get) => get(engineAtom).chatUnread);
 
 /**
  * Whether X lets the account bold and italicize: X's claim for it (`FORMAT_CLAIM`) or X's composer

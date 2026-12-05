@@ -66,7 +66,7 @@ function Screen() {
       </button>
       <output aria-label="On screen">{onScreen ?? "none"}</output>
       <EngineSync />
-      {open ? <GrokLegacy /> : null}
+      {open ? <GrokLegacy focus={false} onFocus={() => {}} /> : null}
     </div>
   );
 }

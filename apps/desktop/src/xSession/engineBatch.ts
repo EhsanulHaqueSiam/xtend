@@ -1,4 +1,5 @@
 import type {
+  EngineAbout,
   EngineAccountAnalytics,
   EngineActiveFollowers,
   EngineAudienceRow,
@@ -7,6 +8,7 @@ import type {
   EngineXArticle,
   EngineRecord,
   EngineBatch,
+  EngineBirthday,
   EngineBookmarkFolder,
   EngineBroadcastRow,
   EngineCard,
@@ -30,6 +32,7 @@ import type {
   EnginePoll,
   EnginePost,
   EnginePrompt,
+  EngineReplyMore,
   EngineRadarCount,
   EngineRadarQuery,
   EngineReportCase,
@@ -603,6 +606,7 @@ function readUser(value: unknown): EngineUser | undefined {
   const pinned = arr(record(user.pinned_items).tweet_ids_str ?? legacy.pinned_tweet_ids_str);
   const privacy = record(user.privacy);
   const flag = (a: unknown, b: unknown) => (typeof a === "boolean" ? a : b === true);
+  const canMessage = record(user.dm_permissions).can_dm ?? legacy.can_dm;
   return {
     userId,
     handle: handle.toLowerCase(),
@@ -637,6 +641,27 @@ function readUser(value: unknown): EngineUser | undefined {
     ...(typeof user.super_follow_eligible === "boolean"
       ? { offersSubscriptions: user.super_follow_eligible }
       : {}),
+    ...(typeof user.super_following === "boolean" ? { subscribed: user.super_following } : {}),
+    ...(typeof canMessage === "boolean" ? { canMessage } : {}),
+  };
+}
+
+function readBirthday(value: unknown): EngineBirthday | null {
+  const birthdate = record(value);
+  const { day, month, year } = birthdate;
+  if (typeof month !== "number" || !Number.isInteger(month) || month < 1 || month > 12) return null;
+  const fullYear =
+    typeof year === "number" && Number.isInteger(year) && year >= 1000 && year <= 9999
+      ? year
+      : null;
+  const lastDay = new Date(Date.UTC(fullYear ?? 2000, month, 0)).getUTCDate();
+  if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > lastDay) return null;
+  return {
+    day,
+    month,
+    year: fullYear,
+    visibility: asString(birthdate.visibility) ?? null,
+    yearVisibility: asString(birthdate.year_visibility) ?? null,
   };
 }
 
@@ -660,7 +685,9 @@ function trendUrl(raw: string | undefined, name: string): string {
       : `https://x.com/search?q=${encodeURIComponent(q)}&src=trend_click`;
   }
   const trending = /^twitter:\/\/trending\/(\d{1,25})$/.exec(raw);
-  return trending === null ? fallback : `https://x.com/i/trending/${trending[1]}`;
+  if (trending !== null) return `https://x.com/i/trending/${trending[1]}`;
+  const event = /^twitter:\/\/events\/timeline\/(\d{1,25})$/.exec(raw);
+  return event === null ? fallback : `https://x.com/i/events/${event[1]}`;
 }
 
 function readTrend(item: Json, group: string | null): EngineTrend | undefined {
@@ -673,6 +700,20 @@ function readTrend(item: Json, group: string | null): EngineTrend | undefined {
     context: asString(meta.domain_context) ?? asString(social.text) ?? null,
     url: trendUrl(asString(record(item.trend_url).url) ?? asString(record(meta.url).url), name),
     images: arr(social.contextImageUrls).filter((u) => typeof u === "string"),
+    group,
+  };
+}
+
+/** X's event row (TimelineEventSummary): its title, and the event page its link opens. */
+function readExploreEvent(item: Json, group: string | null): EngineTrend | undefined {
+  const name = asString(item.title);
+  if (name === undefined) return undefined;
+  return {
+    kind: "event",
+    name,
+    context: asString(item.supporting_text) ?? asString(item.time_string) ?? null,
+    url: trendUrl(asString(record(item.url).url), name),
+    images: [],
     group,
   };
 }
@@ -1339,9 +1380,12 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
   const s = (k: string) => asString(variables[k]);
   // One list per query; X's picker opens on its empty query.
   if (op === "GifSearch") return `gifs:${s("query") ?? ""}`;
+  if (op === "AboutAccountQuery") return s("screenName")?.toLowerCase() ?? null;
   // X's Articles page lists Drafts and Published apart.
   if (op === "ArticleEntitiesSlice") return `articles:${s("lifecycle") ?? "Draft"}`;
   if (op === "HomeTimeline") return s("tag") === undefined ? null : `tag:${s("tag")}`;
+  // Following sorted Popular is its own list (X's sort menu); Recent is X's chronological one.
+  if (op === "HomeLatestTimeline") return variables.enableRanking === true ? "popular" : null;
   // A search inside a Community, one list per order and query; Top is X's default, by likes.
   if (op === "CommunityTweetSearchModuleQuery")
     return s("communityId") === undefined || s("query") === undefined
@@ -1378,10 +1422,13 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
         ? id
         : `${id}:${mode}`;
   }
+  if (op === "ModeratedTimeline") return s("rootTweetId") ?? null;
   if (op === "UserByScreenName") return s("screen_name")?.toLowerCase() ?? null;
   // A post's reposters and likers (X's Post activity).
   if (op === "Retweeters" || op === "Favoriters") return s("tweetId") ?? null;
   if (op === "TweetActivityQuery") return s("restId") ?? null;
+  // X's Edit History page (bundle.TweetEditHistory) asks by the post's latest version.
+  if (op === "TweetEditHistory") return s("tweetId") ?? null;
   if (op === "AudioSpaceById" || op === "spacesDetailsProviderQuery") return s("id") ?? null;
   // X's list of the user's Spaces, its first page; X's next pages as its own list scrolls.
   if (op === "spacesOverviewProviderQuery") return s("cursor") === undefined ? "spaces" : null;
@@ -1725,6 +1772,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   const communityAdmin = new Map<string, EngineCommunityAdmin>();
   const games = new Map<string, EngineGame>();
   let prompt: EnginePrompt | undefined;
+  const replyMore: Array<EngineReplyMore> = [];
   let top: string | null = null;
   let bottom: string | null = null;
   const explore = op === "ExplorePage" || op === "GenericTimelineById";
@@ -1789,6 +1837,9 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     } else if (type === "TimelineTrend") {
       const trend = readTrend(node, group);
       if (trend !== undefined) trends.push(trend);
+    } else if (explore && type === "TimelineEventSummary") {
+      const event = readExploreEvent(node, group);
+      if (event !== undefined) trends.push(event);
     } else if (type === "TimelineNotification") {
       const n = readNotification(node);
       if (n !== undefined) notifications.push(n);
@@ -1828,6 +1879,15 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
       if (game !== undefined) games.set(game.gameId, game);
     } else if (type === "TimelineMessagePrompt") {
       prompt ??= readPrompt(node);
+    } else if (
+      op === "TweetDetail" &&
+      (node.cursorType === "ShowMoreThreads" || node.cursorType === "ShowMoreThreadsPrompt")
+    ) {
+      // X's prompt draws its line beside a plain "Show": the line is what names the button.
+      const treatment = record(node.displayTreatment);
+      const label = asString(treatment.labelText) ?? asString(treatment.actionText);
+      const cursor = asString(node.value);
+      if (label !== undefined && cursor !== undefined) replyMore.push({ cursor, label });
     } else if (node.cursorType === "Top" || node.cursorType === "Bottom") {
       const value = asString(node.value) ?? null;
       if (node.cursorType === "Top") top ??= value;
@@ -1865,9 +1925,11 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   if (gifSlice !== null) bottom = asString(record(gifSlice.slice_info).next_cursor) ?? null;
   const folders = readFolderChange(op, variables, data);
   const claims = readClaims(op, data);
+  const chatUnread = op === "ViewerBadgeCounts" ? readChatUnread(data) : undefined;
   const articles = walkTweets(body, readArticle);
   const space = readSpace(op, data);
   const asked = asString(variables.id);
+  const about = readAbout(op, data);
   const spaceUnavailable =
     op === "AudioSpaceById" && space === undefined && asked !== undefined && SPACE_ID.test(asked)
       ? asked
@@ -1915,7 +1977,11 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
             const conversation = conversations.get(p.postId);
             return conversation === undefined ? p : { ...p, conversation };
           }),
-    users: readUsers(body),
+    // X's About names its person without bio, counts or follow state; its rows go in `about`.
+    users:
+      op === "AboutAccountQuery"
+        ? []
+        : readUsers(body, op === "UserByScreenName" ? result(data.user) : undefined),
     people,
     sections,
     order,
@@ -1936,11 +2002,13 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
         : {}),
     ...(gifSlice === null ? {} : { gifs: arr(gifSlice.items).flatMap(readGif) }),
     ...(prompt === undefined ? {} : { prompt }),
+    ...(replyMore.length === 0 ? {} : { replyMore }),
     ...readAnalytics(op, data),
     ...readAccountAnalytics(op, variables, data),
     ...readStoryAndLeague(op, data),
     ...(folders === undefined ? {} : { bookmarkFolders: folders }),
     ...(claims === undefined ? {} : { claims }),
+    ...(chatUnread === undefined ? {} : { chatUnread }),
     ...readRadar(op, data),
     ...readXArticles(op, data),
     ...(listDeleted === undefined ? {} : { listDeleted }),
@@ -1952,6 +2020,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     ...readVideoAnalytics(op, variables, data),
     ...readPostAnalytics(op, variables, data),
     ...(spaceUnavailable === undefined ? {} : { spaceUnavailable }),
+    ...(about === undefined ? {} : { about }),
     ...(communityAdmin.size === 0 ? {} : { communityAdmin: [...communityAdmin.values()] }),
     ...readCommunityCreate(op, data),
     ...readModeration(op, variables, data),
@@ -1959,6 +2028,13 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
 }
 
 const DAY_MS = 86_400_000;
+
+function readChatUnread(data: Json) {
+  const counts = record(result(record(data.viewer_v2).user_results).badge_counts);
+  const valid = (n: unknown): n is number =>
+    typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  return [counts.xchat_unread_count, counts.dm_unread_count].find(valid);
+}
 /** Milliseconds from a number, or from an ISO time or X's `{ iso8601_time }`; NaN for neither. */
 const msOf = (value: unknown) =>
   typeof value === "number"
@@ -2656,7 +2732,7 @@ function readClaims(op: string, data: Json): ReadonlyArray<string> | undefined {
 }
 
 /** Everyone a response names, in either user shape, first sighting per id. */
-function readUsers(body: unknown): ReadonlyArray<EngineUser> {
+function readUsers(body: unknown, profile?: Json): ReadonlyArray<EngineUser> {
   const found = new Map<string, EngineUser>();
   const stack: Array<unknown> = [body];
   while (stack.length > 0) {
@@ -2672,7 +2748,20 @@ function readUsers(body: unknown): ReadonlyArray<EngineUser> {
       !found.has(node.rest_id)
     ) {
       const user = readUser(node);
-      if (user !== undefined) found.set(user.userId, user);
+      if (user === undefined) continue;
+      found.set(
+        user.userId,
+        node === profile
+          ? {
+              ...user,
+              profileDetails: {
+                category:
+                  asString(record(arr(record(node.professional).category)[0]).name)?.trim() || null,
+                birthday: readBirthday(record(node.legacy_extended_profile).birthdate),
+              },
+            }
+          : user,
+      );
     }
     const values = Object.values(node);
     for (let i = values.length - 1; i >= 0; i--) stack.push(values[i]);
@@ -2688,6 +2777,49 @@ function readViewer(value: unknown): EngineViewer | null {
 }
 
 /** X's REST call, on each profile load, for the people the viewer follows who follow that profile. */
+/** X's milliseconds, which it sends as a string of digits, as ISO. */
+const msecIso = (value: unknown) =>
+  isoOf(typeof value === "string" && /^\d{1,15}$/.test(value) ? Number(value) : value) ?? null;
+
+/**
+ * X's About this account (AboutAccountQuery), in the fields X's own About page reads: undefined
+ * for an answer that is not one (an error), null when X answered with no account.
+ */
+function readAbout(op: string, data: Json): EngineAbout | null | undefined {
+  if (op !== "AboutAccountQuery" || !isRecord(data.user_result_by_screen_name)) return undefined;
+  const value = result(data.user_result_by_screen_name);
+  const user = readUser(value);
+  if (user === undefined) return null;
+  const about = record(value.about_profile);
+  const changes = record(about.username_changes);
+  const count = Number.parseInt(asString(changes.count) ?? "", 10);
+  const lastAt = msecIso(changes.last_changed_at_msec);
+  const affiliate = asString(about.affiliate_username);
+  const label = record(record(value.identity_profile_labels_highlighted_label).label);
+  return {
+    userId: user.userId,
+    handle: user.handle,
+    name: user.name,
+    avatarUrl: user.avatarUrl,
+    avatarShape: user.avatarShape,
+    verified: user.verified || record(value.verification).is_blue_verified === true,
+    verifiedType: user.verifiedType,
+    joinedAt: msecIso(record(value.core).created_at_ms) ?? user.joinedAt,
+    joinedIn: asString(about.created_country) ?? null,
+    joinedInAccurate: about.created_country_accurate !== false,
+    basedIn: asString(about.account_based_in) ?? null,
+    basedInAccurate: about.location_accurate !== false,
+    verifiedSince: msecIso(record(record(value.verification_info).reason).verified_since_msec),
+    idVerified: record(value.verification_info).is_identity_verified === true,
+    affiliate:
+      affiliate === undefined || !X_HANDLE.test(affiliate)
+        ? null
+        : { handle: affiliate, badgeUrl: asString(record(label.badge).url) ?? null },
+    usernameChanges: count > 0 && lastAt !== null ? { count, lastAt } : null,
+    connectedVia: asString(about.source) ?? null,
+  };
+}
+
 export const isKnownFollowersUrl = (url: string) =>
   url.includes("/i/api/1.1/friends/following/list.json");
 
@@ -2697,13 +2829,20 @@ export const isKnownFollowersUrl = (url: string) =>
  */
 export function renderKnownFollowers(url: string, body: unknown): EngineBatch | null {
   const userId = URL.canParse(url) ? new URL(url).searchParams.get("user_id") : null;
-  const count = record(body).total_count;
+  const response = record(body);
+  const count = response.total_count;
   if (userId === null || !X_ID.test(userId) || !Number.isSafeInteger(count) || Number(count) < 0)
     return null;
   return {
     ...renderEngineBatch("FriendsFollowingList", {}, {}),
     key: userId,
     knownFollowers: Number(count),
+    knownFollowerPreview: arr(response.users)
+      .slice(0, 3)
+      .flatMap((value) => {
+        const legacy = record(value);
+        return miniUser({ rest_id: legacy.id_str, legacy });
+      }),
   };
 }
 
@@ -2737,9 +2876,9 @@ export function renderProfileSave(url: string, body: unknown): EngineBatch | nul
   };
 }
 
-/** A batch that only names the signed-in account, as X's nav shows it. */
-export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
-  op: "ViewerFromNav",
+/** A batch for X's call `op` that carries nothing a list draws. */
+const bare = (op: string): EngineBatch => ({
+  op,
   key: null,
   cursor: null,
   top: null,
@@ -2756,8 +2895,27 @@ export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
   communities: [],
   homeTabs: null,
   exploreTabs: null,
+  viewer: null,
+});
+
+/** A batch that only names the signed-in account, as X's nav shows it. */
+export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
+  ...bare("ViewerFromNav"),
   viewer,
 });
+
+/** X answered `op` with 429: its `x-rate-limit-reset` (epoch seconds), else X's 15-minute window. */
+export const rateLimitBatch = (
+  op: string,
+  headers: Readonly<Record<string, unknown>>,
+  now = Date.now(),
+): EngineBatch => {
+  const reset = Number(
+    Object.entries(headers).find(([name]) => name.toLowerCase() === "x-rate-limit-reset")?.[1],
+  );
+  const until = reset * 1000 > now ? reset * 1000 : now + 15 * 60_000;
+  return { ...bare(op), rateLimitedUntil: new Date(until).toISOString() };
+};
 
 /** Whether a batch carries anything a screen draws; X's many housekeeping calls carry nothing. */
 export const hasEngineContent = (b: EngineBatch) =>
@@ -2782,6 +2940,7 @@ export const hasEngineContent = (b: EngineBatch) =>
   b.prompt !== undefined ||
   b.analytics !== undefined ||
   b.knownFollowers !== undefined ||
+  b.about !== undefined ||
   b.accountAnalytics !== undefined ||
   b.activeFollowers !== undefined ||
   b.videoAnalytics !== undefined ||
@@ -2791,6 +2950,7 @@ export const hasEngineContent = (b: EngineBatch) =>
   b.leaders !== undefined ||
   b.bookmarkFolders !== undefined ||
   b.claims !== undefined ||
+  b.chatUnread !== undefined ||
   // A folder, or Bookmarks, X answered with no posts: the screen says it is empty.
   (b.key !== null && (b.op === "BookmarkFolderTimeline" || b.op === "Bookmarks")) ||
   // X's Radar: an empty list or a query X found no posts for still reaches its screen.

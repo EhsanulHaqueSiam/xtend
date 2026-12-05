@@ -1,4 +1,5 @@
 import type {
+  EngineAbout,
   EngineAccountAnalytics,
   EngineArticle,
   EngineBatch,
@@ -107,8 +108,81 @@ function encodeUser(u: EngineUser, typed = true): Json {
     ...when(u.offersSubscriptions !== undefined, () => ({
       super_follow_eligible: u.offersSubscriptions,
     })),
+    ...when(u.subscribed !== undefined, () => ({ super_following: u.subscribed })),
+    ...when(u.canMessage !== undefined, () => ({ dm_permissions: { can_dm: u.canMessage } })),
+    ...(u.profileDetails?.category == null
+      ? {}
+      : {
+          professional: {
+            rest_id: u.userId,
+            category: [
+              { id: 1, name: u.profileDetails.category, icon_name: "IconBriefcaseStroke" },
+            ],
+          },
+        }),
+    ...(u.profileDetails?.birthday == null
+      ? {}
+      : {
+          legacy_extended_profile: {
+            birthdate: {
+              month: u.profileDetails.birthday.month,
+              day: u.profileDetails.birthday.day,
+              ...(u.profileDetails.birthday.year === null
+                ? {}
+                : { year: u.profileDetails.birthday.year }),
+              visibility: u.profileDetails.birthday.visibility,
+              year_visibility: u.profileDetails.birthday.yearVisibility,
+            },
+          },
+        }),
   };
 }
+
+/** X's About this account answer for one person, in the fields X's About page asks for. */
+const encodeAbout = (a: EngineAbout): Json => ({
+  __typename: "User",
+  rest_id: a.userId,
+  profile_image_shape: a.avatarShape,
+  core: {
+    screen_name: a.handle,
+    name: a.name,
+    ...when(a.joinedAt !== null, () => ({ created_at_ms: Date.parse(a.joinedAt!) })),
+  },
+  avatar: a.avatarUrl === null ? {} : { image_url: a.avatarUrl },
+  about_profile: {
+    ...when(a.joinedIn !== null, () => ({
+      created_country: a.joinedIn,
+      created_country_accurate: a.joinedInAccurate,
+    })),
+    ...when(a.basedIn !== null, () => ({
+      account_based_in: a.basedIn,
+      location_accurate: a.basedInAccurate,
+    })),
+    ...when(a.affiliate !== null, () => ({ affiliate_username: a.affiliate!.handle })),
+    // X counts in a string, and sends "0" with no date for an account never renamed.
+    username_changes:
+      a.usernameChanges === null
+        ? { count: "0" }
+        : {
+            count: String(a.usernameChanges.count),
+            last_changed_at_msec: String(Date.parse(a.usernameChanges.lastAt)),
+          },
+    ...when(a.connectedVia !== null, () => ({ source: a.connectedVia })),
+  },
+  verification: {
+    is_blue_verified: a.verified,
+    ...when(a.verifiedType !== null, () => ({ verified_type: a.verifiedType })),
+  },
+  verification_info: {
+    is_identity_verified: a.idVerified,
+    ...when(a.verifiedSince !== null, () => ({
+      reason: { verified_since_msec: String(Date.parse(a.verifiedSince!)) },
+    })),
+  },
+  ...when(a.affiliate?.badgeUrl != null, () => ({
+    identity_profile_labels_highlighted_label: { label: { badge: { url: a.affiliate!.badgeUrl } } },
+  })),
+});
 
 /** A person as X's v1.1 REST calls answer (account/update_profile and its picture calls). */
 export const encodeRestUser = (u: EngineUser): Json => ({
@@ -569,6 +643,17 @@ function runs<A>(items: ReadonlyArray<A>, key: (a: A) => string | null) {
 }
 
 function trendItem(t: EngineTrend): Json {
+  if (t.kind === "event") {
+    const eventId = new URL(t.url).pathname.split("/")[3];
+    return {
+      itemType: "TimelineEventSummary",
+      __typename: "TimelineEventSummary",
+      event: { rest_id: eventId },
+      title: t.name,
+      supporting_text: t.context,
+      url: { url: `twitter://events/timeline/${eventId}`, urlType: "DeepLink" },
+    };
+  }
   return {
     itemType: "TimelineTrend",
     __typename: "TimelineTrend",
@@ -934,6 +1019,21 @@ function timelineEntries(batch: EngineBatch, users: ReadonlyMap<string, EngineUs
       ),
     );
 
+  // X's buttons under a thread's replies; its spam prompt draws its line beside a plain "Show".
+  for (const m of batch.replyMore ?? []) {
+    const prompt = m.label === "Show probable spam";
+    entries.push(
+      item(`cursor-showmorethreads${prompt ? "prompt" : ""}-${m.cursor}`, {
+        itemType: "TimelineTimelineCursor",
+        __typename: "TimelineTimelineCursor",
+        value: m.cursor,
+        cursorType: prompt ? "ShowMoreThreadsPrompt" : "ShowMoreThreads",
+        displayTreatment: prompt
+          ? { actionText: "Show", labelText: m.label }
+          : { actionText: m.label },
+      }),
+    );
+  }
   if (batch.bottom !== null) entries.push(cursorEntry("Bottom", batch.bottom));
   return entries;
 }
@@ -1330,6 +1430,19 @@ export function encodeBody(
   switch (batch.op) {
     case "Viewer":
       return batch.viewer === null ? { data: {} } : viewerBody(batch.viewer);
+    case "ViewerBadgeCounts":
+      return {
+        data: {
+          viewer_v2: {
+            user_results: {
+              result: {
+                __typename: "User",
+                badge_counts: { xchat_unread_count: batch.chatUnread, dm_unread_count: 0 },
+              },
+            },
+          },
+        },
+      };
     case "HomeTimeline":
     case "HomeLatestTimeline":
       return { data: { home: { home_timeline_urt: timeline() } } };
@@ -1359,6 +1472,13 @@ export function encodeBody(
       };
     case "TweetDetail":
       return { data: { threaded_conversation_with_injections_v2: timeline() } };
+    // bundle.TweetEditHistory reads the timeline inside the post's own result.
+    case "TweetEditHistory":
+      return {
+        data: {
+          tweet_result_by_rest_id: { result: { edit_history_timeline: { timeline: timeline() } } },
+        },
+      };
     case "AudioSpaceById": {
       const space = batch.spaces?.[0];
       return space === undefined ? { data: {} } : encodeSpace(space);
@@ -1464,6 +1584,13 @@ export function encodeBody(
             },
           };
     }
+    case "AboutAccountQuery":
+      return {
+        data: {
+          user_result_by_screen_name:
+            batch.about == null ? {} : { result: encodeAbout(batch.about) },
+        },
+      };
     case "UserByScreenName": {
       const user = batch.users[0];
       return { data: { user: user === undefined ? {} : { result: encodeUser(user) } } };
@@ -1913,6 +2040,8 @@ export function encodeBody(
       return { data: { list: { subscribers_timeline: { timeline: timeline() } } } };
     case "Retweeters":
       return { data: { retweeters_timeline: { timeline: timeline() } } };
+    case "ModeratedTimeline":
+      return { data: { tweet: { result: { timeline_response: { timeline: timeline() } } } } };
     case "Favoriters":
       return { data: { favoriters_timeline: { timeline: timeline() } } };
     case "ConnectTabTimeline":

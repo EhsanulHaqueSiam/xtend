@@ -91,6 +91,7 @@ function GameScreen() {
   return (
     <Timeline
       surface={gameSurface(id, tab)}
+      keepPlace
       header={
         <XTitle
           title={teams}

@@ -13,19 +13,13 @@ import {
   Repeat2,
   Share,
 } from "lucide-react";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 
 import { isElectron } from "../../env";
+import { AutoVideo } from "./AutoVideo";
 import { cn } from "../../lib/utils";
 import { askFollow, engineAtom, updateEngine, youFollow } from "../../state/engine";
-import { useSessionLane } from "../../state/settings";
+import { useSessionLane, useVideoAutoplay } from "../../state/settings";
 import {
   xAct,
   xOverAtom,
@@ -40,14 +34,15 @@ import { useDropPost } from "../shell/drops";
 import { Menu, MenuItem } from "../ui/menu";
 import { useXPress } from "./useXPress";
 import { useExplainPost } from "./GrokExplain";
-import { FollowButton } from "./FollowButton";
+import { FollowButton, SubscribeButton } from "./FollowButton";
 import { HoverCard } from "./HoverCard";
 import { viewerAtom } from "./MediaViewer";
 import { ContextLine, LinkCard, Note, Poll } from "./PostParts";
 import { PostEditor } from "./PostEditor";
 import { RichText } from "./RichText";
 import { SpaceCard } from "./SpaceCard";
-import { avatar96, engagement, viewsPerHour, xAge, xStamp } from "./format";
+import { avatar96, engagement, viewsPerHour, xStamp } from "./format";
+import { useMinute, XAge } from "./XAge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 export const postUrl = (p: EnginePost) => `https://x.com/${p.author.handle}/status/${p.postId}`;
@@ -159,7 +154,7 @@ export function Avatar({
 
 /** One photo, video or GIF in X's grid; a video plays in Xtend's player (fullscreen, picture in picture, speed). */
 /** "0:47", X's length badge on a video. */
-const duration = (ms: number) =>
+export const duration = (ms: number) =>
   `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
 function MediaItem({
@@ -174,6 +169,7 @@ function MediaItem({
   readonly still: boolean;
   readonly onView: () => void;
 }) {
+  const autoplay = useVideoAutoplay();
   const cls = cn("block w-full cursor-zoom-in bg-white/[0.04] object-cover", fill && "h-full");
   if (m.kind === "photo" || m.videoUrl === null)
     return (
@@ -216,87 +212,24 @@ function MediaItem({
         </span>
       </span>
     );
-  if (m.kind === "video") return <AutoVideo url={m.videoUrl} poster={m.url} fill={fill} />;
+  if (m.kind === "video")
+    return <AutoVideo url={m.videoUrl} poster={m.url} fill={fill} onView={onView} />;
   return (
     <span className={cn("relative block bg-black", fill && "h-full")}>
       <video
         src={m.videoUrl}
         poster={m.url}
-        autoPlay
+        autoPlay={autoplay}
         loop
         muted
         playsInline
         preload="metadata"
-        className={cn("block w-full bg-black object-cover", fill && "h-full")}
+        className={cn("block w-full cursor-zoom-in bg-black object-cover", fill && "h-full")}
+        onClick={onView}
       />
       <span className="absolute bottom-2 left-2 rounded bg-black/70 px-1 text-[11px] font-bold">
         GIF
       </span>
-    </span>
-  );
-}
-
-/**
- * A video as X plays it in a list: muted and looping on its own while half of it is in view,
- * paused once scrolled away. One click turns the sound on and gives the player's controls.
- */
-function AutoVideo({
-  url,
-  poster,
-  fill,
-}: {
-  readonly url: string;
-  readonly poster: string;
-  readonly fill: boolean;
-}) {
-  const ref = useRef<HTMLVideoElement>(null);
-  const [muted, setMuted] = useState(true);
-  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- plays and pauses with how much of the video is on screen.
-  useEffect(() => {
-    const video = ref.current;
-    if (video === null) return;
-    const seen = new IntersectionObserver(
-      ([entry]) => {
-        if (entry !== undefined && entry.intersectionRatio >= 0.5)
-          void video.play().catch(() => {});
-        else video.pause();
-      },
-      { threshold: 0.5 },
-    );
-    seen.observe(video);
-    return () => seen.disconnect();
-  }, []);
-  const unmute = () => {
-    if (ref.current !== null) ref.current.muted = false;
-    setMuted(false);
-  };
-  return (
-    <span className={cn("relative block bg-black", fill && "h-full")}>
-      <video
-        ref={ref}
-        src={url}
-        poster={poster}
-        controls={!muted}
-        muted={muted}
-        // The muted preview loops, as a GIF does, rather than freezing on its last frame.
-        loop={muted}
-        playsInline
-        preload="metadata"
-        className={cn("block w-full bg-black object-cover", fill && "h-full")}
-        onClick={muted ? unmute : undefined}
-      />
-      {muted ? (
-        <button
-          type="button"
-          aria-label="Unmute"
-          className="absolute right-2 bottom-2 grid size-8 cursor-pointer place-items-center rounded-full bg-black/70"
-          onClick={unmute}
-        >
-          <svg viewBox="0 0 24 24" className="size-[18px] fill-white">
-            <path d="M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4-2.7-2.7z" />
-          </svg>
-        </button>
-      ) : null}
     </span>
   );
 }
@@ -336,14 +269,7 @@ function Media({
           key={m.url}
           className={cn("block h-full min-h-0", media.length === 3 && i === 0 && "row-span-2")}
         >
-          <MediaItem
-            m={m}
-            fill
-            still={still}
-            onView={() =>
-              view({ media, index: media.filter((x) => x.kind === "photo").indexOf(m) })
-            }
-          />
+          <MediaItem m={m} fill still={still} onView={() => view({ media, index: i })} />
         </span>
       ))}
     </div>
@@ -377,7 +303,7 @@ export function QuoteBox({
         ) : null}
         <Affiliate user={qAuthor} />
         <span className={cn("truncate", X_GRAY)}>
-          @{quoted.author.handle} · {xAge(quoted.createdAt)}
+          @{quoted.author.handle} · <XAge iso={quoted.createdAt} />
         </span>
       </div>
       <p className="line-clamp-6 px-3 pt-0.5 pb-3 text-[15px] leading-5 break-words whitespace-pre-wrap">
@@ -475,6 +401,7 @@ function Action({
 
 /** Xtend's line under a post: how it is doing, in mono, out of X's way. */
 function XtendLine({ post }: { readonly post: EnginePost }) {
+  useMinute();
   const er = engagement(post);
   const vph = viewsPerHour(post);
   if (er === null && vph === null) return null;
@@ -509,6 +436,7 @@ export function XPostView({
   threaded = false,
   onOpen,
   onHover,
+  status,
   under,
 }: {
   readonly post: EnginePost;
@@ -519,6 +447,7 @@ export function XPostView({
   readonly threaded?: boolean;
   readonly onOpen?: ((post: EnginePost) => void) | undefined;
   readonly onHover?: (() => void) | undefined;
+  readonly status?: ReactNode;
   /** The focal post's row under its actions, as X draws its reply sort there. */
   readonly under?: ReactNode;
 }) {
@@ -646,6 +575,13 @@ export function XPostView({
       params: { id: post.postId },
       search: { h: post.author.handle },
     });
+  /** X's Edit History page, by the post's latest version as X's own "Last edited" link names it. */
+  const openHistory = () =>
+    void navigate({
+      to: "/post/$id/history",
+      params: { id: post.edits.at(-1) ?? post.postId },
+      search: { h: post.author.handle },
+    });
   /**
    * X's moderators' row on a Community's post, "Search @x’s posts in this Community", as Xtend's
    * own search inside the Community open now. False for any other row.
@@ -659,31 +595,40 @@ export function XPostView({
   };
   /**
    * X's own row for the user's click; X's dialogs (Report, Block, Send via Chat) show over the main
-   * area. Post activity and Post analytics, X's own pages, are Xtend's native screens of them.
+   * area. Post activity, Post analytics and Hidden replies, X's own pages, are Xtend's native screens of them.
    */
   const pressX = (label: string, menu: XPostMenu = "more") =>
-    label === "View post activity"
+    label === "View hidden replies"
       ? void navigate({
-          to: "/post/$id/activity",
+          to: "/post/$id/hidden",
           params: { id: post.postId },
-          search: { h: post.author.handle, tab: "quotes" },
+          search: { h: post.author.handle },
         })
-      : label === "View post analytics"
-        ? openAnalytics()
-        : searchInCommunity(label)
-          ? undefined
-          : pressRow(async () => {
-              // X's own "Follow @handle" / "Unfollow @handle" row for this author: what X's menu says
-              // afterwards holds like a Follow button's press.
-              const follow = /^(?:Follow|Unfollow) @(\w{1,15})$/.exec(label);
-              if (follow === null || follow[1]!.toLowerCase() !== post.author.handle.toLowerCase())
-                return xPostMenuPress(xPost, label, setOver, menu);
-              const pressed = await xPostFollowPress(xPost, label, setOver);
-              const following = pressed?.following ?? null;
-              if (following !== null)
-                setEngine(updateEngine((s) => askFollow(s, post.author.userId, following)));
-              return pressed?.outcome ?? null;
-            });
+      : label === "View post activity"
+        ? void navigate({
+            to: "/post/$id/activity",
+            params: { id: post.postId },
+            search: { h: post.author.handle, tab: "quotes" },
+          })
+        : label === "View post analytics"
+          ? openAnalytics()
+          : searchInCommunity(label)
+            ? undefined
+            : pressRow(async () => {
+                // X's own "Follow @handle" / "Unfollow @handle" row for this author: what X's menu says
+                // afterwards holds like a Follow button's press.
+                const follow = /^(?:Follow|Unfollow) @(\w{1,15})$/.exec(label);
+                if (
+                  follow === null ||
+                  follow[1]!.toLowerCase() !== post.author.handle.toLowerCase()
+                )
+                  return xPostMenuPress(xPost, label, setOver, menu);
+                const pressed = await xPostFollowPress(xPost, label, setOver);
+                const following = pressed?.following ?? null;
+                if (following !== null)
+                  setEngine(updateEngine((s) => askFollow(s, post.author.userId, following)));
+                return pressed?.outcome ?? null;
+              });
 
   const name = (
     <span className="flex min-w-0 items-center gap-1">
@@ -901,7 +846,12 @@ export function XPostView({
           </div>
         )}
         <div className="flex items-center gap-2">
-          <button type="button" className="cursor-pointer" onClick={openProfile}>
+          <button
+            type="button"
+            aria-label={`Profile of @${post.author.handle}`}
+            className="cursor-pointer"
+            onClick={openProfile}
+          >
             <Avatar url={post.avatarUrl} size={40} square={square} />
           </button>
           <div className="min-w-0 text-[15px] leading-5">
@@ -912,6 +862,9 @@ export function XPostView({
           {author !== undefined && youFollow(engine, author) ? null : (
             <FollowButton user={author} size="sm" />
           )}
+          {!own && author?.offersSubscriptions === true && author.subscribed !== true ? (
+            <SubscribeButton user={author} />
+          ) : null}
           <span className="flex shrink-0 items-center gap-3">
             {grok}
             {menu}
@@ -937,8 +890,13 @@ export function XPostView({
           {post.aiGenerated ? <p className={cn("text-[13px]", X_GRAY)}>Made with AI</p> : null}
         </div>
         <p className={cn("mt-4 pb-4 text-[15px]", X_GRAY)}>
-          {post.edits.length > 1 ? "Last edited " : ""}
-          {xStamp(post.createdAt)}
+          {post.edits.length > 1 ? (
+            <button type="button" className="cursor-pointer hover:underline" onClick={openHistory}>
+              Last edited {xStamp(post.createdAt)}
+            </button>
+          ) : (
+            xStamp(post.createdAt)
+          )}
           {views === null ? null : (
             <>
               {" · "}
@@ -983,6 +941,7 @@ export function XPostView({
         <HoverCard author={post.author} avatarUrl={post.avatarUrl}>
           <button
             type="button"
+            aria-label={`Profile of @${post.author.handle}`}
             className="cursor-pointer"
             onClick={(e) => {
               e.stopPropagation();
@@ -1010,7 +969,7 @@ export function XPostView({
                 ·{" "}
                 <Tooltip>
                   <TooltipTrigger render={<time dateTime={post.createdAt} />}>
-                    {xAge(post.createdAt)}
+                    <XAge iso={post.createdAt} />
                   </TooltipTrigger>
                   <TooltipPopup>{xStamp(post.createdAt)}</TooltipPopup>
                 </Tooltip>
@@ -1052,8 +1011,18 @@ export function XPostView({
         <Extras post={post} onVote={own ? undefined : vote} />
         {post.aiGenerated ? <p className={cn("text-[13px]", X_GRAY)}>Made with AI</p> : null}
         {post.edits.length > 1 ? (
-          <p className={cn("text-[13px]", X_GRAY)}>Last edited {xStamp(post.createdAt)}</p>
+          <button
+            type="button"
+            className={cn("w-fit cursor-pointer text-left text-[13px] hover:underline", X_GRAY)}
+            onClick={(e) => {
+              e.stopPropagation();
+              openHistory();
+            }}
+          >
+            Last edited {xStamp(post.createdAt)}
+          </button>
         ) : null}
+        {status}
         {actions}
         <XtendLine post={post} />
       </div>
