@@ -113,8 +113,11 @@ Grok (Explain this post, Compose's Ask Grok) reads the same page: X's own Grok b
 opens X's drawer or Grok page, and the engine then shows X's Grok page, as X's drawer's full page
 button does. X draws Grok's images from blobs of its own page, fetched with grok.com's credentials,
 so X's page makes the copies the app draws.
-The older client has no such hooks, so it, and X's grok.com link prompt (`/i/jf/grok`), show over
-the main area for the user to use in X's own page.
+The older client (`bundle.Grok`) has no such hooks: its history and answers come from X's own
+GraphQL and stream the capture hands the window (`state/grokLegacy.ts`), and its controls are
+found by X's English labels (the model button carries the model's name). Its grok.com REST
+backend, for accounts X has moved there, is not read. X's grok.com link prompt (`/i/jf/grok`)
+shows over the main area for the user to answer in X's own page.
 
 Articles are Xtend drafts written in Xtend's editor; X's own drafts are only read, off X's
 Articles page (ArticleEntitiesSlice) and its preview (ArticleEntityResultByRestId). X's editor

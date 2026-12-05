@@ -1351,6 +1351,68 @@ const SCRIPT = String.raw`
     if (kind === "delete-confirm") return void grokWrite({ kind: "delete", conversation: id });
     if (kind === "cancel") return void grokRedraw();
   }, true);
+  // X's older Grok client (bundle.Grok): Focus Mode is X's view alone; the model menu and its
+  // "Models" submenu, Private, and the History drawer's More, Rename (saved when its field loses
+  // focus) and Delete (at once) write to mock X, and the page draws anew, its open drawer too.
+  const legacyTemplate = (name) => shown.el.querySelector("template[data-mock-legacy-" + name + "]").content.firstElementChild.cloneNode(true);
+  const legacyMenus = () => { for (const m of layers.querySelectorAll("[data-mock-legacy-menu]")) m.remove(); };
+  async function legacyWrite(body) {
+    await post("/__mock/grok", body);
+    const entry = shown;
+    if (!entry || location.pathname !== "/i/grok") return;
+    cache.clear();
+    const view = await load(here());
+    entry.el.replaceChildren(...fragment(view.html).childNodes);
+    const drawer = layers.querySelector("[data-mock-legacy-drawer]");
+    drawer?.replaceWith(legacyTemplate("history"));
+  }
+  document.addEventListener("click", (event) => {
+    const el = event.target instanceof Element ? event.target.closest("[data-mock-legacy], [data-mock-legacy-model], [data-mock-legacy-menu] a[href], [data-mock-legacy-drawer] a[href]") : null;
+    if (!el) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const kind = el.dataset.mockLegacy;
+    if (kind === "focus") return void el.setAttribute("aria-label", el.getAttribute("aria-label") === "Focus Mode" ? "Exit Focus Mode" : "Focus Mode");
+    if (kind === "models") {
+      if (layers.querySelector("[data-mock-legacy-menu]")) return legacyMenus();
+      return void layers.append(legacyTemplate("models"));
+    }
+    if (kind === "models-more") return void layers.append(legacyTemplate("more"));
+    if (el.dataset.mockLegacyModel) {
+      legacyMenus();
+      log("grok:model");
+      return void legacyWrite({ kind: "model", title: el.dataset.mockLegacyModel });
+    }
+    if (kind === "private") return void legacyWrite({ kind: "private" });
+    if (kind === "history") {
+      if (!layers.querySelector("[data-mock-legacy-drawer]")) layers.append(legacyTemplate("history"));
+      return;
+    }
+    if (kind === "close") return void layers.querySelector("[data-mock-legacy-drawer]")?.remove();
+    if (kind === "row-more") {
+      legacyMenus();
+      const menu = legacyTemplate("row");
+      menu.dataset.for = el.closest("[data-mock-legacy-slot]").dataset.mockLegacySlot;
+      return void layers.append(menu);
+    }
+    if (kind === "rename" || kind === "delete") {
+      const id = el.closest("[data-mock-legacy-menu]").dataset.for;
+      legacyMenus();
+      if (kind === "delete") return void legacyWrite({ kind: "delete", conversation: id });
+      const slot = layers.querySelector('[data-mock-legacy-slot="' + CSS.escape(id) + '"]');
+      const field = document.createElement("textarea");
+      field.value = slot.querySelector("a span").textContent;
+      slot.replaceChildren(field);
+      field.focus();
+      field.addEventListener("blur", () => void legacyWrite({ kind: "rename", conversation: id, title: field.value }), { once: true });
+      return;
+    }
+    // A model's upsell link, or a chat in the drawer: X's router goes there.
+    legacyMenus();
+    layers.querySelector("[data-mock-legacy-drawer]")?.remove();
+    log("grok:" + el.getAttribute("href"));
+    return go(el.getAttribute("href"), false);
+  }, true);
   // X's Articles: its pen makes a draft and opens X's editor. The editor saves its title, and its
   // content a moment after each change (Publish stays off meanwhile); a cover goes up through X's
   // crop dialog's Apply; Publish opens X's dialog, whose Publish publishes and opens the post.
