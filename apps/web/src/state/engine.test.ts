@@ -326,6 +326,11 @@ it("files pinned Home tabs, Lists, Communities and Explore tabs under their own 
     "search:Latest:from:theo",
     "search",
   ]);
+  // X's Lists tab is a search of its own, which lists Lists, not posts.
+  expect(surfacesOf({ op: "SearchTimeline", key: "Lists:react" })).toEqual([
+    "search:Lists:react",
+    "search",
+  ]);
   expect(surfacesOf({ op: "TweetDetail", key: "42" })).toEqual(["post:42", "post"]);
   expect(surfacesOf({ op: "TweetDetail", key: "42:Recency" })).toEqual([
     postSurface("42", "Recency"),

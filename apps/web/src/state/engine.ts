@@ -86,7 +86,7 @@ export type ProfileTab =
   | "highlights"
   | "subs";
 /** @public X's search tabs, by the product name X's request carries. */
-export type SearchProduct = "Top" | "Latest" | "People" | "Media";
+export type SearchProduct = "Top" | "Latest" | "People" | "Media" | "Lists";
 
 /**
  * Pages keyed by what they show, so a page X serves again from its own cache (no fetch) still has
@@ -243,6 +243,7 @@ const SEARCH_PRODUCTS: ReadonlyArray<string> = [
   "Latest",
   "People",
   "Media",
+  "Lists",
 ] satisfies ReadonlyArray<SearchProduct>;
 const isProduct = (p: string): p is SearchProduct => SEARCH_PRODUCTS.includes(p);
 

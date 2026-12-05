@@ -511,6 +511,12 @@ export function createMockState(options: MockOptions = {}) {
         k,
         found.filter((p) => p.hasMedia),
       );
+    // X's Lists tab: Lists named for the words, else the Lists X has.
+    if (product === "Lists") {
+      const all = [...xLists.values()].map((l) => ({ ...l, group: null }));
+      const named = all.filter((l) => words.some((w) => l.name.toLowerCase().includes(w)));
+      return page("SearchTimeline", k, [], { lists: named.length > 0 ? named : all });
+    }
     if (product === "Latest")
       return page(
         "SearchTimeline",
@@ -592,6 +598,16 @@ export function createMockState(options: MockOptions = {}) {
         group,
       };
     });
+
+  /** A person as X's REST calls send one (search/typeahead), by the fields X's page reads. */
+  const restUser = (u: EngineUser) => ({
+    id_str: u.userId,
+    name: u.name,
+    screen_name: u.handle,
+    profile_image_url_https: u.avatarUrl ?? "",
+    verified: false,
+    ext_is_blue_verified: u.verified,
+  });
 
   const listsPage = fixture("ListsManagementPageTimeline", null)!;
   // The fixtures' Lists in X's order on its Lists page, with what the user's writes changed.
@@ -1662,6 +1678,28 @@ export function createMockState(options: MockOptions = {}) {
     batchFor,
     respond,
     knownFollowers,
+    /** X's search/typeahead answer: searches for the text, then the people it matches. */
+    typeahead: (q: string) => {
+      const t = q.trim().toLowerCase();
+      const users = people
+        .filter((u) => `${u.name} ${u.handle}`.toLowerCase().includes(t))
+        .slice(0, 5)
+        .map(restUser);
+      const topics = [t, `#${t.replace(/\s+/g, "")}`].map((topic) => ({ topic }));
+      return {
+        query: q,
+        num_results: users.length + topics.length,
+        users,
+        topics,
+        events: [],
+        lists: [],
+      };
+    },
+    /** The recent searches X keeps on the device: two searches, then a profile opened. */
+    recentSearches: () => ({
+      queries: ["design system", "from:theo"],
+      users: people.slice(0, 1).map(restUser),
+    }),
     write,
     post,
     user,

@@ -726,7 +726,7 @@ export function route(
       ],
       paged: tab.id === "for_you" ? 0 : undefined,
       render: ([b]) =>
-        `<div class="bar"><input aria-label="Search query" placeholder="Search"><a href="/settings/explore" aria-label="Settings">⚙</a></div>${tabs(
+        `<div class="bar"><input data-testid="SearchBox_Search_Input" aria-label="Search query" placeholder="Search"><a href="/settings/explore" aria-label="Settings">⚙</a></div>${tabs(
           "Explore",
           state.exploreTabs.map((t) => ({
             label: t.label,
@@ -763,7 +763,7 @@ export function route(
             href: `/search?q=${encodeURIComponent(query)}&src=typed_query${t.f === null ? "" : `&f=${t.f}`}`,
             on: t.product === tab.product,
           })),
-        )}<section data-list>${tab.product === "People" ? peopleOf(b ?? null) : postsOf(b ?? null, state)}</section>`,
+        )}<section data-list>${tab.product === "People" ? peopleOf(b ?? null) : tab.product === "Lists" ? (b?.lists ?? []).map(listRow).join("") : postsOf(b ?? null, state)}</section>`,
     };
   }
   if (lower === "i" && second === "connect_people") {

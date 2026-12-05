@@ -23,6 +23,7 @@ import {
   xAudienceCard,
   xGifIdle,
   xGifPicker,
+  xTypeahead,
   xPostMenu,
   xOverEnded,
   xPickCommunitySearchTab,
@@ -2995,6 +2996,37 @@ it("ends a move of the engine X's router never answers, on its signal or X's pag
     expect(reloaded()).toBe(false);
     markXReady();
     await expect.poll(reloaded).toBe(true);
+  } finally {
+    registerXWebview(null);
+  }
+});
+
+it("reads X's search dropdown for the typed text only: a query overtaken reads nothing, the last query's rows are not this one's", async () => {
+  using _clock = fakeTimers();
+  // X's box and its dropdown: X answers 800 ms after each keystroke, keeping the last rows until.
+  document.body.innerHTML = `<input data-testid="SearchBox_Search_Input" aria-controls="dd"><div id="dd" role="listbox"><div role="option"><div>old</div></div></div>`;
+  const box = document.querySelector("input")!;
+  box.addEventListener("input", () => {
+    const q = box.value;
+    setTimeout(() => {
+      if (box.value !== q) return;
+      document.getElementById("dd")!.innerHTML =
+        `<div role="option"><div>${q}</div></div>` +
+        `<div role="option"><div><img src="https://pbs.twimg.com/a.jpg"></div><div>Mira</div><div>@mira_b</div></div>` +
+        `<div role="option"><div>Go to @${q}</div></div>`;
+    }, 800);
+  });
+  inThisPage(() => "https://x.com/explore");
+  try {
+    const first = xTypeahead("mi");
+    const second = xTypeahead("mira");
+    await vi.runAllTimersAsync();
+    expect(await first).toBeNull();
+    expect(await second).toEqual([
+      { kind: "query", text: "mira" },
+      { kind: "user", handle: "mira_b", name: "Mira", avatarUrl: "https://pbs.twimg.com/a.jpg" },
+      { kind: "user", handle: "mira", name: "", avatarUrl: null },
+    ]);
   } finally {
     registerXWebview(null);
   }

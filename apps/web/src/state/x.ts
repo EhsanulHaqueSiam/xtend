@@ -2502,6 +2502,110 @@ export type XGifPicker = ReturnType<typeof xGifPicker>;
 /** Resolves once every GIF picker's steps in X's page are done, closes included; Post waits for it. */
 export const xGifIdle = () => gifStep.then(() => undefined);
 
+/** One row of X's search dropdown: a search to run, or a person to open ("Go to @x" has no name). */
+export type XSuggestion =
+  | { readonly kind: "query"; readonly text: string }
+  | {
+      readonly kind: "user";
+      readonly handle: string;
+      readonly name: string;
+      readonly avatarUrl: string | null;
+    };
+
+const isSuggestion = (row: unknown): row is XSuggestion => {
+  if (typeof row !== "object" || row === null) return false;
+  const r = row as Record<string, unknown>;
+  return r.kind === "query"
+    ? typeof r.text === "string" && r.text !== ""
+    : r.kind === "user" &&
+        typeof r.handle === "string" &&
+        /^\w{1,15}$/.test(r.handle) &&
+        typeof r.name === "string" &&
+        (r.avatarUrl === null || typeof r.avatarUrl === "string");
+};
+
+// X's search box, the same test id on its Search and Explore pages in both of X's clients.
+const SEARCH_BOX = '[data-testid="SearchBox_Search_Input"]';
+let typeaheadStep: Promise<unknown> = Promise.resolve();
+let typeaheadAsked: string | null = null;
+
+/**
+ * Types `query` into X's own search box on the engine's page (Search or Explore) and reads the
+ * rows X's dropdown draws for it: X's typeahead while there is text, X's recent searches (kept in
+ * X's own page) while there is none. Reads only: nothing in X's dropdown is pressed. Calls go one
+ * at a time; one a newer query overtook resolves null, as does a page with no box or no engine.
+ */
+export const xTypeahead = (query: string): Promise<ReadonlyArray<XSuggestion> | null> => {
+  typeaheadAsked = query;
+  const step = typeaheadStep.then(() =>
+    typeaheadAsked !== query
+      ? null
+      : xRun(`(async () => {
+    const run = (window.__xtendTypeahead = (window.__xtendTypeahead ?? 0) + 1);
+    // A screen focuses its box as it opens, while the engine may still be moving to X's page.
+    let box = null;
+    for (let i = 0; i < 30 && !(box = document.querySelector(${JSON.stringify(SEARCH_BOX)})); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      if (window.__xtendTypeahead !== run) return null;
+    }
+    if (!box) return null;
+    // X opens its dropdown on focus; a parked page may not send the event, so it is sent here.
+    if (document.activeElement !== box) {
+      let heard = false;
+      box.addEventListener("focusin", () => (heard = true), { once: true });
+      box.focus();
+      if (!heard) box.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    }
+    // React keeps the field's value itself: its native setter and an input event are a keystroke.
+    if (box.value !== ${JSON.stringify(query)}) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(box, ${JSON.stringify(query)});
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    const list = () => document.getElementById(box.getAttribute("aria-controls") ?? "") ?? document.querySelector('[role="listbox"]');
+    const rows = () => [...(list()?.querySelectorAll('[role="option"]') ?? [])].map((o) => {
+      const lines = (o.innerText || o.textContent || "").split("\\n").map((l) => l.trim()).filter(Boolean);
+      const at = lines.find((l) => /^@\\w{1,15}$/.test(l));
+      const go = /^Go to @(\\w{1,15})$/.exec(lines[0] ?? "");
+      if (at) return { kind: "user", handle: at.slice(1), name: lines.find((l) => l !== at) ?? "", avatarUrl: o.querySelector("img")?.src ?? null };
+      if (go) return { kind: "user", handle: go[1], name: "", avatarUrl: null };
+      return { kind: "query", text: lines[0] ?? "" };
+    });
+    // X waits a moment after a keystroke, then asks; its rows count once they hold for 300 ms,
+    // and rows still showing the last query's answer only after 1.5 s (X found the same).
+    const before = JSON.stringify(rows());
+    let seen = "", same = 0, found = [];
+    for (let i = 0; i < 30 && same < 3; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      if (window.__xtendTypeahead !== run) return null;
+      found = rows();
+      const now = JSON.stringify(found);
+      const settled = i >= 3 && (now !== before || i >= 15);
+      [seen, same] = now === seen && settled ? [seen, same + 1] : [now, 0];
+    }
+    return found;
+  })()`),
+  );
+  typeaheadStep = step;
+  return step.then((rows) => (Array.isArray(rows) ? rows.filter(isSuggestion) : null));
+};
+
+/** Closes X's dropdown, as leaving its box does, once Xtend's own box loses focus. */
+export const xTypeaheadClose = () => {
+  typeaheadAsked = null;
+  void xRun(
+    `(() => {
+      window.__xtendTypeahead = (window.__xtendTypeahead ?? 0) + 1;
+      const box = document.querySelector(${JSON.stringify(SEARCH_BOX)});
+      if (!box || document.activeElement !== box) return false;
+      let heard = false;
+      box.addEventListener("focusout", () => (heard = true), { once: true });
+      box.blur();
+      if (!heard) box.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      return true;
+    })()`,
+  );
+};
+
 /**
  * Opens X's own "Choose audience" card and closes it with Escape, picking nothing, so X sends the
  * user's Communities. X draws it only on /compose/post, where nothing is typed (X asks to discard
