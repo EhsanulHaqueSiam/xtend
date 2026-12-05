@@ -313,3 +313,66 @@ it("moves the panel to each section's X page and hides it where X has none", asy
   await userEvent.click(screen.getByRole("button", { name: "Home" }));
   expect(reloads).toBe(0);
 });
+
+it("floats X over the tool below 900px and docks it again from 900px", async () => {
+  await setup();
+  window.localStorage.setItem("xtend:x-panel-open", "true");
+  const container = document.createElement("div");
+  container.style.cssText = "width:600px;height:700px";
+  await using screen = await render(shell(), { container, router: "/plan?tab=queue", service });
+  const pane = screen.getByRole("region", { name: "x.com", includeHidden: true });
+  const main = screen.getByRole("main");
+  const width = (element: Element) => Math.round(element.getBoundingClientRect().width);
+  const guest = container.querySelector("webview")!;
+  const loads: Array<string> = [];
+  Object.assign(guest, {
+    getURL: () => "https://x.com/home",
+    loadURL: async (url: string) => void loads.push(url),
+  });
+  guest.dispatchEvent(new Event("dom-ready"));
+
+  // A narrow window never starts with X over the tool, and the tool keeps the whole width.
+  await expect.element(pane).toHaveAttribute("data-mode", "hidden");
+  await expect.poll(() => width(main.element())).toBe(556);
+
+  await userEvent.click(screen.getByRole("button", { name: "Show X panel" }));
+  await expect.element(pane).toHaveAttribute("data-mode", "sheet");
+  await expect.poll(() => width(pane.element())).toBe(360);
+  expect(width(main.element())).toBe(556);
+  expect(Math.round(pane.element().getBoundingClientRect().right)).toBe(
+    Math.round(container.getBoundingClientRect().right),
+  );
+  await userEvent.keyboard("{Escape}");
+  await expect.element(pane).toHaveAttribute("data-mode", "hidden");
+
+  await userEvent.keyboard("{Control>}\\{/Control}");
+  await expect.element(pane).toHaveAttribute("data-mode", "sheet");
+  await userEvent.keyboard("{Control>}\\{/Control}");
+  await expect.element(pane).toHaveAttribute("data-mode", "hidden");
+
+  // A click on the dimmed tool, left of the sheet, closes it.
+  bridge.emitShortcut("xPanel");
+  await expect.element(pane).toHaveAttribute("data-mode", "sheet");
+  const scrim = container.querySelector("[data-scrim]")!;
+  await userEvent.click(scrim, { position: { x: 40, y: 300 } });
+  await expect.element(pane).toHaveAttribute("data-mode", "hidden");
+
+  // A section change moves X to its page but leaves the sheet shut.
+  await screen.router!.navigate({ href: "/engage?tab=dms" });
+  await expect.poll(() => loads.at(-1)).toBe("https://x.com/i/chat");
+  await expect.element(pane).toHaveAttribute("data-mode", "hidden");
+
+  // A route sent from X closes the sheet so the screen it opened shows.
+  bridge.emitShortcut("xPanel");
+  await expect.element(pane).toHaveAttribute("data-mode", "sheet");
+  bridge.emitRoute("/scores?handle=jack");
+  await expect.poll(() => screen.router?.state.location.pathname).toBe("/scores");
+  await expect.element(pane).toHaveAttribute("data-mode", "hidden");
+
+  bridge.emitShortcut("xPanel");
+  await expect.element(pane).toHaveAttribute("data-mode", "sheet");
+  container.style.width = "900px";
+  await expect.element(pane).toHaveAttribute("data-mode", "panel");
+  await expect.poll(() => width(main.element())).toBe(496);
+  expect(container.querySelector("webview")).toBe(guest);
+});
