@@ -47,13 +47,19 @@ shipped (on Writing that clears your voice notes and keywords); it asks for a se
 
 Desktop only, where your X session lives.
 
-- **Act through X for what I click**: on by default. Replies you send from Engage and posts with
-  media go through your own X session, one at a time at a human pace, free. Off, replies go
+- **Act through X for what I click**: on by default. Replies you send from Engage and posts you
+  send now go through your own X session, one at a time at a human pace, free. Off, replies go
   through the API at the listed price. Rules never use your session. See
   [x.com inside Xtend](./x-view.md).
 - **Clean X**: one switch per part of x.com to hide, with CSS only. Applied at once; it is a
   preference of this window. The switches and their defaults are in
   [x.com inside Xtend](./x-view.md#clean-x).
+
+### Autoplay
+
+On the X session page. **Autoplay videos**, on by default: videos and GIFs in Xtend's X screens
+play muted while in view, one at a time. Off, they wait for your click. x.com's own pages follow
+X's Autoplay setting.
 
 ### Pool
 
@@ -66,12 +72,12 @@ what. Off stops sending; Library's Trends reads the pool for free either way.
 ## Service
 
 Shows whether this is the desktop or a browser, the service's name and version, how this
-window reached it (child of the app, launchd, remote) and the data directory.
+window reached it (child of the app, the OS service, remote) and the data directory.
 
 **Updates** (desktop): **Stable** gets tagged releases, **Nightly** gets every change as soon as
 it builds. The app checks every hour and downloads in the background; when the sidebar shows
-`update … · restart`, click it, or **Restart to update** here. On macOS the app is not signed
-yet, so it links to the download instead and you install it by hand.
+`update … · restart`, click it, or **Restart to update** here. A macOS build without Apple's
+signature links to the download instead, and you install it by hand.
 
 **Devices** lists the desktops on this service; **Add a device** makes a pairing link for
 another one, and **Join a service** takes such a link to use another machine's service instead

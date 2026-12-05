@@ -2,6 +2,7 @@ import {
   Devices_METHODS,
   Events_METHODS,
   Marks_METHODS,
+  Search_METHODS,
   WS_METHODS,
   WsRpcGroup,
 } from "@xtend/contracts";
@@ -25,13 +26,15 @@ export type FakeService = Partial<Handlers>;
 
 /**
  * The real rpc client and server, in memory, with `handlers` behind them. Live events,
- * marks, devices and observed posts default to none and settings to the fixture; any other rpc dies with its name, so a test that forgot one says which.
+ * marks, devices, saved searches and observed posts default to none, and settings to the fixture.
+ * An unanswered rpc dies with its name.
  */
 const layerFakeClient = (handlers: FakeService) => {
   const answered: FakeService = {
     [Events_METHODS.subscribe]: () => Stream.never,
     [Marks_METHODS.forPosts]: () => Effect.succeed({}),
     [Devices_METHODS.list]: () => Effect.succeed([]),
+    [Search_METHODS.list]: () => Effect.succeed({ accountId: 1, queries: [] }),
     [WS_METHODS.observationsListRecent]: () => Effect.succeed({ posts: [], hasOlder: false }),
     // Most screens read settings for a lane or a zone; the fixture row answers unless a test overrides it.
     [WS_METHODS.settingsGet]: () => Effect.succeed(settings),

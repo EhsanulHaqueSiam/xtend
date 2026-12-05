@@ -4,6 +4,10 @@ import { SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { AdvancedSearch } from "../components/xnative/AdvancedSearch";
+import { ListRow } from "../components/xnative/ListRow";
+import { MediaGrid } from "../components/xnative/MediaGrid";
+import { SaveSearch } from "../components/xnative/SaveSearch";
+import { SearchSuggest } from "../components/xnative/SearchSuggest";
 import { Timeline } from "../components/xnative/Timeline";
 import { XColumn, XSearchBar, XTabs } from "../components/xnative/XColumn";
 import { UserRow, XRows } from "../components/xnative/XRows";
@@ -15,6 +19,7 @@ const KINDS = [
   { id: "latest", label: "Latest" },
   { id: "people", label: "People" },
   { id: "media", label: "Media" },
+  { id: "lists", label: "Lists" },
 ] as const;
 /** X's own `f=` for each tab; Top has none. */
 const X_TAB: Readonly<Record<Kind, string>> = {
@@ -22,6 +27,7 @@ const X_TAB: Readonly<Record<Kind, string>> = {
   latest: "&f=live",
   people: "&f=user",
   media: "&f=media",
+  lists: "&f=list",
 };
 /** The product X's results are keyed by, per tab. */
 const PRODUCT: Readonly<Record<Kind, SearchProduct>> = {
@@ -29,6 +35,7 @@ const PRODUCT: Readonly<Record<Kind, SearchProduct>> = {
   latest: "Latest",
   people: "People",
   media: "Media",
+  lists: "Lists",
 };
 type Kind = (typeof KINDS)[number]["id"];
 
@@ -46,7 +53,8 @@ function SearchScreen() {
     setDraft(q);
   }
   const open = useCallback(() => {
-    if (q === "") return;
+    // No query yet: X's Explore, whose search box gives X's recent searches and typeahead.
+    if (q === "") return void xGo("https://x.com/explore");
     void xGo(`https://x.com/search?q=${encodeURIComponent(q)}&src=typed_query${X_TAB[f]}`);
   }, [q, f]);
   // "Load again": a full load of the same page, since X's router does nothing on the page it shows.
@@ -59,26 +67,30 @@ function SearchScreen() {
   useEffect(open, [open]);
   // Each query and tab has its own key, so a search X still holds shows at once.
   const surface = searchSurface(PRODUCT[f], q);
+  const savedQuery = q.trim();
   const header = (
     <>
-      <XSearchBar
-        label="Search X"
-        value={draft}
-        onChange={setDraft}
-        onSubmit={() => void navigate({ to: "/search", search: { q: draft.trim(), f } })}
-        onBack={() => router.history.back()}
-      >
-        <button
-          type="button"
-          aria-label="Advanced search"
-          className="no-drag -m-2 grid size-9 shrink-0 cursor-pointer place-items-center rounded-full transition-colors duration-150 hover:bg-white/10"
-          onClick={() =>
-            void navigate({ to: "/search", search: { q, f, advanced: true }, replace: true })
-          }
+      <SearchSuggest query={draft} onQueryPick={setDraft}>
+        <XSearchBar
+          label="Search X"
+          value={draft}
+          onChange={setDraft}
+          onSubmit={() => void navigate({ to: "/search", search: { q: draft.trim(), f } })}
+          onBack={() => router.history.back()}
         >
-          <SlidersHorizontal className="size-5" />
-        </button>
-      </XSearchBar>
+          {savedQuery === "" ? null : <SaveSearch query={savedQuery} />}
+          <button
+            type="button"
+            aria-label="Advanced search"
+            className="no-drag -m-2 grid size-9 shrink-0 cursor-pointer place-items-center rounded-full transition-colors duration-150 hover:bg-white/10"
+            onClick={() =>
+              void navigate({ to: "/search", search: { q, f, advanced: true }, replace: true })
+            }
+          >
+            <SlidersHorizontal className="size-5" />
+          </button>
+        </XSearchBar>
+      </SearchSuggest>
       <AdvancedSearch
         open={advanced === true}
         query={draft}
@@ -110,6 +122,29 @@ function SearchScreen() {
         />
       </XColumn>
     );
+  if (f === "lists")
+    return (
+      <XColumn header={header} refresh={{ surfaces: [surface], load: reload }}>
+        <XRows
+          waitKey={surface}
+          onReopen={reload}
+          items={at(engine.listIds, surface).flatMap((id) => engine.xLists.get(id) ?? [])}
+          rowKey={(l) => l.listId}
+          empty={q === "" ? "Search X for Lists by name." : "Searching X for Lists."}
+          row={(l) => <ListRow list={l} handle={engine.viewer?.handle ?? null} />}
+        />
+      </XColumn>
+    );
+  if (f === "media")
+    return (
+      <XColumn header={header} refresh={{ surfaces: [surface], load: reload }}>
+        <MediaGrid
+          surface={surface}
+          onReopen={reload}
+          empty={q === "" ? "Search X for photos and videos." : "Searching X for media."}
+        />
+      </XColumn>
+    );
   return (
     <Timeline
       surface={surface}
@@ -126,7 +161,7 @@ function SearchScreen() {
 export const Route = createFileRoute("/search")({
   validateSearch: (s: Record<string, unknown>): { q: string; f: Kind; advanced?: true } => ({
     q: typeof s.q === "string" ? s.q : "",
-    f: s.f === "latest" || s.f === "media" || s.f === "people" ? s.f : "top",
+    f: s.f === "latest" || s.f === "media" || s.f === "people" || s.f === "lists" ? s.f : "top",
     // X's advanced search over this one, so the palette and a link can open it.
     ...(s.advanced === true || s.advanced === "true" ? { advanced: true as const } : {}),
   }),

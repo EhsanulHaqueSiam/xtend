@@ -18,7 +18,8 @@ so it costs, logs and budgets exactly the same.
    clicks. An agent never uses it, never reads the app's browser profile, and never handles X
    cookies. Everything an agent does goes through the X API, paid from the user's treg balance.
    That is why there is no tool to edit a post: edits go through the session (`compose.editPost`
-   is for the app's own button; never call it).
+   is for the app's own button and is refused to agents), and why likes, replies, DMs and posts
+   from an agent are paid even when the app would do them free.
 3. **Don't print the service token.** It is `~/.xtend/auth-token` (or `<base dir>/auth-token`).
    Read it into a variable for the `Authorization` header and nothing else.
 
@@ -37,6 +38,12 @@ MCP, as a stdio server (`xtend mcp` reads the token and URL itself):
 | `report_handle`  | free (stored samples)                       |
 | `search_library` | paid per page unless cached                 |
 | `spend_summary`  | free                                        |
+| `methods`        | free: every method, its cost, its payload   |
+| `call`           | the method's own; paid ones need `confirm`  |
+
+`methods` and `call` reach every service method. `call` refuses a paid method until
+`"confirm": true`: get the price from `methods` or `costs.quote`, tell the user, and confirm
+only after they agree.
 
 CLI, against the running service (`--base-dir` or `XTEND_SERVICE_URL` to pick another one):
 
@@ -46,6 +53,8 @@ xtend spend                # month and today against the budget
 xtend report <handle>      # stored score report, JSON
 xtend post "<text>"        # paid: posts right now
 xtend agents run <name>    # paid: runs a Leads agent
+xtend methods [prefix]     # every method and its cost; a full name prints its payload
+xtend call <method> '<json>' [--yes]   # any method; paid ones need --yes
 ```
 
 HTTP, for everything else: `POST http://127.0.0.1:4820/api/rpc/<method>`, JSON body (`{}` for
@@ -112,5 +121,5 @@ how old it is before offering a paid refresh.
 ## When it fails
 
 `xtend doctor` checks the base dir, database, service, trace file, treg token (set or not, never
-the value) and launchd, read-only. `xtend trace --since 1h` summarizes recent failures. For a bug,
+the value) and the OS service, read-only. `xtend trace --since 1h` summarizes recent failures. For a bug,
 `xtend triage` writes a scrubbed folder for a coding agent. None of them spend.

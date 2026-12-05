@@ -30,6 +30,8 @@ export const settings = {
   dailyLibraryJobs: false,
   poolSharing: true,
   longPosts: null,
+  hidePromoted: false,
+  videoAutoplay: true,
   voiceNotes: "",
   keywords: [],
   timeZone: "UTC",
@@ -52,6 +54,9 @@ export const rates: RateCard = {
   trending: 0.001,
   likersPage: 0.2,
   repostersPage: 0.001,
+  mediaUpload: 0.015,
+  mediaStatus: 0.005,
+  mediaAlt: 0.005,
 };
 
 export const paid = (usd: number): CostQuote => ({ usd, cached: false });

@@ -50,8 +50,11 @@ version show only a link to the post.
 
 ## DMs
 
-DM history through the X connection. This connection is currently broken upstream, so its
-error shows as is.
+Your chats as X's Chat draws them in the side panel, free: DMs opens X's Chat beside it and lists
+the conversations while it shows there, as far as you scroll it. If X asks for its passcode, type
+it in X's Chat beside or open Chat. **Load DM history** reads one page of DM events through the X
+connection for the price on the button; when that connection fails, its error shows and the chats
+from X's Chat stay.
 
 All sections need your handle; set it in Settings or sign in to X so it is read from the
 session.
