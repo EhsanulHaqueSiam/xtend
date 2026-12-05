@@ -164,6 +164,57 @@ it("sends the posts in GraphQL responses the window received, base64 bodies too,
   await vi.waitFor(() => expect(created).toEqual(["9", "10"]));
 });
 
+it("sends Chat badge updates only for the current X account and only to the window", async () => {
+  const rendered: Array<number | undefined> = [];
+  start(undefined, 1, (batch) => rendered.push(batch.chatUnread));
+  const url = `${GRAPHQL}/ViewerBadgeCounts`;
+  for (const [requestId, count, headers] of [
+    ["1", 7, { "X-Web-Auth-Multi-User-Id": "9" }],
+    ["2", 6, null],
+    ["3", 3, {}],
+  ] as const) {
+    if (headers !== null)
+      debug.emit("message", {}, "Network.requestWillBeSent", {
+        requestId,
+        request: { url, headers },
+      });
+    debug.received(requestId, url, {
+      data: {
+        viewer_v2: { user_results: { result: { badge_counts: { xchat_unread_count: count } } } },
+      },
+    });
+    debug.finished(requestId);
+  }
+  await Promise.resolve();
+  expect(rendered).toEqual([3]);
+  expect(sent).toEqual([]);
+});
+
+it("tells the screens when X rate-limits the account, until X's reset or its 15-minute window", () => {
+  const rendered: Array<EngineBatch> = [];
+  start(undefined, 1, (b) => rendered.push(b));
+  vi.useFakeTimers({ now: Date.parse("2026-12-04T10:00:00.000Z") });
+  const refused = (requestId: string, headers: Record<string, string>) =>
+    debug.emit("message", {}, "Network.responseReceived", {
+      requestId,
+      response: {
+        url: `${GRAPHQL}/HomeTimeline`,
+        status: 429,
+        mimeType: "application/json",
+        headers,
+      },
+    });
+  refused("1", { "X-Rate-Limit-Reset": String(Date.parse("2026-12-04T10:07:00.000Z") / 1000) });
+  refused("2", {});
+  expect(rendered.map((b) => [b.op, b.rateLimitedUntil])).toEqual([
+    ["HomeTimeline", "2026-12-04T10:07:00.000Z"],
+    ["HomeTimeline", "2026-12-04T10:15:00.000Z"],
+  ]);
+  // Its body is X's error, not posts: nothing is read for the service.
+  debug.finished("1");
+  expect(debug.commands).not.toContain("Network.getResponseBody");
+});
+
 it("hands a Space recording's captions from X's chat lines to the screens only, never the service", async () => {
   const rendered: Array<EngineBatch> = [];
   start(undefined, 1, (b) => rendered.push(b));
@@ -313,16 +364,20 @@ it("reattaches after DevTools takes the debugger, retrying while DevTools holds 
   expect(debug.commands.filter((c) => c === "Network.enable")).toHaveLength(2);
 });
 
-it("passes X's REST count of followers you know to the X screens, and nothing to the service", async () => {
+it("passes X's REST count of followers you know and sensitive media setting to the X screens, and nothing to the service", async () => {
   const contents = { debugger: debug } as unknown as Electron.WebContents;
-  const rendered = new Promise<EngineBatch>((onRender) => {
+  const batches: Array<EngineBatch> = [];
+  const both = new Promise<void>((done) => {
     detach = attachSessionCapture(contents, {
       serviceUrl: "http://127.0.0.1:4820",
       serviceToken: "tok",
       accountId: 1,
       queueDir,
       log: () => {},
-      onRender,
+      onRender: (batch) => {
+        batches.push(batch);
+        if (batches.length === 2) done();
+      },
     });
   });
   debug.received("known", "https://x.com/i/api/1.1/friends/following/list.json?user_id=5&count=3", {
@@ -332,8 +387,19 @@ it("passes X's REST count of followers you know to the X screens, and nothing to
     total_count: 75,
   });
   debug.finished("known");
-  const batch = await rendered;
-  expect([batch.key, batch.knownFollowers, sent]).toEqual(["5", 75, []]);
+  debug.received("settings", "https://x.com/i/api/1.1/account/settings.json?include_ext_dm=true", {
+    display_sensitive_media: true,
+  });
+  debug.finished("settings");
+  await both;
+  const known = batches.find((b) => b.knownFollowers !== undefined);
+  const settings = batches.find((b) => b.showSensitive !== undefined);
+  expect([known?.key, known?.knownFollowers, settings?.showSensitive, sent]).toEqual([
+    "5",
+    75,
+    true,
+    [],
+  ]);
 });
 
 it("never reads X's Chat answers: nothing from chat's own GraphQL reaches the service or the screens", () => {

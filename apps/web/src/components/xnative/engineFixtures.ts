@@ -6,16 +6,23 @@ import type {
   EngineArticle,
   EngineArticleBlock,
   EngineBatch,
+  EngineBoxPlayer,
+  EngineBroadcastRow,
   EngineCard,
+  EngineFootballPlayer,
   EngineCommunity,
   EngineEntities,
   EngineGame,
+  EngineNbaMatchupSide,
   EngineList,
   EngineMedia,
   EngineNotification,
   EnginePost,
   EngineSpace,
+  EngineSpaceRow,
   EngineSpacePerson,
+  EngineSoccerPlayer,
+  EngineStatLine,
   EngineTrend,
   EngineUser,
   EngineViewer,
@@ -319,10 +326,15 @@ export function scrub(batches: ReadonlyArray<EngineBatch>): ReadonlyArray<Engine
   });
   const trend = (t: EngineTrend, n: number): EngineTrend => {
     const shownName = text(t.name);
+    const eventId = t.kind === "event" ? /\/i\/events\/(\d+)/.exec(t.url)?.[1] : undefined;
     return {
+      ...(eventId === undefined ? {} : { kind: "event" }),
       name: shownName,
       context: t.context === null ? null : text(t.context),
-      url: `https://x.com/search?q=${encodeURIComponent(shownName)}`,
+      url:
+        eventId === undefined
+          ? `https://x.com/search?q=${encodeURIComponent(shownName)}`
+          : `https://x.com/i/events/${id(eventId)}`,
       images: t.images.map((_, i) => placeholder(`trend-${n}-${i}`, 120, 120)),
       group: t.group,
     };
@@ -425,12 +437,71 @@ export const LIVE_SPACE = "900000700001";
 /** The user's own made-up recorded Space, and one they scheduled. */
 export const RECORDED_SPACE = "900000700003";
 const SCHEDULED_SPACE = "900000700004";
+
+/** `n` made-up Spaces the user hosted before `before`, a week apart, numbered from `from`. */
+export const earlierSpaces = (
+  before: Pick<EngineSpaceRow, "startedAt" | "endedAt">,
+  from: number,
+  n: number,
+): Array<EngineSpaceRow> =>
+  Array.from({ length: n }, (_, i) => {
+    const weeks = (from + i) * 7 * 86_400_000;
+    const at = (iso: string | null) =>
+      iso === null ? null : new Date(Date.parse(iso) - weeks).toISOString();
+    return {
+      spaceId: `90000071${String(from + i).padStart(4, "0")}`,
+      title: `Earlier Space ${from + i}`,
+      state: "Ended",
+      startedAt: at(before.startedAt),
+      endedAt: at(before.endedAt),
+      scheduledStart: null,
+      listening: 40 + from + i,
+      replays: null,
+      recorded: false,
+      speakers: 1,
+    };
+  });
+
+/** `n` made-up broadcasts the user ran before `before`, a week apart, numbered from `from`. */
+export const earlierBroadcasts = (
+  before: Pick<EngineBroadcastRow, "startedAt" | "endedAt">,
+  from: number,
+  n: number,
+): Array<EngineBroadcastRow> =>
+  Array.from({ length: n }, (_, i) => {
+    const weeks = (from + i) * 7 * 86_400_000;
+    const at = (iso: string | null) =>
+      iso === null ? null : new Date(Date.parse(iso) - weeks).toISOString();
+    return {
+      broadcastId: `90000081${String(from + i).padStart(4, "0")}`,
+      title: `Earlier broadcast ${from + i}`,
+      state: "Ended",
+      startedAt: at(before.startedAt),
+      endedAt: at(before.endedAt),
+      scheduledStart: null,
+      imageUrl: null,
+      views: 60 + from + i,
+      viewers: 20 + from + i,
+      minutesWatched: 120 + from + i,
+    };
+  });
+
 /** A made-up Space X answers with no Space, as for one ended and removed. */
 export const GONE_SPACE = "900000700007";
+/** Someone's made-up scheduled Space, whose page offers Set reminder. */
+export const UPCOMING_SPACE = "900000700008";
 /** The user's own made-up ended broadcast, with X's numbers for it. */
 export const ENDED_BROADCAST = "900000800001";
 /** The made-up news story the first Today's News row opens. */
 const STORY_ID = "900000600001";
+export const EXPLORE_EVENT = {
+  kind: "event",
+  name: "The night sky this week",
+  context: "Science",
+  url: "https://x.com/i/events/900000600002",
+  images: [],
+  group: null,
+} satisfies EngineTrend;
 /** One team's made-up standing, the rest of X's columns filled in from its record. */
 const standing = (
   n: string,
@@ -576,6 +647,7 @@ const UNPAGED = new Set([
   "spacesDetailsProviderQuery",
   "liveOverviewProviderQuery",
   "liveDetailsQuery",
+  "liveDetailsTimeSeriesQuery",
 ]);
 /** A batch with the parts every response shares empty. */
 const batch = (
@@ -802,7 +874,16 @@ export function synth(): Readonly<Record<string, Fixture>> {
     meta: meta("post", "A post page: the focal post with a photo and four replies", [
       `/post/${focal.postId}?h=${focal.author.handle}`,
     ]),
-    batches: [batch("TweetDetail", focal.postId, [focal, ...replies], { users: PEOPLE })],
+    // X's thread with more behind its button; one page, so no cursor to scroll for more.
+    batches: [
+      batch("TweetDetail", focal.postId, [focal, ...replies], {
+        users: PEOPLE.map((user) =>
+          user.userId === focal.author.userId ? { ...user, offersSubscriptions: true } : user,
+        ),
+        bottom: null,
+        replyMore: [{ cursor: "show-more-replies", label: "Show more replies" }],
+      }),
+    ],
   };
 
   // An X Article: its post carries the card, X's reader page the body. Built apart from `say` so
@@ -886,7 +967,15 @@ export function synth(): Readonly<Record<string, Fixture>> {
     ],
   };
 
-  const profileUser = PEOPLE[0]!;
+  const profileUser: EngineUser = {
+    ...PEOPLE[0]!,
+    offersSubscriptions: true,
+    canMessage: true,
+    profileDetails: {
+      category: "Writer",
+      birthday: { month: 6, day: 12, year: 1994, visibility: "Public", yearVisibility: "Self" },
+    },
+  };
   const pinned = say(
     0,
     "Start here: everything I learned growing an account from zero to 48k.",
@@ -897,14 +986,50 @@ export function synth(): Readonly<Record<string, Fixture>> {
   );
   const own = [pinned, ...following.filter((p) => p.author.userId === profileUser.userId)];
   const profile: Fixture = {
-    meta: meta("profile", `@${profileUser.handle}'s profile: header, pinned post, posts`, [
-      `/u/${profileUser.handle}`,
-    ]),
+    meta: meta(
+      "profile",
+      `@${profileUser.handle}'s profile: header, pinned post, posts, and X's About this account`,
+      [`/u/${profileUser.handle}`, `/u/${profileUser.handle}/about`],
+    ),
     batches: [
       batch("UserByScreenName", profileUser.handle, [], {
         users: [{ ...profileUser, pinnedPostId: pinned.postId }],
       }),
       batch("UserTweets", profileUser.userId, own, { users: PEOPLE }),
+      batch("FriendsFollowingList", profileUser.userId, [], {
+        top: null,
+        bottom: null,
+        knownFollowers: 5,
+        knownFollowerPreview: PEOPLE.slice(3, 6).map(({ userId, handle, name, avatarUrl }) => ({
+          userId,
+          handle,
+          name,
+          avatarUrl,
+        })),
+      }),
+      batch("AboutAccountQuery", profileUser.handle, [], {
+        top: null,
+        bottom: null,
+        about: {
+          userId: profileUser.userId,
+          handle: profileUser.handle,
+          name: profileUser.name,
+          avatarUrl: profileUser.avatarUrl,
+          avatarShape: profileUser.avatarShape,
+          verified: profileUser.verified,
+          verifiedType: profileUser.verifiedType,
+          joinedAt: profileUser.joinedAt,
+          joinedIn: "Portugal",
+          joinedInAccurate: true,
+          basedIn: "Portugal",
+          basedInAccurate: false,
+          verifiedSince: "2023-04-01T00:00:00.000Z",
+          idVerified: true,
+          affiliate: { handle: PEOPLE[2]!.handle, badgeUrl: PEOPLE[2]!.avatarUrl },
+          usernameChanges: { count: 2, lastAt: "2024-08-01T00:00:00.000Z" },
+          connectedVia: "Portugal App Store",
+        },
+      }),
     ],
   };
 
@@ -987,21 +1112,6 @@ export function synth(): Readonly<Record<string, Fixture>> {
     ],
   };
 
-  const query = "design system";
-  const search: Fixture = {
-    meta: meta("search", `Search "${query}": Top posts and People`, [
-      `/search?q=${encodeURIComponent(query)}&f=top`,
-      `/search?q=${encodeURIComponent(query)}&f=people`,
-    ]),
-    batches: [
-      batch("SearchTimeline", `Top:${query}`, [focal, ...forYou.slice(0, 3)], { users: PEOPLE }),
-      batch("SearchTimeline", `People:${query}`, [], {
-        users: PEOPLE,
-        people: PEOPLE.slice(0, 5).map((u) => u.userId),
-      }),
-    ],
-  };
-
   const saved = [forYou[3]!, following[4]!, focal].map((p) => ({ ...p, bookmarked: true }));
   // A Premium account's folders (X's claim for them first): one with two posts, one empty.
   const folders = [
@@ -1062,6 +1172,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
       images: [],
       group: null,
     },
+    EXPLORE_EVENT,
   ];
   // Then Who to follow, and Posts For You: the start of the feed X pages in as it scrolls.
   const recommended = [forYou[1]!, following[0]!, following[1]!, forYou[3]!];
@@ -1073,7 +1184,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
     meta: meta(
       "explore",
       "Explore: For you with Today's News, trends, Who to follow and Posts For You",
-      ["/explore"],
+      ["/explore", "/explore?tab=explore-trending"],
     ),
     batches: [
       batch("ExplorePage", "explore-for-you", recommended, {
@@ -1083,6 +1194,18 @@ export function synth(): Readonly<Record<string, Fixture>> {
         people: whoToFollow.userIds,
         order: [...exploreModules.map((m) => m.id), ...recommended.map((p) => p.postId)],
         modules: exploreModules,
+      }),
+      batch("GenericTimelineById", "explore-trending", [], {
+        trends: Array.from({ length: 30 }, (_, index) => {
+          const name = `#${index + 1}: ${recommended[index % recommended.length]!.text.split(" ").slice(0, 4).join(" ")}`;
+          return {
+            name,
+            context: "Trending",
+            url: `https://x.com/search?q=${encodeURIComponent(name)}`,
+            images: [],
+            group: null,
+          };
+        }),
       }),
     ],
   };
@@ -1136,6 +1259,35 @@ export function synth(): Readonly<Record<string, Fixture>> {
       batch("ListByRestId", `list:${owned.listId}`, [], { lists: [{ ...owned, group: null }] }),
       batch("ListLatestTweetsTimeline", `list:${owned.listId}`, forYou.slice(0, 3), {
         users: PEOPLE,
+      }),
+    ],
+  };
+
+  const query = "design system";
+  const search: Fixture = {
+    meta: meta("search", `Search "${query}": Top posts, People, Media and Lists`, [
+      `/search?q=${encodeURIComponent(query)}&f=top`,
+      `/search?q=${encodeURIComponent(query)}&f=people`,
+      `/search?q=${encodeURIComponent(query)}&f=media`,
+      `/search?q=${encodeURIComponent(query)}&f=lists`,
+    ]),
+    batches: [
+      batch("SearchTimeline", `Top:${query}`, [focal, ...forYou.slice(0, 3)], { users: PEOPLE }),
+      batch("SearchTimeline", `People:${query}`, [], {
+        users: PEOPLE,
+        people: PEOPLE.slice(0, 5).map((u) => u.userId),
+      }),
+      batch(
+        "SearchTimeline",
+        `Media:${query}`,
+        [...new Map([focal, ...following, ...forYou].map((p) => [p.postId, p])).values()].filter(
+          (p) => p.hasMedia,
+        ),
+        { users: PEOPLE },
+      ),
+      // Search results name no section a List sits in.
+      batch("SearchTimeline", `Lists:${query}`, [], {
+        lists: [discover, owned].map((l) => ({ ...l, group: null })),
       }),
     ],
   };
@@ -1377,9 +1529,32 @@ export function synth(): Readonly<Record<string, Fixture>> {
         Follows: 3,
         Unfollows: 1,
       },
+      hours: null,
       followers: 1_840,
       verifiedFollowers: 212,
+      activeFollowers: { count: 1_102, approximate: false },
     });
+  // X's 48H asks by the hour, from the midnight two days back.
+  const hours = Array.from({ length: 48 }, (_, i) => {
+    const busy = Math.max(0, Math.round(9 * Math.sin((Math.PI * ((i % 24) - 6)) / 16)));
+    return { Impressions: 12 + busy * 14, Likes: busy, ProfileVisits: busy % 3 };
+  });
+  const sumDay = (d: number) => ({
+    Impressions: hours.slice(d * 24, d * 24 + 24).reduce((n, h) => n + h.Impressions, 0),
+    Likes: hours.slice(d * 24, d * 24 + 24).reduce((n, h) => n + h.Likes, 0),
+    ProfileVisits: hours.slice(d * 24, d * 24 + 24).reduce((n, h) => n + h.ProfileVisits, 0),
+  });
+  const hourly = ranged("accountOverviewHourlyQuery", "overview:2", {
+    kind: "overview",
+    days: 2,
+    from: new Date(today - DAY).toISOString(),
+    daily: [sumDay(0), sumDay(1)],
+    hours,
+    previous: { Impressions: 610, Likes: 70, ProfileVisits: 9, Follows: 0, Unfollows: 0 },
+    followers: 1_840,
+    verifiedFollowers: 212,
+    activeFollowers: { count: 1_102, approximate: false },
+  });
   // The user's broadcasts on X's Live analytics: two ended, one scheduled.
   const broadcast = (
     n: number,
@@ -1419,6 +1594,21 @@ export function synth(): Readonly<Record<string, Fixture>> {
     batches: [
       overview(7),
       overview(28),
+      hourly,
+      // X's Active followers for the windows its tile offers besides the last 24 hours.
+      ...(
+        [
+          ["OneHour", 96],
+          ["ThreeHours", 241],
+          ["SixHours", 388],
+        ] as const
+      ).map(([window, count]) =>
+        batch("activeFollowersTileQuery", window, [], {
+          top: null,
+          bottom: null,
+          activeFollowers: { window, count, approximate: false },
+        }),
+      ),
       ranged("contentPageQuery", "content:7", {
         kind: "content",
         days: 7,
@@ -1461,6 +1651,163 @@ export function synth(): Readonly<Record<string, Fixture>> {
           Playback75: 2,
           PlaybackComplete: 2,
         },
+        from: new Date(today - 6 * DAY).toISOString(),
+        // The video posted the day before yesterday, watched over its first two days.
+        daily: [
+          {},
+          {},
+          {},
+          {},
+          {
+            VideoView: 2,
+            WatchTime: 74_000,
+            PlaybackStart: 2,
+            Playback25: 2,
+            Playback50: 2,
+            Playback75: 2,
+            PlaybackComplete: 2,
+          },
+          { VideoView: 1, WatchTime: 37_000, PlaybackStart: 1, Playback25: 1, Playback50: 1 },
+          {},
+        ],
+      }),
+      // The walkthrough's own page, on X's All time.
+      batch("videoDetailsProviderQuery", mediaKey(1_500), [], {
+        top: null,
+        bottom: null,
+        videoAnalytics: {
+          kind: "video",
+          video: {
+            mediaKey: mediaKey(1_500),
+            name: "Editor dark mode walkthrough",
+            previewUrl: placeholder("video-1", 640, 360),
+            views: 3,
+            completionRate: 66.7,
+            averageWatchMs: 37_000,
+            quartiles: [
+              { stage: "Start", views: 3 },
+              { stage: "25%", views: 3 },
+              { stage: "50%", views: 3 },
+              { stage: "75%", views: 2 },
+              { stage: "Complete", views: 2 },
+            ],
+            series: [
+              { at: new Date(today - 2 * DAY).toISOString(), views: 2, watchMs: 74_000 },
+              { at: new Date(today - DAY).toISOString(), views: 1, watchMs: 37_000 },
+              { at: new Date(today).toISOString(), views: 0, watchMs: 0 },
+            ],
+            countries: [
+              { name: "US", share: 66.7 },
+              { name: "BD", share: 33.3 },
+            ],
+            devices: [
+              { name: "iOS", share: 66.7 },
+              { name: "Web", share: 33.3 },
+            ],
+          },
+        },
+      }),
+      batch("videoDetailsProviderMediaPostsQuery", mediaKey(1_500), [], {
+        top: null,
+        bottom: null,
+        videoAnalytics: {
+          kind: "posts",
+          mediaKey: mediaKey(1_500),
+          posts: [
+            {
+              postId: "700000000902",
+              text: "Shipped a dark mode for the editor. Took a weekend.",
+              createdAt: ago(4_200),
+              reply: false,
+              community: false,
+              metrics: { Impressions: 9_870, Likes: 233, Replies: 18, Retweets: 25 },
+            },
+          ],
+        },
+      }),
+      // The user's post on its page of X's account analytics: its totals, who engaged, and its last
+      // hour by the minute up to the fixture's now.
+      batch("postDetailsProviderMetricsTotalQuery", yours.postId, [], {
+        top: null,
+        bottom: null,
+        postAnalytics: {
+          kind: "totals",
+          postId: yours.postId,
+          metrics: {
+            Impressions: 48_210,
+            Engagements: 1_380,
+            Likes: 912,
+            Replies: 41,
+            Retweets: 77,
+            Bookmark: 130,
+            Share: 22,
+            ProfileVisits: 96,
+            Follows: 7,
+            MediaViews: 0,
+          },
+        },
+      }),
+      batch("postDetailsProviderAudienceQuery", yours.postId, [], {
+        top: null,
+        bottom: null,
+        postAnalytics: {
+          kind: "audience",
+          postId: yours.postId,
+          rows: [
+            {
+              type: "Displayed",
+              count: 30_000,
+              age: "Age25to34",
+              gender: "Male",
+              app: "129032",
+              country: null,
+              inNetwork: false,
+            },
+            {
+              type: "Displayed",
+              count: 18_210,
+              age: "Age18to24",
+              gender: "Female",
+              app: "3033300",
+              country: null,
+              inNetwork: true,
+            },
+            {
+              type: "Displayed",
+              count: 31_000,
+              age: null,
+              gender: null,
+              app: null,
+              country: "US",
+              inNetwork: null,
+            },
+            {
+              type: "Displayed",
+              count: 17_210,
+              age: null,
+              gender: null,
+              app: null,
+              country: "GB",
+              inNetwork: null,
+            },
+          ],
+        },
+      }),
+      batch("postDetailsProviderRealtimeDataQuery", yours.postId, [], {
+        top: null,
+        bottom: null,
+        postAnalytics: {
+          kind: "realtime",
+          postId: yours.postId,
+          realtime: {
+            to: SYNTH_AT,
+            minutes: Array.from({ length: 60 }, (_, i) => ({
+              at: ago(59 - i),
+              type: "Displayed",
+              count: 4 + ((i * 7) % 9),
+            })),
+          },
+        },
       }),
       batch("videoListProviderQuery", "videos", [], {
         top: null,
@@ -1474,7 +1821,6 @@ export function synth(): Readonly<Record<string, Fixture>> {
               views: 3,
               durationMs: 74_000,
               previewUrl: placeholder("video-1", 640, 360),
-              postId: "700000000902",
               createdAt: ago(1_500),
             },
             {
@@ -1483,7 +1829,6 @@ export function synth(): Readonly<Record<string, Fixture>> {
               views: 0,
               durationMs: 12_000,
               previewUrl: null,
-              postId: null,
               createdAt: ago(9_000),
             },
           ],
@@ -1561,11 +1906,13 @@ export function synth(): Readonly<Record<string, Fixture>> {
           };
         }),
       }),
+      // X's first page of 30, and more to come (mock X makes up the next page).
       batch("liveOverviewProviderQuery", "live", [], {
         liveAnalytics: {
           kind: "list",
-          broadcasts: [ended, office, scheduled],
-          more: false,
+          broadcasts: [ended, office, scheduled, ...earlierBroadcasts(ended, 1, 27)],
+          first: true,
+          more: true,
         },
       }),
       // A broadcast since deleted: X answers its page with none.
@@ -1581,9 +1928,41 @@ export function synth(): Readonly<Record<string, Fixture>> {
             concurrent: Array.from({ length: 73 }, (_, i) =>
               Math.round(120 * Math.sin((Math.PI * i) / 72) ** 0.6),
             ),
+            live: { views: 900, viewers: 300, minutesWatched: 3_000 },
+            replay: { views: 384, viewers: 102, minutesWatched: 910 },
+            countries: [
+              { key: "BD", views: 610 },
+              { key: "US", views: 280 },
+              { key: "IN", views: 190 },
+              { key: "GB", views: 104 },
+              { key: "DE", views: 60 },
+              { key: "CA", views: 40 },
+            ],
+            devices: [
+              { key: "iPhone", views: 540 },
+              { key: "Android", views: 410 },
+              { key: "Web", views: 300 },
+              { key: "Unknown", views: 34 },
+            ],
           },
         },
       }),
+      // Its hours for X's 48H and 7D: the live hours, then the replay's tail.
+      ...[2, 7].map((days) =>
+        batch("liveDetailsTimeSeriesQuery", `${ENDED_BROADCAST}:${days}`, [], {
+          liveAnalytics: {
+            kind: "hours",
+            broadcastId: ENDED_BROADCAST,
+            from: ended.startedAt!,
+            days,
+            hours: Array.from({ length: days * 24 }, (_, h) => ({
+              at: new Date(Date.parse(ended.startedAt!) + h * 3_600_000).toISOString(),
+              views: h < 2 ? [820, 380][h]! : Math.round(40 * Math.exp(-h / 8)),
+              minutesWatched: h < 2 ? [2_400, 1_100][h]! : Math.round(60 * Math.exp(-h / 8)),
+            })),
+          },
+        }),
+      ),
     ],
   };
 
@@ -1621,7 +2000,98 @@ export function synth(): Readonly<Record<string, Fixture>> {
     clock: null,
     halftime: false,
     lastPlay: null,
+    lineScore: null,
+    boxScore: null,
+    venue: null,
+    broadcasts: null,
+    watchUrl: null,
+    odds: null,
   });
+  // A player's line in X's box score: minutes, points, rebounds, assists, then the rest as X names them.
+  const line = (
+    id: number,
+    name: string,
+    position: string,
+    starter: boolean,
+    [minutes, points, rebounds, assists]: readonly [string, number, number, number],
+  ): EngineBoxPlayer => ({
+    playerId: String(900_000_510_000 + id),
+    name,
+    position,
+    jersey: String(id),
+    starter,
+    played: true,
+    stats: {
+      minutes,
+      points,
+      rebounds,
+      assists,
+      field_goals_made: Math.round(points / 2.4),
+      field_goals_att: Math.round(points / 1.1),
+      three_points_made: id % 3,
+      three_points_att: (id % 3) + 3,
+      free_throws_made: id % 4,
+      free_throws_att: (id % 4) + 1,
+      offensive_rebounds: Math.floor(rebounds / 3),
+      defensive_rebounds: rebounds - Math.floor(rebounds / 3),
+      turnovers: id % 3,
+      steals: id % 2,
+      blocks: (id + 1) % 2,
+      personal_fouls: id % 5,
+      plus_minus: starter ? 6 - id : id - 9,
+    },
+  });
+  const teamLine = (points: number, fg: number, fga: number, reb: number, ast: number) => ({
+    points,
+    field_goals_made: fg,
+    field_goals_att: fga,
+    three_points_made: 9,
+    three_points_att: 26,
+    free_throws_made: 11,
+    free_throws_att: 15,
+    rebounds: reb,
+    offensive_rebounds: 8,
+    defensive_rebounds: reb - 8,
+    assists: ast,
+    steals: 6,
+    blocks: 4,
+    turnovers: 12,
+    personal_fouls: 15,
+    points_in_paint: 38,
+    fast_break_points: 14,
+  });
+  // What X's game calls say of the live game beyond its score; its schedule card knows none of it.
+  const liveDetail = {
+    lineScore: [
+      { period: 1, periodType: "QUARTER", away: 28, home: 35 },
+      { period: 2, periodType: "QUARTER", away: 30, home: 38 },
+      { period: 3, periodType: "QUARTER", away: 24, home: 31 },
+    ],
+    boxScore: {
+      away: {
+        players: [
+          line(1, "Dario Vela", "G", true, ["27:40", 21, 4, 7]),
+          line(2, "Kofi Mensah", "F", true, ["25:12", 14, 9, 2]),
+          line(3, "Jun Sato", "C", true, ["24:03", 12, 11, 1]),
+          line(4, "Lev Brandt", "G", false, ["14:55", 9, 2, 3]),
+          { ...line(5, "Ines Okafor", "F", false, ["0:00", 0, 0, 0]), played: false, stats: null },
+        ],
+        team: teamLine(82, 31, 74, 37, 18),
+      },
+      home: {
+        players: [
+          line(6, "Theo Varga", "G", true, ["26:30", 27, 5, 9]),
+          line(7, "Mira Lind", "F", true, ["25:48", 19, 8, 4]),
+          line(8, "Noor Berg", "C", true, ["23:10", 16, 13, 2]),
+          line(9, "Sam Ruiz", "G", false, ["16:02", 12, 3, 5]),
+        ],
+        team: teamLine(104, 40, 79, 45, 27),
+      },
+    },
+    venue: { name: "Harbor Arena", city: "Harbor City" },
+    broadcasts: ["Harbor Sports Net", "Rays TV"],
+    watchUrl: "https://example.com/watch/900000500004",
+  } satisfies Partial<EngineGame>;
   const liveGame: EngineGame = {
     ...game(4, "IN_PROGRESS", 0, side("RVR", "Rays", 82), side("HBH", "Hawks", 104)),
     away: { ...side("RVR", "Rays", 82), timeouts: 3, bonus: true },
@@ -1636,9 +2106,37 @@ export function synth(): Readonly<Record<string, Fixture>> {
     game(2, "COMPLETED", -4, side("CTY", "Lights", 108), { ...HBH, points: 97 }),
     game(3, "COMPLETED", -2, { ...HBH, points: 115 }, side("BAY", "Gulls", 111)),
     liveGame,
-    game(5, "SCHEDULED", 2, side("DES", "Dunes", null), HBH),
+    game(
+      5,
+      "SCHEDULED",
+      2,
+      { ...side("DES", "Dunes", null), teamId: "900000530005" },
+      { ...HBH, teamId: "900000530001" },
+    ),
     game(6, "SCHEDULED", 4, HBH, side("FRS", "Pines", null)),
   ];
+  const pregame = season[4]!;
+  const matchupSide = (
+    points: number,
+    allowed: number,
+    injuries: EngineNbaMatchupSide["injuries"],
+    results: ReadonlyArray<
+      readonly [id: number, daysAgo: number, opponent: string, points: number, allowed: number]
+    >,
+  ): EngineNbaMatchupSide => ({
+    seasonStats: {
+      team: { ...teamLine(points, 951, 1980, 879, 514), games_played: 20 },
+      opponent: { points: allowed, games_played: 20 },
+    },
+    injuries,
+    recent: results.map(([id, daysAgo, opponent, points, opponentPoints]) => ({
+      gameId: String(900_000_500_000 + id),
+      startsAt: new Date(Date.parse(SYNTH_AT) - daysAgo * 86_400_000).toISOString(),
+      opponent,
+      points,
+      opponentPoints,
+    })),
+  });
   const day = [
     game(7, "COMPLETED", 0, side("MTN", "Peaks", 101), side("CTY", "Lights", 99)),
     liveGame,
@@ -1649,12 +2147,891 @@ export function synth(): Readonly<Record<string, Fixture>> {
     say(5, "Rays need a timeout here, three straight turnovers.", 7),
     say(3, "Best home crowd of the season tonight.", 11),
   ];
-  const sports: Fixture = {
-    meta: meta(
-      "sports",
-      "A team's profile with X's schedule carousel, and its live game: the day's strip, X's header, Top and Latest",
-      [`/u/${team.handle}`, `/nba/game/${liveGame.gameId}`],
+  const hockeyBase = {
+    ...game(21, "IN_PROGRESS", 0, side("HFX", "Harbor Foxes", 2), side("PNO", "Pine Owls", 1)),
+    league: "nhl",
+    halftime: null,
+  } as const;
+  const hockeySkater = (n: number, name: string, position: string, stats: EngineStatLine) => ({
+    playerId: String(900_000_510_030 + n),
+    name,
+    position,
+    jersey: String(n),
+    starter: false,
+    played: true,
+    stats,
+  });
+  const hockey = {
+    ...hockeyBase,
+    away: { ...hockeyBase.away, shots: 19 },
+    home: { ...hockeyBase.home, shots: 13 },
+    period: 2,
+    periodType: "PERIOD",
+    clock: "04:20",
+    lineScore: [
+      { period: 1, periodType: "PERIOD", away: 1, home: 0 },
+      { period: 2, periodType: "PERIOD", away: 1, home: 1 },
+    ],
+    boxScore: {
+      away: {
+        players: [
+          hockeySkater(1, "Nika Vale", "C", {
+            goals: 2,
+            assists: 0,
+            points: 2,
+            plus_minus: 1,
+            shots: 4,
+            time_on_ice: "12:35",
+          }),
+          hockeySkater(2, "Tess Morrow", "LD", {
+            goals: 0,
+            assists: 1,
+            points: 1,
+            blocked_shots: 2,
+          }),
+        ],
+        goalies: [
+          hockeySkater(3, "Mina Stahl", "G", {
+            shots_against: 13,
+            goals_against: 1,
+            saves: 12,
+            save_pct: 12 / 13,
+            time_on_ice: "35:40",
+          }),
+        ],
+        team: { hits: 18, faceoffs_won: 17, faceoffs: 30, powerplay_goals: 1, powerplays: 3 },
+      },
+      home: {
+        players: [
+          hockeySkater(4, "Rowan Voss", "RW", { goals: 1, assists: 0, points: 1, shots: 3 }),
+        ],
+        goalies: [
+          hockeySkater(5, "Oona Bell", "G", {
+            shots_against: 19,
+            goals_against: 2,
+            saves: 17,
+            save_pct: 17 / 19,
+          }),
+        ],
+        team: { hits: 14, faceoffs_won: 13, faceoffs: 30, powerplay_goals: 0, powerplays: 2 },
+      },
+    },
+    venue: { name: "Pine Ice Hall", city: "Pine Crossing" },
+    broadcasts: ["North Sports"],
+  };
+  const hockeySparse = {
+    ...game(21, "IN_PROGRESS", 0, side("", "", null), side("", "", null)),
+    league: hockeyBase.league,
+    status: null,
+    startsAt: null,
+    away: { ...hockeyBase.away, abbreviation: null, name: null, points: null },
+    home: { ...hockeyBase.home, abbreviation: null, name: null, points: null },
+    halftime: null,
+  };
+  const hockeyBatch = (op: string, game: EngineGame) =>
+    batch(op, game.gameId, [], { top: null, bottom: null, games: [game] });
+  const nhl: Fixture = {
+    meta: meta("nhl", "Live NHL game and odds", [`/nhl/game/${hockey.gameId}?tab=stats`]),
+    batches: [
+      batch("NHLSchedule", null, [], { top: null, bottom: null, games: [hockeyBase] }),
+      hockeyBatch("NHLGameHydrate", hockey),
+      hockeyBatch("NHLLiveGame", { ...hockeySparse, clock: "04:19" }),
+      hockeyBatch("NHLGameOdds", {
+        ...hockeySparse,
+        odds: {
+          away: { spread: { title: "-1.5", subTitle: "-110" }, total: null, moneyLine: null },
+          home: { spread: { title: "+1.5", subTitle: "-110" }, total: null, moneyLine: null },
+          url: null,
+        },
+      }),
+      batch(
+        "SportsGameTopTimeline",
+        hockey.gameId,
+        [
+          {
+            ...fans[0]!,
+            postId: "700000000921",
+            text: "The Foxes take the lead on the power play.",
+          },
+        ],
+        { users: PEOPLE },
+      ),
+    ],
+  };
+  const baseballBase = {
+    ...game(31, "IN_PROGRESS", 0, side("HRN", "Harbor Herons", 5), side("CYN", "Red Canyons", 4)),
+    league: "mlb",
+    halftime: null,
+  } as const;
+  const baseballPlayer = (
+    n: number,
+    name: string,
+    position: string | null,
+    stats: EngineStatLine,
+  ) => ({
+    playerId: String(900_000_510_060 + n),
+    name,
+    position,
+    stats,
+  });
+  const baseball: EngineGame = {
+    ...baseballBase,
+    away: { ...baseballBase.away, hits: 8, errors: 0 },
+    home: { ...baseballBase.home, hits: 7, errors: 1 },
+    period: 7,
+    mlbSituation: {
+      inning: 7,
+      half: "TOP",
+      halfOver: false,
+      balls: 1,
+      strikes: 2,
+      outs: 2,
+      bases: ["second"],
+      batter: "Jo Arden",
+      pitcher: "Rin Alvarez",
+      pitchCount: 79,
+    },
+    lineScore: [
+      [1, 0],
+      [0, 2],
+      [2, 0],
+      [0, 0],
+      [0, 1],
+      [2, 1],
+    ].map(([away, home], i) => ({
+      period: i + 1,
+      periodType: "INNING",
+      away: away ?? null,
+      home: home ?? null,
+    })),
+    mlbBoxScore: {
+      away: {
+        batting: [
+          baseballPlayer(1, "Jo Arden", "SS", {
+            hits: 3,
+            at_bats: 4,
+            rbi: 2,
+            runs: 1,
+            strikeouts: 1,
+            walks: 0,
+            home_runs: 1,
+            doubles: 1,
+            left_on_base: 1,
+            total_bases: 7,
+            stolen_bases: 0,
+          }),
+        ],
+        pitching: [
+          {
+            ...baseballPlayer(2, "Mara Bell", null, {
+              innings_pitched: 6.2,
+              hits_allowed: 7,
+              runs_allowed: 4,
+              earned_runs: 4,
+              strikeouts: 8,
+              walks: 2,
+              home_runs_allowed: 1,
+              pitches: 92,
+              strikes: 61,
+            }),
+            decision: null,
+          },
+        ],
+        teamBatting: { home_runs: 2, total_bases: 15, walks: 3, strikeouts: 5, avg: 0.267 },
+        leftOnBase: 5,
+      },
+      home: {
+        batting: [
+          baseballPlayer(3, "Tala Reyes", "CF", {
+            hits: 2,
+            at_bats: 3,
+            rbi: 1,
+            runs: 2,
+            home_runs: 1,
+          }),
+        ],
+        pitching: [
+          {
+            ...baseballPlayer(4, "Rin Alvarez", null, {
+              innings_pitched: 6.2,
+              hits_allowed: 8,
+              runs_allowed: 5,
+              earned_runs: 4,
+              strikeouts: 5,
+              walks: 3,
+              home_runs_allowed: 2,
+              pitches: 79,
+              strikes: 52,
+            }),
+            decision: null,
+          },
+        ],
+        teamBatting: { home_runs: 1, total_bases: 11, walks: 2, strikeouts: 8, avg: 0.25 },
+        leftOnBase: 4,
+      },
+    },
+    venue: { name: "Red Bluff Ballpark", city: "Juniper Crossing" },
+  };
+  const baseballSparse: EngineGame = {
+    ...game(31, "IN_PROGRESS", 0, side("", "", null), side("", "", null)),
+    league: "mlb",
+    status: null,
+    startsAt: null,
+    away: { ...baseballBase.away, abbreviation: null, name: null, points: null },
+    home: { ...baseballBase.home, abbreviation: null, name: null, points: null },
+    halftime: null,
+  };
+  const baseballFinal: EngineGame = {
+    ...baseballBase,
+    gameId: "900000500032",
+    status: "COMPLETED",
+    away: { ...baseball.away, points: 3 },
+    home: { ...baseball.home, points: 2, errors: 0 },
+    period: 10,
+    lineScore: [
+      [0, 0],
+      [1, 0],
+      [0, 0],
+      [0, 1],
+      [0, 1],
+      [1, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [1, 0],
+    ].map(([away, home], i) => ({
+      period: i + 1,
+      periodType: "INNING",
+      away: away ?? null,
+      home: home ?? null,
+    })),
+    mlbDecisions: [
+      { kind: "win", name: "Lina Orr", wins: 3, losses: 1, era: 2.71 },
+      { kind: "loss", name: "Deon Moss", wins: 1, losses: 4, era: 4.3 },
+      { kind: "save", name: "Isla Grey", saves: 7, era: 1.7 },
+    ],
+    venue: baseball.venue,
+  };
+  const mlb: Fixture = {
+    meta: meta("mlb", "Live MLB game and a final in extra innings", [
+      `/mlb/game/${baseball.gameId}?tab=stats`,
+      `/mlb/game/${baseballFinal.gameId}?tab=stats`,
+    ]),
+    batches: [
+      batch("MLBSchedule", null, [], {
+        top: null,
+        bottom: null,
+        games: [
+          baseballBase,
+          {
+            ...baseballBase,
+            gameId: baseballFinal.gameId,
+            status: "COMPLETED",
+            away: baseballFinal.away,
+            home: baseballFinal.home,
+            period: 10,
+          },
+        ],
+      }),
+      batch("MLBGameHydrate", baseball.gameId, [], { top: null, bottom: null, games: [baseball] }),
+      batch("MLBGameHydrate", baseballFinal.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [baseballFinal],
+      }),
+      batch("MLBLiveGame", baseball.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [
+          {
+            ...baseballSparse,
+            period: 7,
+            mlbSituation: {
+              inning: 7,
+              half: "BOTTOM",
+              halfOver: false,
+              balls: 2,
+              strikes: 1,
+              outs: 1,
+              bases: ["first", "third"],
+              batter: "Tala Reyes",
+              pitcher: "Mara Bell",
+              pitchCount: 92,
+            },
+          },
+        ],
+      }),
+      batch("MLBGameOdds", baseball.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [
+          {
+            ...baseballSparse,
+            odds: {
+              away: { spread: { title: "-1.5", subTitle: "+135" }, total: null, moneyLine: null },
+              home: { spread: { title: "+1.5", subTitle: "-145" }, total: null, moneyLine: null },
+              url: null,
+            },
+          },
+        ],
+      }),
+      batch(
+        "SportsGameTopTimeline",
+        baseball.gameId,
+        [
+          {
+            ...fans[0]!,
+            postId: "700000000931",
+            text: "The Herons put two more on the board.",
+          },
+        ],
+        { users: PEOPLE },
+      ),
+    ],
+  };
+  // EPL: X draws the home side first. A live match, a full-time one whose lineup names no
+  // positions, and one not started, all in one matchweek.
+  const soccerPlayer = (
+    n: number,
+    name: string,
+    position: string | null,
+    starter: boolean,
+    stats: EngineStatLine,
+  ): EngineSoccerPlayer => ({
+    playerId: String(900_000_510_080 + n),
+    name,
+    jersey: String(n + 1),
+    position,
+    starter,
+    stats,
+  });
+  const soccerBase = {
+    ...game(41, "IN_PROGRESS", 0, side("FEN", "Fenwick", 1), side("MIL", "Millbrook", 2)),
+    league: "epl",
+  } as const;
+  const soccer: EngineGame = {
+    ...soccerBase,
+    period: 2,
+    periodType: "regular_period",
+    soccerClock: { minute: 67, stoppage: null },
+    soccer: {
+      home: {
+        stats: {
+          ball_possession: 58,
+          shots_total: 11,
+          shots_on_target: 5,
+          shots_off_target: 4,
+          shots_blocked: 2,
+          shots_saved: 2,
+          corner_kicks: 6,
+          free_kicks: 9,
+          goal_kicks: 4,
+          throw_ins: 14,
+          offsides: 1,
+          fouls: 8,
+          yellow_cards: 1,
+          red_cards: 0,
+        },
+        manager: "Robin Hart",
+        players: [
+          soccerPlayer(0, "Ines Vale", "forward", true, {
+            goals_scored: 2,
+            shots_on_target: 3,
+            shots_off_target: 1,
+          }),
+          soccerPlayer(1, "Theo Marsh", "midfielder", true, {
+            assists: 1,
+            shots_off_target: 2,
+            yellow_cards: 1,
+          }),
+          soccerPlayer(2, "Kai Brandt", "defender", true, { shots_blocked: 1 }),
+          soccerPlayer(3, "Ola Penn", "goalkeeper", true, { shots_saved: 2 }),
+          soccerPlayer(4, "Dami Okafor", "midfielder", false, {
+            substituted_in: 1,
+            shots_on_target: 1,
+          }),
+          soccerPlayer(5, "Lio Grant", "defender", false, {}),
+        ],
+      },
+      away: {
+        stats: {
+          ball_possession: 42,
+          shots_total: 7,
+          shots_on_target: 2,
+          shots_off_target: 3,
+          shots_blocked: 2,
+          shots_saved: 3,
+          corner_kicks: 3,
+          free_kicks: 10,
+          goal_kicks: 7,
+          throw_ins: 11,
+          offsides: 2,
+          fouls: 11,
+          yellow_cards: 2,
+          red_cards: 0,
+        },
+        manager: "Sasha Quill",
+        players: [
+          soccerPlayer(10, "Remy Stone", "forward", true, { goals_scored: 1, shots_on_target: 2 }),
+          soccerPlayer(11, "Juno Hale", "midfielder", true, { yellow_cards: 1 }),
+          soccerPlayer(12, "Bo Lind", "goalkeeper", true, { shots_saved: 3 }),
+        ],
+      },
+    },
+    venue: { name: "Millbrook Park", city: null },
+  };
+  const soccerFinalBase = {
+    ...game(42, "COMPLETED", 0, side("COR", "Corley", 1), side("ASH", "Ashford", 1)),
+    league: "epl",
+  } as const;
+  const soccerFinal: EngineGame = {
+    ...soccerFinalBase,
+    period: 2,
+    soccerClock: null,
+    soccer: {
+      home: {
+        stats: { ball_possession: 51, shots_total: 9, corner_kicks: 4, fouls: 10 },
+        manager: null,
+        players: [
+          soccerPlayer(20, "Ada Rowe", null, true, { goals_scored: 1 }),
+          soccerPlayer(21, "Nils Cobb", null, false, { substituted_in: 1, assists: 1 }),
+        ],
+      },
+      away: {
+        stats: { ball_possession: 49, shots_total: 8, corner_kicks: 2, fouls: 12 },
+        manager: null,
+        players: [soccerPlayer(30, "Pia Moss", null, true, { goals_scored: 1 })],
+      },
+    },
+    venue: { name: "Ashford Lane", city: null },
+  };
+  const soccerNext: EngineGame = {
+    ...game(43, "SCHEDULED", 0, side("DAL", "Dalton", null), side("BRK", "Brookfield", null)),
+    league: "epl",
+  };
+  const epl: Fixture = {
+    meta: meta("epl", "A live EPL match, one at full time, and one not started", [
+      `/epl/game/${soccer.gameId}?tab=stats`,
+      `/epl/game/${soccerFinal.gameId}?tab=stats`,
+    ]),
+    batches: [
+      batch("SoccerGame", soccer.gameId, [], { top: null, bottom: null, games: [soccer] }),
+      batch("SoccerGame", soccerFinal.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [soccerFinal],
+      }),
+      batch("SoccerMatchweeks", null, [], {
+        top: null,
+        bottom: null,
+        games: [soccerBase, soccerFinalBase, soccerNext].map((g) => ({ ...g, matchweek: 10 })),
+      }),
+      // X's live window, polled while a match is on: the clock and score have moved on.
+      batch("SoccerSchedule", null, [], {
+        top: null,
+        bottom: null,
+        games: [
+          {
+            ...soccerBase,
+            away: { ...soccerBase.away, points: 1 },
+            home: { ...soccerBase.home, points: 3 },
+            period: 2,
+            soccerClock: { minute: 90, stoppage: 2 },
+          },
+        ],
+      }),
+      batch("SoccerGameOdds", soccer.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [
+          {
+            ...soccerBase,
+            status: null,
+            startsAt: null,
+            halftime: null,
+            away: { ...soccerBase.away, abbreviation: null, name: null, points: null },
+            home: { ...soccerBase.home, abbreviation: null, name: null, points: null },
+            odds: {
+              home: { spread: null, total: null, moneyLine: { title: null, subTitle: "-450" } },
+              away: { spread: null, total: null, moneyLine: { title: null, subTitle: "+1100" } },
+              draw: { spread: null, total: null, moneyLine: { title: null, subTitle: "+550" } },
+              url: null,
+            },
+          },
+        ],
+      }),
+      batch(
+        "SportsGameTopTimeline",
+        soccer.gameId,
+        [
+          {
+            ...fans[0]!,
+            postId: "700000000941",
+            text: "Millbrook break again and Vale finishes it.",
+          },
+        ],
+        { users: PEOPLE },
+      ),
+    ],
+  };
+  // NFL and NCAAFB share X's football page. A live NFL game in week 9 with a poll and odds, a
+  // week 8 final and a week 9 game to come for the strip, and an NCAAFB final in overtime.
+  const footballSide = (n: number, abbreviation: string, name: string, points: number | null) => ({
+    teamId: String(900_000_520_000 + n),
+    abbreviation,
+    name,
+    points,
+    timeouts: null,
+    bonus: null,
+  });
+  const footballPlayer = (
+    n: number,
+    name: string,
+    position: string,
+    stats: EngineFootballPlayer["stats"],
+  ): EngineFootballPlayer => ({
+    playerId: String(900_000_520_100 + n),
+    name,
+    position,
+    jersey: String(n + 1),
+    stats,
+  });
+  const quarters = (scores: ReadonlyArray<readonly [number, number]>) =>
+    scores.map(([away, home], i) => ({
+      period: i + 1,
+      periodType: i < 4 ? "QUARTER" : "OVERTIME",
+      away,
+      home,
+    }));
+  const footballBase = {
+    ...game(
+      51,
+      "IN_PROGRESS",
+      0,
+      footballSide(1, "KBY", "Kestrel Bay", 17),
+      footballSide(2, "IRV", "Ironvale", 20),
     ),
+    league: "nfl",
+    venue: { name: "Ironvale Field", city: null },
+    footballWeek: { season: "regular", week: 9 },
+  } as const;
+  const footballLive: EngineGame = {
+    ...footballBase,
+    away: { ...footballBase.away, timeouts: 2 },
+    home: { ...footballBase.home, timeouts: 1 },
+    period: 4,
+    periodType: "QUARTER",
+    clock: "06:41",
+    lastPlay: { kind: "pass", description: "T.Rook pass deep left to M.Sato for 24 yards" },
+    lineScore: quarters([
+      [3, 7],
+      [7, 6],
+      [0, 7],
+      [7, 0],
+    ]),
+    footballSituation: {
+      down: 3,
+      yardsToFirst: 4,
+      yardline: 38,
+      yardlineTeam: "IRV",
+      possession: "away",
+    },
+    football: {
+      away: {
+        stats: {
+          first_downs: { total: 19 },
+          thirddown: { attempts: 11, successes: 5 },
+          fumbles: { lost_fumbles: 0 },
+          passing: { interceptions: 1, net_yards: 254, yards: 268 },
+          penalties: { penalties: 5, yards: 40 },
+          rushing: { yards: 86 },
+          summary: { time_of_possession_seconds: 1574, total_yards: 340, turnovers: 1 },
+        },
+        players: [
+          footballPlayer(0, "Tova Rook", "QB", {
+            passing: {
+              attempts: 31,
+              completions: 22,
+              yards: 268,
+              avg_yards: 8.6,
+              touchdowns: 2,
+              interceptions: 1,
+              sacks: 2,
+              sack_yards: 14,
+              rating: 101.3,
+            },
+            rushing: { attempts: 3, yards: 12, avg_yards: 4, touchdowns: 0, longest: 7 },
+          }),
+          footballPlayer(1, "Ade Moss", "RB", {
+            rushing: { attempts: 18, yards: 74, avg_yards: 4.1, touchdowns: 1, longest: 15 },
+            receiving: {
+              receptions: 3,
+              targets: 4,
+              yards: 21,
+              avg_yards: 7,
+              touchdowns: 0,
+              longest: 11,
+            },
+          }),
+          footballPlayer(2, "Mika Sato", "WR", {
+            receiving: {
+              receptions: 7,
+              targets: 10,
+              yards: 112,
+              avg_yards: 16,
+              touchdowns: 1,
+              longest: 38,
+            },
+            kick_returns: { returns: 2, yards: 46, avg_yards: 23, longest: 28, touchdowns: 0 },
+          }),
+          footballPlayer(3, "Ren Kato", "LB", {
+            defense: {
+              combined: 9,
+              tackles: 6,
+              sacks: 1.5,
+              tloss: 2,
+              interceptions: 0,
+              passes_defended: 1,
+              forced_fumbles: 0,
+            },
+          }),
+          footballPlayer(4, "Juno Pell", "K", {
+            field_goals: { attempts: 1, made: 1, longest: 44 },
+            extra_points: { attempts: 2, made: 2 },
+          }),
+        ],
+      },
+      home: {
+        stats: {
+          first_downs: { total: 17 },
+          thirddown: { attempts: 12, successes: 4 },
+          fumbles: { lost_fumbles: 1 },
+          passing: { interceptions: 0, net_yards: 215, yards: 231 },
+          penalties: { penalties: 7, yards: 55 },
+          rushing: { yards: 104 },
+          summary: { time_of_possession_seconds: 1667, total_yards: 319, turnovers: 1 },
+        },
+        players: [
+          footballPlayer(10, "Cal Brandt", "QB", {
+            passing: {
+              attempts: 28,
+              completions: 19,
+              yards: 231,
+              avg_yards: 8.3,
+              touchdowns: 2,
+              interceptions: 0,
+              sacks: 1,
+              sack_yards: 6,
+              rating: 112.4,
+            },
+          }),
+          footballPlayer(11, "Noor Hale", "RB", {
+            rushing: { attempts: 21, yards: 96, avg_yards: 4.6, touchdowns: 0, longest: 22 },
+          }),
+          footballPlayer(12, "Lio Penn", "WR", {
+            receiving: {
+              receptions: 6,
+              targets: 8,
+              yards: 88,
+              avg_yards: 14.7,
+              touchdowns: 2,
+              longest: 31,
+            },
+          }),
+          footballPlayer(13, "Bo Varga", "DE", {
+            defense: {
+              combined: 5,
+              tackles: 4,
+              sacks: 2,
+              tloss: 2,
+              interceptions: 0,
+              passes_defended: 0,
+              forced_fumbles: 1,
+            },
+          }),
+        ],
+      },
+    },
+  };
+  // X's live poll names the score, the down and the newest play; the rest stays.
+  const footballPoll: EngineGame = {
+    ...game(51, "IN_PROGRESS", 0, { ...footballLive.away, points: 24 }, footballLive.home),
+    league: "nfl",
+    startsAt: null,
+    period: 4,
+    periodType: "QUARTER",
+    clock: "02:15",
+    lastPlay: { kind: "pass", description: "M.Sato 9 yard pass from T.Rook (J.Pell kick)" },
+    lineScore: quarters([
+      [3, 7],
+      [7, 6],
+      [0, 7],
+      [14, 0],
+    ]),
+    footballSituation: {
+      down: 1,
+      yardsToFirst: 10,
+      yardline: 25,
+      yardlineTeam: "IRV",
+      possession: "home",
+    },
+  };
+  const footballPast: EngineGame = {
+    ...game(
+      50,
+      "COMPLETED",
+      -7,
+      footballSide(3, "LNP", "Lanport", 13),
+      footballSide(4, "CVH", "Corvid Hills", 20),
+    ),
+    league: "nfl",
+    footballWeek: { season: "regular", week: 8 },
+  };
+  const footballNext: EngineGame = {
+    ...game(
+      52,
+      "SCHEDULED",
+      0,
+      footballSide(5, "OKM", "Oakmere", null),
+      footballSide(6, "SLT", "Saltby", null),
+    ),
+    startsAt: new Date(Date.parse(SYNTH_AT) + 3 * 3_600_000).toISOString(),
+    league: "nfl",
+    footballWeek: { season: "regular", week: 9 },
+  };
+  const collegeBase = {
+    ...game(
+      53,
+      "COMPLETED",
+      0,
+      footballSide(7, "ASG", "Ashgrove State", 31),
+      footballSide(8, "LRK", "Larkmoor", 28),
+    ),
+    league: "ncaafb",
+    venue: { name: "Larkmoor Bowl", city: null },
+    footballWeek: { season: "regular", week: 10 },
+  } as const;
+  const college: EngineGame = {
+    ...collegeBase,
+    period: 5,
+    periodType: "OVERTIME",
+    lineScore: quarters([
+      [7, 7],
+      [10, 7],
+      [0, 7],
+      [7, 7],
+      [7, 0],
+    ]),
+    footballSituation: null,
+    football: {
+      away: {
+        stats: { first_downs: { total: 22 }, passing: { yards: 244 }, rushing: { yards: 151 } },
+        players: [
+          footballPlayer(20, "Eli Fenn", "QB", {
+            passing: {
+              attempts: 30,
+              completions: 21,
+              yards: 244,
+              avg_yards: 8.1,
+              touchdowns: 3,
+              interceptions: 0,
+              sacks: 0,
+              sack_yards: 0,
+              rating: 148.2,
+            },
+          }),
+        ],
+      },
+      home: {
+        stats: { first_downs: { total: 18 }, passing: { yards: 210 }, rushing: { yards: 120 } },
+        players: [
+          footballPlayer(30, "Rio Dane", "QB", {
+            passing: {
+              attempts: 26,
+              completions: 17,
+              yards: 210,
+              avg_yards: 8.1,
+              touchdowns: 2,
+              interceptions: 1,
+              sacks: 2,
+              sack_yards: 11,
+              rating: 132,
+            },
+          }),
+        ],
+      },
+    },
+  };
+  const footballOdds = {
+    ...game(51, "IN_PROGRESS", 0, footballSide(1, "", "", null), footballSide(2, "", "", null)),
+    league: "nfl",
+    status: null,
+    startsAt: null,
+    halftime: null,
+    away: { abbreviation: null, name: null, points: null, timeouts: null, bonus: null },
+    home: { abbreviation: null, name: null, points: null, timeouts: null, bonus: null },
+    odds: {
+      away: {
+        spread: { title: "+2.5", subTitle: "-110" },
+        total: { title: "O 44.5", subTitle: "-110" },
+        moneyLine: { title: null, subTitle: "+120" },
+      },
+      home: {
+        spread: { title: "-2.5", subTitle: "-110" },
+        total: { title: "U 44.5", subTitle: "-110" },
+        moneyLine: { title: null, subTitle: "-140" },
+      },
+      url: null,
+    },
+  } as const;
+  const footballFixture: Fixture = {
+    meta: meta("football", "A live NFL game with odds, and an NCAAFB final in overtime", [
+      `/nfl/game/${footballLive.gameId}?tab=stats`,
+      `/ncaafb/game/${college.gameId}?tab=stats`,
+    ]),
+    batches: [
+      batch("NFLGameHydrate", footballLive.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [footballLive],
+      }),
+      batch("NFLSchedule", null, [], {
+        top: null,
+        bottom: null,
+        games: [footballPast, footballBase, footballNext],
+      }),
+      batch("NFLLiveGame", footballLive.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [footballPoll],
+      }),
+      batch("NFLGameOdds", footballLive.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [footballOdds],
+      }),
+      batch("NCAAFBGameHydrate", college.gameId, [], { top: null, bottom: null, games: [college] }),
+      batch("NCAAFBSchedule", null, [], { top: null, bottom: null, games: [collegeBase] }),
+      batch(
+        "SportsGameTopTimeline",
+        footballLive.gameId,
+        [
+          {
+            ...fans[0]!,
+            postId: "700000000951",
+            text: "Kestrel Bay go deep and Sato hauls it in.",
+          },
+        ],
+        { users: PEOPLE },
+      ),
+    ],
+  };
+  const sports: Fixture = {
+    meta: meta("sports", "A team's schedule, live NBA game stats, and a pregame matchup", [
+      `/u/${team.handle}`,
+      `/nba/game/${liveGame.gameId}`,
+      `/nba/game/${pregame.gameId}?tab=stats`,
+    ]),
     batches: [
       batch("UserByScreenName", team.handle, [], { users: [team] }),
       batch("UserSportsProfile", team.userId, [], { top: null, bottom: null, games: season }),
@@ -1711,7 +3088,90 @@ export function synth(): Readonly<Record<string, Fixture>> {
           },
         ],
       }),
-      batch("NBAGameHydrate", liveGame.gameId, [], { top: null, bottom: null, games: [liveGame] }),
+      batch("NBAGameHydrate", liveGame.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [{ ...liveGame, ...liveDetail }],
+      }),
+      batch("NBAGameHydrate", pregame.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [{ ...pregame, venue: liveDetail.venue, broadcasts: liveDetail.broadcasts }],
+      }),
+      batch("NBAMatchup", `${pregame.away.teamId}:${pregame.home.teamId}`, [], {
+        top: null,
+        bottom: null,
+        nbaMatchup: {
+          kind: "recent",
+          day: new Date(pregame.startsAt!).toLocaleDateString("en-CA"),
+          hasSeasonData: true,
+          away: matchupSide(
+            2317,
+            2232,
+            [
+              {
+                playerId: "900000510012",
+                name: "Ada Quinn",
+                position: "G",
+                injury: "Ankle",
+                status: "day_to_day",
+              },
+            ],
+            [
+              [11, 1, "RVR", 117, 111],
+              [12, 3, "FRS", 103, 108],
+              [13, 5, "BAY", 114, 101],
+            ],
+          ),
+          home: matchupSide(
+            2264,
+            2184,
+            [],
+            [
+              [3, 2, "BAY", 115, 111],
+              [2, 4, "CTY", 97, 108],
+              [1, 6, "MTN", 132, 123],
+            ],
+          ),
+        },
+      }),
+      // X's odds card for the live game, from its own call.
+      batch("NBAGameOdds", liveGame.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [
+          {
+            gameId: liveGame.gameId,
+            status: null,
+            startsAt: null,
+            away: { abbreviation: null, name: null, points: null, timeouts: null, bonus: null },
+            home: { abbreviation: null, name: null, points: null, timeouts: null, bonus: null },
+            period: null,
+            periodType: null,
+            clock: null,
+            halftime: null,
+            lastPlay: null,
+            lineScore: null,
+            boxScore: null,
+            venue: null,
+            broadcasts: null,
+            watchUrl: null,
+            odds: {
+              away: {
+                spread: { title: "+21.5", subTitle: "-110" },
+                total: { title: "O 224.5", subTitle: "-112" },
+                moneyLine: { title: "+1600", subTitle: null },
+              },
+              home: {
+                spread: { title: "-21.5", subTitle: "-110" },
+                total: { title: "U 224.5", subTitle: "-108" },
+                moneyLine: { title: "-5000", subTitle: null },
+              },
+              url: "https://example.com/sportsbook/900000500004",
+            },
+          },
+        ],
+      }),
       batch("SportsGameTopTimeline", liveGame.gameId, fans, { users: PEOPLE }),
       batch("SportsGameLatestTimeline", liveGame.gameId, fans.toReversed(), { users: PEOPLE }),
     ],
@@ -1840,20 +3300,42 @@ export function synth(): Readonly<Record<string, Fixture>> {
   const gonePost = say(4, "Rewatch our launch Space from last month.", 600, {
     spaceId: GONE_SPACE,
   });
+  const upcomingPost = say(2, "Thursday: an hour on onboarding emails people open.", 45, {
+    spaceId: UPCOMING_SPACE,
+  });
+  const upcoming: EngineSpace = {
+    ...liveSpace,
+    spaceId: UPCOMING_SPACE,
+    state: "NotStarted",
+    title: "Onboarding emails people open",
+    scheduledStart: new Date(Date.parse(SYNTH_AT) + 2 * DAY).toISOString(),
+    startedAt: null,
+    listening: null,
+    people: liveSpace.people.slice(0, 1),
+    total: null,
+  };
   const spaces: Fixture = {
     meta: meta(
       "spaces",
-      "A post with a live Space's card and X's answer for it; your recorded Space with its captions and X's Space analytics",
-      [`/post/${spacePost.postId}`, `/spaces/${RECORDED_SPACE}`, "/analyze?tab=x-spaces"],
+      "A post with a live Space's card and X's answer for it; someone's scheduled Space; your recorded Space with its captions and X's Space analytics",
+      [
+        `/post/${spacePost.postId}`,
+        `/post/${upcomingPost.postId}`,
+        `/spaces/${RECORDED_SPACE}`,
+        "/analyze?tab=x-spaces",
+      ],
     ),
     batches: [
       batch("TweetDetail", spacePost.postId, [spacePost], { users: PEOPLE, bottom: null }),
       batch("AudioSpaceById", LIVE_SPACE, [], { spaces: [liveSpace] }),
       batch("AudioSpaceById", RECORDED_SPACE, [], { spaces: [recorded] }),
       batch("LiveChatReplay", RECORDED_SPACE, [], { spaceCaptions: captions }),
+      // X's first page of 30, and more to come (mock X makes up the next page).
       batch("spacesOverviewProviderQuery", "spaces", [], {
         spaceAnalytics: {
           kind: "list",
+          first: true,
+          more: true,
           spaces: [
             row(recorded, "Ended"),
             row(
@@ -1871,6 +3353,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
               },
               "Scheduled",
             ),
+            ...earlierSpaces(recorded, 1, 28),
           ],
         },
       }),
@@ -1898,12 +3381,115 @@ export function synth(): Readonly<Record<string, Fixture>> {
         },
       }),
       batch("TweetDetail", gonePost.postId, [gonePost], { users: PEOPLE, bottom: null }),
+      batch("TweetDetail", upcomingPost.postId, [upcomingPost], { users: PEOPLE, bottom: null }),
+      batch("AudioSpaceById", UPCOMING_SPACE, [], { spaces: [upcoming] }),
+    ],
+  };
+
+  // An edited post and X's Edit History page for it. Fixed ids, so every other fixture keeps its own.
+  const chain = ["700000000995", "700000000996"];
+  const version = (postId: string, text: string, minutes: number): EnginePost => ({
+    ...focal,
+    postId,
+    text,
+    createdAt: ago(minutes),
+    media: [],
+    hasMedia: false,
+    edits: chain,
+  });
+  const latest = version(
+    chain[1]!,
+    "We just open sourced our design system. MIT licensed, docs included.",
+    40,
+  );
+  const edits: Fixture = {
+    meta: meta("edits", "An edited post: its page and X's Edit History, two versions", [
+      `/post/${latest.postId}/history?h=${latest.author.handle}`,
+      `/post/${latest.postId}?h=${latest.author.handle}`,
+    ]),
+    batches: [
+      batch("TweetDetail", latest.postId, [latest], { users: PEOPLE, bottom: null }),
+      batch(
+        "TweetEditHistory",
+        latest.postId,
+        [latest, version(chain[0]!, "We just open sourced our design system. MIT licensed.", 45)],
+        { users: PEOPLE, top: null, bottom: null },
+      ),
+    ],
+  };
+
+  // A post page with X's covers and rows in a post's place: a deleted post above, media the
+  // author flagged, a quote of a suspended account's post, a reply under X's notice, and media X
+  // flags itself. Built last so every other fixture keeps its ids.
+  const deletedParent = "700000000991";
+  const suspendedQuote = "700000000992";
+  const flagged = say(1, "Storm footage from the harbour this morning.", 30, {
+    media: [photo("harbour")],
+    hasMedia: true,
+    isReply: true,
+    replyToId: deletedParent,
+    replyingTo: [PEOPLE[5]!.handle],
+    sensitive: {
+      title: "Content warning: Violence",
+      text: "The post author flagged this post as showing sensitive content.",
+    },
+  });
+  const under = (n: number, text: string, minutes: number, extra: Partial<EnginePost> = {}) =>
+    say(n, text, minutes, {
+      isReply: true,
+      replyToId: flagged.postId,
+      replyingTo: [flagged.author.handle],
+      ...extra,
+    });
+  const quoting = under(4, "Same harbour, an hour earlier.", 20, {
+    quotedId: suspendedQuote,
+    quotedUnavailable: { text: "This post is from a suspended account.", link: null },
+  });
+  const noticed = under(6, "Stay away from the pier today.", 12);
+  const possibly = under(7, "The view from the hill.", 8, {
+    media: [photo("hill")],
+    hasMedia: true,
+    sensitive: {
+      title: "Content warning:",
+      text: "The following may contain sensitive material",
+    },
+  });
+  const rulesNotice = "This post violated the X Rules. Learn more";
+  const sensitive: Fixture = {
+    meta: meta(
+      "sensitive",
+      "A post page with X's sensitive media covers and its rows for unavailable posts",
+      [`/post/${flagged.postId}?h=${flagged.author.handle}`],
+    ),
+    batches: [
+      batch("TweetDetail", flagged.postId, [flagged, quoting, noticed, possibly], {
+        users: PEOPLE,
+        order: [deletedParent, flagged.postId, quoting.postId, noticed.postId, possibly.postId],
+        tombstones: [
+          {
+            id: deletedParent,
+            text: "This post was deleted by the post author. Learn more",
+            link: { range: [42, 52], url: "https://help.x.com/rules-and-policies/notices-on-x" },
+            reveal: null,
+          },
+          {
+            id: noticed.postId,
+            text: rulesNotice,
+            link: {
+              range: [rulesNotice.indexOf("Learn more"), rulesNotice.length],
+              url: "https://help.x.com/rules-and-policies/notices-on-x",
+            },
+            reveal: "View",
+          },
+        ],
+      }),
     ],
   };
 
   return {
     home,
     post,
+    sensitive,
     article,
     profile,
     notifications,
@@ -1917,6 +3503,11 @@ export function synth(): Readonly<Record<string, Fixture>> {
     accountAnalytics,
     news,
     sports,
+    nhl,
+    mlb,
+    epl,
+    football: footballFixture,
     spaces,
+    edits,
   };
 }

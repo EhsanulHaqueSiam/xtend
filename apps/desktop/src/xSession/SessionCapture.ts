@@ -15,9 +15,12 @@ import {
 } from "./normalizeGraphql.ts";
 import {
   hasEngineContent,
+  isAccountSettingsUrl,
   isKnownFollowersUrl,
   isProfileSaveUrl,
   isSpaceCaptionsUrl,
+  rateLimitBatch,
+  renderAccountSettings,
   renderEngineBatch,
   renderKnownFollowers,
   renderProfileSave,
@@ -27,6 +30,7 @@ import {
 
 const REATTACH_MS = 2_000;
 const DRAIN_MS = 30_000;
+const BADGE_COUNTS_PATH = /\/i\/api\/graphql\/[^/]+\/ViewerBadgeCounts(?:\?|$)/;
 /** Responses that never finish (a stream, a body cut off) would otherwise stay in `pending` for good. */
 const MAX_PENDING = 200;
 /** A service away for days must not fill the disk; the oldest observations are worth least. */
@@ -92,6 +96,8 @@ export function attachSessionCapture(
   };
   // A POST's body (X sends HomeTimeline as one) holds the variables that say which Home tab it is for.
   const postData = new Map<string, string>();
+  // X uses the same operation for other signed-in accounts. Keep only reads whose request we saw.
+  const ownBadgeRequests = new Set<string>();
   // The conversation each of X's Grok asks names, by request, until its answer starts.
   const streamChats = new Map<string, string | null>();
   const debug = contents.debugger;
@@ -125,6 +131,17 @@ export function attachSessionCapture(
     if (method === "Network.requestWillBeSent") {
       const request = isRecord(params.request) ? params.request : undefined;
       const url = String(request?.url);
+      if (
+        BADGE_COUNTS_PATH.test(url) &&
+        isRecord(request?.headers) &&
+        !Object.keys(request.headers).some(
+          (key) => key.toLowerCase() === "x-web-auth-multi-user-id",
+        )
+      ) {
+        ownBadgeRequests.add(params.requestId);
+        if (ownBadgeRequests.size > MAX_PENDING)
+          ownBadgeRequests.delete(ownBadgeRequests.values().next().value!);
+      }
       if (typeof request?.postData === "string" && isGraphqlUrl(url)) {
         postData.set(params.requestId, request.postData);
         if (postData.size > MAX_PENDING) postData.delete(postData.keys().next().value!);
@@ -149,6 +166,7 @@ export function attachSessionCapture(
     if (method === "Network.responseReceived") {
       const response = isRecord(params.response) ? params.response : undefined;
       const url = typeof response?.url === "string" ? response.url : "";
+      if (BADGE_COUNTS_PATH.test(url) && !ownBadgeRequests.has(params.requestId)) return;
       if (options.onGrok !== undefined && isGrokStreamUrl(url)) {
         const id = params.requestId;
         const started: GrokStream = {
@@ -176,13 +194,23 @@ export function attachSessionCapture(
       }
       // The rest of X's Grok traffic is the user's chats too, and no screen reads it.
       if (isGrokUrl(url) && !GROK_OPS.has(grokOp(url) ?? "")) return;
+      if (response?.status === 429 && isGraphqlUrl(url)) {
+        const op = new URL(url).pathname.split("/").at(-1) ?? "";
+        options.onRender?.(rateLimitBatch(op, isRecord(response.headers) ? response.headers : {}));
+        return;
+      }
       const mime = typeof response?.mimeType === "string" ? response.mimeType : "";
       // GraphQL, and X's REST answers the screens use: its count of followers you know, the
-      // user's profile as X's own Edit profile saved it, and a Space recording's chat (captions,
-      // JSON lines under whatever type X sends).
+      // user's profile as X's own Edit profile saved it, the account's settings (its sensitive
+      // media one), and a Space recording's chat (captions, JSON lines under whatever type X sends).
       if (
         !isSpaceCaptionsUrl(url) &&
-        (!(isGraphqlUrl(url) || isKnownFollowersUrl(url) || isProfileSaveUrl(url)) ||
+        (!(
+          isGraphqlUrl(url) ||
+          isKnownFollowersUrl(url) ||
+          isProfileSaveUrl(url) ||
+          isAccountSettingsUrl(url)
+        ) ||
           !mime.includes("json"))
       )
         return;
@@ -202,9 +230,11 @@ export function attachSessionCapture(
     if (method === "Network.loadingFailed") {
       pending.delete(params.requestId);
       postData.delete(params.requestId);
+      ownBadgeRequests.delete(params.requestId);
       return;
     }
     if (method === "Network.loadingFinished") {
+      ownBadgeRequests.delete(params.requestId);
       const url = pending.get(params.requestId);
       if (url === undefined) return;
       pending.delete(params.requestId);
@@ -256,7 +286,8 @@ export function attachSessionCapture(
       body = JSON.parse(text);
     } catch (error) {
       // Bodies for aborted or evicted requests are gone; nothing to record.
-      options.log("response body unavailable", { url, error: String(error) });
+      if (isAccountSettingsUrl(url)) options.log("account settings response unavailable");
+      else options.log("response body unavailable", { url, error: String(error) });
       return;
     }
     if (isKnownFollowersUrl(url)) {
@@ -266,6 +297,11 @@ export function attachSessionCapture(
     }
     if (isProfileSaveUrl(url)) {
       const batch = renderProfileSave(url, body);
+      if (batch !== null) options.onRender?.(batch);
+      return;
+    }
+    if (isAccountSettingsUrl(url)) {
+      const batch = renderAccountSettings(body);
       if (batch !== null) options.onRender?.(batch);
       return;
     }
@@ -385,6 +421,7 @@ export function attachSessionCapture(
   const onDetach = (_event: Electron.Event, reason: string) => {
     pending.clear();
     postData.clear();
+    ownBadgeRequests.clear();
     dropStreams();
     if (stopped) return;
     options.log("debugger detached, reattaching", { reason });
@@ -403,6 +440,7 @@ export function attachSessionCapture(
     debug.off("detach", onDetach);
     if (debug.isAttached()) debug.detach();
     pending.clear();
+    ownBadgeRequests.clear();
     dropStreams();
   };
 }

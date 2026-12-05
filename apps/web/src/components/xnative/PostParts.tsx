@@ -1,12 +1,20 @@
-import type { EngineCard, EngineContext, EnginePoll, EnginePost } from "@xtend/contracts";
+import type {
+  EngineCard,
+  EngineContext,
+  EnginePoll,
+  EnginePost,
+  EngineSensitive,
+  EngineTombstone,
+} from "@xtend/contracts";
 import { useAtom } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import * as Atom from "effect/reactivity/Atom";
-import { useState, type MouseEvent } from "react";
-import { Heart, Pin, Repeat2, Users } from "lucide-react";
+import { useState, type MouseEvent, type ReactNode } from "react";
+import { EyeOff, Heart, Pin, Repeat2, Users } from "lucide-react";
 
 import { cn } from "../../lib/utils";
 import { fmt } from "../analyze/ui";
+import { useOpenLink } from "./RichText";
 
 /** The line X draws above a post: "Pinned", "Theo reposted", "Theo liked". */
 export function ContextLine({ context }: { readonly context: EngineContext }) {
@@ -42,6 +50,7 @@ export function LinkCard({
   readonly post: Pick<EnginePost, "postId" | "author">;
 }) {
   const navigate = useNavigate();
+  const openLink = useOpenLink();
   const open = (e: MouseEvent) => {
     e.stopPropagation();
     if (card.kind === "article")
@@ -50,7 +59,7 @@ export function LinkCard({
         params: { id: post.postId },
         search: { h: post.author.handle },
       });
-    else window.desktopBridge?.openExternal(card.url);
+    else openLink(card.url);
   };
   if (card.imageUrl !== null && card.kind === "link")
     return (
@@ -223,6 +232,122 @@ export function Note({ note }: { readonly note: string }) {
         Readers added context
       </p>
       <p className="px-3 py-2 text-[15px] leading-5 whitespace-pre-wrap">{note}</p>
+    </div>
+  );
+}
+
+/**
+ * What the viewer showed past X's covers, by key (`media:<postId>`, `post:<postId>`): X keeps it
+ * per post while its page lives, so a list scrolled away and back keeps it shown.
+ */
+const shownAtom = Atom.family((_key: string) => Atom.keepAlive(Atom.make(false)));
+
+/** Whether the viewer showed what X covers under `key`, and X's Show and Hide for it. */
+export function useShown(key: string) {
+  return useAtom(shownAtom(key));
+}
+
+/**
+ * X's sensitive media cover over a post's blurred media: its warning and Show, then Hide in the
+ * corner once shown. A quote's cover has no Show, as on X: a click opens the quoted post.
+ */
+export function SensitiveCover({
+  sensitive,
+  shown,
+  onShow,
+  onHide,
+}: {
+  readonly sensitive: EngineSensitive;
+  readonly shown: boolean;
+  readonly onShow?: (() => void) | undefined;
+  readonly onHide: () => void;
+}) {
+  const press = (act: () => void) => (e: MouseEvent) => {
+    e.stopPropagation();
+    act();
+  };
+  if (shown)
+    return (
+      <button
+        type="button"
+        className="absolute top-2 right-2 z-10 h-8 cursor-pointer rounded-full bg-black/60 px-3 text-[14px] font-bold text-white"
+        onClick={press(onHide)}
+      >
+        Hide
+      </button>
+    );
+  if (onShow === undefined)
+    return (
+      <span className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-black/55">
+        <span className="sr-only">{sensitive.title}</span>
+        <EyeOff aria-hidden className="size-6 text-white" />
+      </span>
+    );
+  return (
+    <div
+      data-x="sensitive"
+      className="absolute inset-0 z-10 flex overflow-y-auto bg-black/55 p-2 @sm/media:p-6"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="m-auto flex w-full max-w-sm flex-col items-start gap-1 text-white @sm/media:gap-3">
+        <EyeOff aria-hidden className="hidden size-7 @sm/media:block" />
+        <div className="flex flex-col @sm/media:gap-2">
+          <p className="text-[15px] leading-5 font-bold @sm/media:text-[20px] @sm/media:leading-6">
+            {sensitive.title}
+          </p>
+          <p className="text-[13px] leading-4 @sm/media:text-[15px] @sm/media:leading-5">
+            {sensitive.text}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="h-8 cursor-pointer self-end rounded-full bg-white/25 px-3 text-[14px] font-bold transition-colors duration-150 hover:bg-white/30"
+          onClick={press(onShow)}
+        >
+          Show
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * X's row in a post's place: "This post is unavailable." and X's other words, its "Learn more"
+ * linked.
+ */
+export function Tombstone({
+  tombstone,
+  children,
+}: {
+  readonly tombstone: Pick<EngineTombstone, "text" | "link">;
+  readonly children?: ReactNode;
+}) {
+  const { text, link } = tombstone;
+  return (
+    <div
+      data-x="tombstone"
+      className="flex items-center gap-3 rounded-2xl bg-[#16181c] p-4 text-[15px] leading-5 text-[#71767b]"
+    >
+      <p className="min-w-0 flex-1">
+        {link === null ? (
+          text
+        ) : (
+          <>
+            {text.slice(0, link.range[0])}
+            <a
+              href={link.url}
+              target="_blank"
+              rel="noreferrer"
+              className="text-[#1d9bf0] hover:underline"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {text.slice(link.range[0], link.range[1])}
+            </a>
+            {text.slice(link.range[1])}
+          </>
+        )}
+      </p>
+      {children}
     </div>
   );
 }

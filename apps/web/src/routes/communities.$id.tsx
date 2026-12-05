@@ -223,6 +223,7 @@ function CommunityScreen() {
   return (
     <Timeline
       surface={surface}
+      keepPlace
       header={header}
       top={top}
       empty={
@@ -261,6 +262,7 @@ function CommunitySearch({
   return (
     <Timeline
       surface={communitySearchSurface(id, latest ? "Recency" : "Likes", q)}
+      keepPlace
       header={
         <>
           <XSearchBar

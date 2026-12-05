@@ -1,6 +1,15 @@
 import { expect, it } from "vite-plus/test";
 
-import { markXReady, registerXWebview, xAct, xGo, xKeepPage, xNavigate, type XWebview } from "./x";
+import {
+  markXReady,
+  registerXWebview,
+  xAct,
+  xGo,
+  xKeepPage,
+  xNavigate,
+  xSignedOut,
+  type XWebview,
+} from "./x";
 
 /** A webview that records what it was asked to do, showing `url`; scripts answer `answers` in turn. */
 const fakeWebview = (url: string, answers: Array<unknown> = []) => {
@@ -113,6 +122,37 @@ it("waits for the guest before a page asked for early, so the step after it has 
   expect(same.calls).toEqual([]);
 });
 
+it("loads only the newest page a still-open screen asked for before the guest was ready", async () => {
+  const boot = async (asks: (cold: XWebview) => Array<Promise<unknown>>) => {
+    const cold = fakeWebview("https://x.com/");
+    registerXWebview(cold.el);
+    const waited = asks(cold.el);
+    markXReady();
+    return [await Promise.all(waited), cold.calls] as const;
+  };
+  const left = () => AbortSignal.abort();
+  const open = () => new AbortController().signal;
+  // A left screen's ask is dropped, and the still-open screen's older ask loads.
+  expect(
+    await boot(() => [xGo("https://x.com/home", open()), xGo("https://x.com/explore", left())]),
+  ).toEqual([[true, false], ["load https://x.com/home"]]);
+  // Every screen that asked was left: nothing loads, and each caller still settles.
+  expect(
+    await boot(() => [
+      xNavigate("https://x.com/home", left()),
+      xGo("https://x.com/i/bookmarks", left()),
+    ]),
+  ).toEqual([[undefined, false], []]);
+  // The same page asked twice, once by a left screen: it loads once.
+  expect(
+    await boot(() => [xGo("https://x.com/home", open()), xGo("https://x.com/home", left())]),
+  ).toEqual([[true, false], ["load https://x.com/home"]]);
+  // Callers without a signal: the newest wins, even over a still-open screen's older ask.
+  expect(
+    await boot(() => [xGo("https://x.com/home", open()), xNavigate("https://x.com/i/bookmarks")]),
+  ).toEqual([[true, undefined], ["load https://x.com/i/bookmarks"]]);
+});
+
 it("goes Back only from a post page it opened itself", async () => {
   // Already on the post: X's button is pressed on the second look, and the engine stays.
   const there = fakeWebview("https://x.com/theo/status/42", [null, true]);
@@ -120,4 +160,21 @@ it("goes Back only from a post page it opened itself", async () => {
   markXReady();
   expect(await xAct({ postId: "42", handle: "theo" }, "like")).toBe(true);
   expect(there.calls).toHaveLength(2);
+});
+
+it("reads a signed-out session from where X's own page sent it", () => {
+  // Where signed-out x.com sends its pages (live, 2026-12-05): Home to its landing page, the rest
+  // to its sign-in with the page to return to.
+  expect(xSignedOut("https://x.com/")).toBe(true);
+  expect(
+    xSignedOut("https://x.com/i/jf/onboarding/web?redirect_after_login=%2Fexplore&mode=login"),
+  ).toBe(true);
+  expect(xSignedOut("https://x.com/i/flow/login?redirect_after_login=%2Fhome")).toBe(true);
+  expect(xSignedOut("https://x.com/login")).toBe(true);
+  // A signed-in page, X's grok.com prompt, a profile, another host, nothing yet.
+  expect(xSignedOut("https://x.com/home")).toBe(false);
+  expect(xSignedOut("https://x.com/i/jf/grok")).toBe(false);
+  expect(xSignedOut("https://x.com/theo")).toBe(false);
+  expect(xSignedOut("https://example.com/")).toBe(false);
+  expect(xSignedOut("")).toBe(false);
 });

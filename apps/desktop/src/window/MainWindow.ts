@@ -39,7 +39,7 @@ import {
 import { createOverlayFeed } from "../overlay/OverlayFeed.ts";
 import { xSkinCss } from "../overlay/xSkin.ts";
 import { failureReason, recoveryPage } from "../service/recoveryPage.ts";
-import { attachDesktopCommands, editCreates } from "../service/DesktopCommands.ts";
+import { attachDesktopCommands, createRequests } from "../service/DesktopCommands.ts";
 import { viewerBatch } from "../xSession/engineBatch.ts";
 import { attachSessionCapture } from "../xSession/SessionCapture.ts";
 import { MOCK_X_PARTITION, useMockX } from "./mockX.ts";
@@ -233,7 +233,7 @@ export function createMainWindow(options: MainWindowOptions) {
     show: options.headless !== true,
     width: 1440,
     height: 920,
-    minWidth: 900,
+    minWidth: 600,
     minHeight: 600,
     backgroundColor: "#000000",
     title: "Xtend",
@@ -441,8 +441,7 @@ export function createMainWindow(options: MainWindowOptions) {
     });
 
     const overlay = createOverlayFeed(contents);
-    const createdListeners = new Set<(postId: string) => void>();
-    const edits = editCreates();
+    const creates = createRequests();
     let navViewer: string | null = null;
     const commands = attachDesktopCommands(contents, {
       serviceUrl: options.serviceUrl,
@@ -450,8 +449,7 @@ export function createMainWindow(options: MainWindowOptions) {
       navigate: (url) => {
         if (isXHost(url)) void contents.loadURL(url);
       },
-      nextCreatedPost: () => new Promise((resolve) => createdListeners.add(resolve)),
-      editCreates: edits,
+      creates,
       log: options.log,
     });
     const detachCapture = attachSessionCapture(contents, {
@@ -466,12 +464,8 @@ export function createMainWindow(options: MainWindowOptions) {
       },
       onRender: (batch) => toApp(ENGINE_CHANNEL, batch),
       onGrok: (capture) => toApp(GROK_CHANNEL, capture),
-      onCreatedPost: (postId, requestId) => {
-        for (const listener of createdListeners) listener(postId);
-        createdListeners.clear();
-        edits.answered(requestId, postId);
-      },
-      onCreateRequest: edits.request,
+      onCreatedPost: (postId, requestId) => creates.answered(requestId, postId),
+      onCreateRequest: creates.request,
       fallbackViewer: () => navViewer,
     });
 

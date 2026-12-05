@@ -60,9 +60,9 @@ const FIRST = "mira|sam|noor|theo|ines|ravi|lena|kofi|yuki|omar|ada|jonas";
 const LAST = "okafor|lind|haddad|brandt|silva|mehta|varga|mensah|sato|farouk|quinn|berg";
 const FAKE_HANDLE = new RegExp(`^(you|(${FIRST})_(${LAST})\\d*)$`);
 const FAKE_NAME = new RegExp(`^(You|(${FIRST}) (${LAST}))$`, "i");
-// A made-up Article's card and news row name their x.com page by a made-up id.
+// An Article, story or event fixture only links to x.com with a made-up id.
 const FAKE_URL =
-  /^(data:|https:\/\/example\.com(\/|$)|https:\/\/t\.co\/s\d+$|https:\/\/x\.com\/search\?|https:\/\/x\.com\/i\/(article|trending)\/[6-9]00000\d{6}$)/;
+  /^(data:|https:\/\/example\.com(\/|$)|https:\/\/t\.co\/s\d+$|https:\/\/x\.com\/search\?|https:\/\/x\.com\/i\/(article|trending|events)\/[6-9]00000\d{6}$)/;
 
 // Fields holding X ids as arrays; any other *Id or *Ids field holds one or more too.
 const ID_ARRAYS = new Set(["people", "order", "edits"]);
@@ -71,6 +71,13 @@ const OPAQUE_IDS = new Set(["id", "timelineId"]);
 const FAKE_OPAQUE = /^(([a-z_]+:)?s\d+|n-\d+|conv-\d+|post-[6-9]00000\d{6}|[a-z_-]+)$/;
 // X's account analytics kinds and the ranges X's pages offer, in days (48H, 7D, 2W, 4W/28D, 3M, 1Y).
 const ANALYTICS_RANGE = /^(overview|content|video|audience):(2|7|14|28|90|365)$/;
+/** The days of X's ranges on a broadcast's page: 48H, 7D, 2W, 4W. */
+const LIVE_DAYS = new Set([2, 7, 14, 28]);
+// synth builds a video's media id from a time alone; X's real ids carry worker and sequence bits.
+const madeUpMediaKey = (value: string) => {
+  const id = /^(7|13)_(\d{1,20})$/.exec(value)?.[2];
+  return id !== undefined && (BigInt(id) & ((1n << 22n) - 1n)) === 0n;
+};
 // Batch keys and cursors: an id, a search, a handle, or a counter.
 const CURSORS = new Set(["key", "top", "bottom", "cursor"]);
 
@@ -114,6 +121,29 @@ function realField(
       value === `${range.kind}:${range.days}`
     )
       return undefined;
+    // A broadcast's hours (X's Live analytics) are keyed by the made-up broadcast and X's days.
+    const hours = owner.liveAnalytics as
+      | { kind?: unknown; broadcastId?: unknown; days?: unknown }
+      | undefined;
+    if (
+      key === "key" &&
+      hours?.kind === "hours" &&
+      FAKE_ID.test(String(hours.broadcastId)) &&
+      LIVE_DAYS.has(Number(hours.days)) &&
+      value === `${String(hours.broadcastId)}:${String(hours.days)}`
+    )
+      return undefined;
+    // A video's own page of X's analytics is keyed by the media key it answers about.
+    const video = owner.videoAnalytics as
+      | { video?: { mediaKey?: unknown }; mediaKey?: unknown }
+      | undefined;
+    if (
+      key === "key" &&
+      video !== undefined &&
+      madeUpMediaKey(value) &&
+      (video.video?.mediaKey ?? video.mediaKey) === value
+    )
+      return undefined;
     // A search's query is text, scrubbed as text: short numbers in it are words (years, counts).
     const search = /^((top|bottom)-SearchTimeline-)?[A-Za-z]+:/.exec(value);
     if (owner.op === "SearchTimeline" && search !== null) {
@@ -133,9 +163,11 @@ function realField(
     return `a real-looking handle @${value}`;
   if (key === "name" && "handle" in owner && !FAKE_NAME.test(value))
     return `a real-looking name "${value}"`;
-  if ((/Url$/.test(key) || key === "images") && !value.startsWith("data:"))
+  // A game's Watch live link is a page, not an image: made-up ones are example.com links.
+  const link = key === "url" || key === "watchUrl";
+  if ((/Url$/.test(key) || key === "images") && !link && !value.startsWith("data:"))
     return `a real image ${value.slice(0, 60)} in "${key}"`;
-  if (key === "url" && !FAKE_URL.test(value)) return `a real link ${value.slice(0, 60)}`;
+  if (link && !FAKE_URL.test(value)) return `a real link ${value.slice(0, 60)}`;
   if (key === "open")
     for (const [, h] of value.matchAll(/(?:^\/u\/|[?&]h=)([^/?&]+)/g))
       if (!FAKE_HANDLE.test(h!)) return `a real-looking handle @${h} in "open"`;

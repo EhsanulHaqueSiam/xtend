@@ -112,3 +112,44 @@ it("queue_post queues the draft it just created", async () => {
     ["plan.queue", { id: "draft_7f3a" }],
   ]);
 });
+
+it("reaches every method through call, refusing click-only ones and paid ones until confirmed", async () => {
+  const calls: Array<[string, unknown]> = [];
+  const call = (method: string, payload: unknown) => {
+    calls.push([method, payload]);
+    return Promise.resolve({});
+  };
+  const tool = (name: string, args: Record<string, unknown>) =>
+    handleMcpMessage(
+      { jsonrpc: "2.0", id: 13, method: "tools/call", params: { name, arguments: args } },
+      call,
+    ) as Promise<{ result: { isError?: boolean; content: Array<{ text: string }> } }>;
+
+  const listed = await tool("methods", { prefix: "engage." });
+  expect(listed.result.content[0]!.text).toContain('"method": "engage.like"');
+  const described = await tool("methods", { method: "leads.sendDm" });
+  expect(JSON.parse(described.result.content[0]!.text)).toMatchObject({
+    access: expect.stringMatching(/^paid: \$0\.015/),
+    payload: { type: "object", required: ["id", "text"] },
+  });
+
+  await tool("call", { method: "leads.listsList" });
+  const unpriced = await tool("call", { method: "engage.like", payload: { postId: "1" } });
+  expect(unpriced.result).toMatchObject({ isError: true });
+  expect(unpriced.result.content[0]!.text).toContain("Tell the user the price");
+  await tool("call", { method: "engage.like", payload: { postId: "1" }, confirm: true });
+  // Mentions are free until asked to refresh, which pays for a page.
+  await tool("call", { method: "engage.mentions", payload: {} });
+  expect(
+    (await tool("call", { method: "engage.mentions", payload: { refresh: true } })).result,
+  ).toMatchObject({ isError: true });
+  expect((await tool("call", { method: "compose.editPost", payload: {} })).result).toMatchObject({
+    isError: true,
+    content: [{ text: expect.stringContaining("click only") }],
+  });
+  expect(calls).toEqual([
+    ["leads.listsList", {}],
+    ["engage.like", { postId: "1" }],
+    ["engage.mentions", {}],
+  ]);
+});

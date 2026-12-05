@@ -3,7 +3,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import { IsoDateTime, NonNegativeInt, ReplyTone, XId } from "./baseSchemas.ts";
-import { LINK_PATTERN } from "./costs.ts";
+import { LINK_PATTERN, type RateCard } from "./costs.ts";
 
 /** Compose screen contracts: drafts, assist calls and the RPC group. Owned by the compose area. */
 
@@ -74,6 +74,23 @@ export type DraftMediaPatch = typeof DraftMediaPatch.Type;
 /** 15 MB per file; X refuses larger images anyway. */
 export const MEDIA_MAX_BYTES = 15 * 1024 * 1024;
 export const MEDIA_MAX_IMAGES = 4;
+/** X's API takes an image in one request up to this size; anything larger goes in parts. */
+export const MEDIA_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
+/** One part of a chunked upload through the X API. */
+export const MEDIA_PART_BYTES = 4 * 1024 * 1024;
+
+/**
+ * What one file costs to upload through the X API, quoted before a queued post goes out. An image
+ * is one request plus one for its alt text; a video is priced at the largest file Xtend takes
+ * (initialize, its parts, finalize) plus one processing check.
+ */
+export const mediaCostUsd = (
+  rates: RateCard,
+  media: { readonly kind: MediaKind; readonly alt: string },
+) =>
+  media.kind === "image"
+    ? rates.mediaUpload + (media.alt.trim() === "" ? 0 : rates.mediaAlt)
+    : (2 + Math.ceil(MEDIA_MAX_BYTES / MEDIA_PART_BYTES)) * rates.mediaUpload + rates.mediaStatus;
 
 /** X's limit on a post's weighted length (`charCount`). */
 export const POST_LIMIT = 280;
