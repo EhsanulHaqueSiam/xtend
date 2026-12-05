@@ -510,73 +510,84 @@ export const namedHandles = (answer: GrokAnswer): ReadonlyArray<string> => {
   return [...seen.values()];
 };
 
-const decodeRead = Schema.decodeUnknownOption(
-  Schema.Struct({ hash: Schema.String, read: GrokRead }),
+const decodeLook = Schema.decodeUnknownOption(
+  Schema.Struct({ hash: Schema.String, read: Schema.Unknown }),
 );
 
 /**
- * The next look at X's Grok page that differs from the one hashed `last`: X's page watches its
- * document and answers a moment after it changes (while Grok streams, every fraction of a
- * second), or after a while with what it has. Null when the page could not answer.
+ * The next look at X's page by `read` (its source) that differs from the one hashed `last`: X's
+ * page watches its document and answers a moment after it changes (while Grok streams, every
+ * fraction of a second), or after a while with what it has. Null when the page could not answer.
  */
-const nextRead = async (last: string, token: number, signal: AbortSignal) => {
+const nextRead = async (read: string, last: string, token: number, signal: AbortSignal) => {
   const answer = await xRunHeld(
     `(async () => {
-    const read = ${readGrok.toString()};
+    const read = ${read};
     const hash = (s) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return String(h); };
     const look = () => { const read_ = read(document, location.pathname); return { hash: hash(JSON.stringify(read_)), read: read_ }; };
     const now = look();
     if (now.hash !== ${JSON.stringify(last)}) return now;
+    const watches = (window.__xtendWatches ??= {});
     return new Promise((done) => {
       let soon;
       const end = () => {
         observer.disconnect(); clearTimeout(soon); clearTimeout(cap);
-        if (window.__xtendGrokWatch?.token === ${token}) delete window.__xtendGrokWatch;
+        delete watches[${token}];
       };
       const finish = () => { end(); done(look()); };
       // X streams an answer as a run of changes: one look a moment after the first, not after the last.
       const observer = new MutationObserver(() => {
         if (soon === undefined) soon = setTimeout(() => { soon = undefined; if (look().hash !== ${JSON.stringify(last)}) finish(); }, 150);
       });
-      observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["aria-pressed", "aria-expanded", "disabled", "data-turn-id"] });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["aria-pressed", "aria-expanded", "aria-disabled", "disabled", "readonly", "placeholder", "src", "data-turn-id"] });
       const cap = setTimeout(finish, 20000);
-      window.__xtendGrokWatch = { token: ${token}, stop: () => { end(); done(null); } };
+      watches[${token}] = { stop: () => { end(); done(null); } };
     });
   })()`,
     signal,
   );
-  return Option.getOrNull(decodeRead(answer));
+  return Option.getOrNull(decodeLook(answer));
 };
 
 let watches = 0;
 
 /**
- * Reads X's Grok page into `onRead` until `signal` ends it: each time X's page redraws. Only for
- * a Grok surface while it is open; a page that could not answer is asked again a second later.
+ * Reads X's page with `read` (run in X's page, so self-contained) into `onRead` until `signal`
+ * ends it: each time X's page redraws. Only for a surface while it is open; a page that could not
+ * answer is asked again a second later.
  */
-export const watchGrok = (signal: AbortSignal, onRead: (read: GrokRead) => void) => {
+export const watchPage = <A>(
+  read: (doc: Document, path: string) => A,
+  decode: (u: unknown) => Option.Option<A>,
+  signal: AbortSignal,
+  onRead: (read: A) => void,
+) => {
   const token = ++watches;
   signal.addEventListener(
     "abort",
-    () =>
-      void xRun(
-        `window.__xtendGrokWatch?.token === ${token} && window.__xtendGrokWatch.stop(), true`,
-      ),
+    () => void xRun(`window.__xtendWatches?.[${token}]?.stop(), true`),
     { once: true },
   );
   void (async () => {
     let last = "";
     while (!signal.aborted) {
-      const next = await nextRead(last, token, signal);
+      const next = await nextRead(read.toString(), last, token, signal);
       if (signal.aborted) return;
-      if (next === null) await new Promise((r) => setTimeout(r, 1000));
+      const value = next === null ? null : Option.getOrNull(decode(next.read));
+      if (next === null || value === null) await new Promise((r) => setTimeout(r, 1000));
       else {
         last = next.hash;
-        onRead(next.read);
+        onRead(value);
       }
     }
   })();
 };
+
+const decodeRead = Schema.decodeUnknownOption(GrokRead);
+
+/** Reads X's Grok page into `onRead` until `signal` ends it (see `watchPage`). */
+export const watchGrok = (signal: AbortSignal, onRead: (read: GrokRead) => void) =>
+  watchPage(readGrok, decodeRead, signal, onRead);
 
 /** X's paths a Grok surface may open: its page and its own conversation links, nothing else. */
 export const isGrokPath = (path: string) => /^\/i\/grok(\/c\/[A-Za-z0-9%_-]{1,120})?$/.test(path);
@@ -790,7 +801,7 @@ const Model = Schema.Struct({
   more: Schema.Boolean,
 });
 export type GrokModel = typeof Model.Type;
-const decodeModels = Schema.decodeUnknownOption(
+export const decodeModels = Schema.decodeUnknownOption(
   Schema.Union([Schema.Array(Model), Schema.Struct({ failed: Schema.String })]),
 );
 

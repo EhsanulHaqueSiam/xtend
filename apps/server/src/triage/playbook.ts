@@ -41,7 +41,7 @@ Good repro steps are the most valuable thing this session produces.
 ## 2. Read the context
 
 Read \`context.md\` before investigating. Note the Xtend version, how the service is supervised
-(the desktop app, launchd, or a shell or \`pnpm dev\`), whether it answers, and which doctor checks
+(the desktop app, the OS service, or a shell or \`pnpm dev\`), whether it answers, and which doctor checks
 fail. The version in it is the build that ran triage; ask whether the problem happened on that
 build, another machine, or before an update. If neither the user nor the machine can tell, say
 the version is unknown.
@@ -65,13 +65,13 @@ Work from evidence, in rough order of value:
   the problem. \`xtend trace --since 2h\` summarizes it; \`docs/operations/03_observability.md\` in the
   clone has \`jq\` recipes for failures, slow spans and one trace's tree. A failed span keeps its
   error tag and scrubbed cause.
-- **\`service.log\`**: the service's stdout, written by the desktop's child service or launchd.
+- **\`service.log\`**: the service's stdout, written by the desktop's child service or the OS service.
   Start-up failures, migrations and unhandled defects show here.
 - **\`desktop.log\`** (in the logs dir): the desktop's main process, including renderer and x.com
   view crashes, pages that failed to load, and every exit of the service child.
 - **The database**, read-only, for state the user describes (a draft's status, a rule's runs).
 - **Service state**: is it running, crash-looping (repeated child exits in \`desktop.log\`), or
-  dead? Is its port answering \`/api/health\`? Is a launchd agent installed
+  dead? Is its port answering \`/api/health\`? Is an OS service installed
   (\`xtend service status\`)?
 
 \`xtend doctor\` repeats the read-only checks at any time. Nothing in it writes or spends.
@@ -87,7 +87,7 @@ behind and the fix shipped, say so and tell them to update from Settings, Servic
 
 Present what you found and let the user choose: fix it now, draft an issue, both, or neither.
 For a fix, propose the exact commands, say what each does, and run them only after the user says
-yes. Prefer configuration and service-level fixes (restart the app, reinstall the launchd agent,
+yes. Prefer configuration and service-level fixes (restart the app, reinstall the OS service,
 free the port). Do not patch Xtend's source as a fix; a good issue helps every user.
 
 ## 7. Draft the issue

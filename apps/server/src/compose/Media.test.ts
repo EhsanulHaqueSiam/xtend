@@ -61,6 +61,14 @@ describe("Media", () => {
       const left = yield* media.remove(d.id, one.media[0]!.id);
       expect(left.media).toHaveLength(4);
       expect(yield* fs.exists(file)).toBe(false);
+
+      // An Article's media sets share X's 25 per Article; its cover (set 0) is apart.
+      const article = yield* drafts.create({ kind: "article", title: "T", body: "" });
+      yield* media.add(png(article.id, 0));
+      for (let i = 0; i < 25; i++) yield* media.add(png(article.id, 1 + Math.floor(i / 4)));
+      expect((yield* Effect.flip(media.add(png(article.id, 8)))).detail).toContain(
+        "at most 25 media",
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 

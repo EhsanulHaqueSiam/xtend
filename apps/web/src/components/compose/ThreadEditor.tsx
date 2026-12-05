@@ -3,11 +3,12 @@ import {
   charCount,
   type DraftBlock,
   type DraftMedia,
+  type EngineGif,
   MEDIA_MAX_IMAGES,
   type ReplySettings,
   type TextStyle,
 } from "@xtend/contracts";
-import { ArrowDown, ArrowUp, Film, Globe, Image, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Film, Globe, Image, ImagePlay, Plus, X } from "lucide-react";
 import type { ClipboardEvent, DragEvent, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
@@ -16,6 +17,7 @@ import { canFormatAtom } from "../../state/engine";
 import { usePostLimit } from "../../state/settings";
 import { Button } from "../ui/button";
 import { compactInputClass } from "../ui/field";
+import { GifPicker } from "../xnative/GifPicker";
 import { FormatTools, StyledArea, styleKey } from "./FormatTools";
 import { quotedPostId } from "./PostPreview";
 import { Select } from "../ui/select";
@@ -51,6 +53,15 @@ export const REPLY_OPTIONS: ReadonlyArray<readonly [ReplySettings, string]> = [
 ];
 
 const fileName = (path: string) => path.split("/").pop() ?? path;
+
+/** X's own limit on an image description. */
+const ALT_MAX = 1000;
+
+/** A GIF picked in X's own search, and the query Post searches again in X's composer. */
+export interface ComposeGif {
+  readonly gif: EngineGif;
+  readonly query: string;
+}
 
 /**
  * A block with these runs, its mentions and links left plain as X leaves them; none leaves the key
@@ -126,13 +137,16 @@ export function MediaList({
             )}
           </div>
           {m.kind === "image" ? (
-            // Disabled: the session composer uploads only the files, so X would never get it.
+            // Typed into X's own image description when the session posts the image.
             <input
               className={compactInputClass}
               aria-label="Alt text"
-              placeholder="Alt text not sent yet"
-              disabled
+              placeholder="Alt text"
+              maxLength={ALT_MAX}
               value={m.alt}
+              onChange={(e) =>
+                onChange(media.map((x) => (x.id === m.id ? { ...x, alt: e.target.value } : x)))
+              }
             />
           ) : null}
           <Button
@@ -191,6 +205,8 @@ export function ThreadEditor({
   onMediaChange,
   onRemoveMedia,
   formatting = false,
+  gif = null,
+  onGif,
 }: {
   readonly blocks: ReadonlyArray<DraftBlock>;
   readonly media: ReadonlyArray<DraftMedia>;
@@ -211,6 +227,9 @@ export function ThreadEditor({
   readonly onRemoveMedia: (id: string) => void;
   /** X's Bold and Italic: only X's composer applies them, so only while the session posts. */
   readonly formatting?: boolean;
+  /** The first post's GIF. Without `onGif` there is no GIF tool: only the session posts one. */
+  readonly gif?: ComposeGif | null;
+  readonly onGif?: ((gif: ComposeGif | null) => void) | undefined;
 }) {
   const canFormat = useAtomValue(canFormatAtom);
   const limit = usePostLimit();
@@ -218,6 +237,7 @@ export function ThreadEditor({
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const picker = useRef<HTMLInputElement>(null);
   const pickFor = useRef(0);
+  const [gifOpen, setGifOpen] = useState(false);
   const areas = useRef<Array<HTMLTextAreaElement | null>>([]);
   // The post a move or an insert lands on takes the focus, and with it the tools.
   const focusNext = useRef<number | null>(null);
@@ -297,7 +317,12 @@ export function ThreadEditor({
         const count = charCount(postText(text, i, quoteUrl));
         const on = i === active;
         const here = media.filter((m) => m.blockIndex === i);
-        const full = here.some((m) => m.kind === "video") || here.length >= MEDIA_MAX_IMAGES;
+        // As on X, a GIF stands alone on its post.
+        const gifHere = i === 0 ? gif : null;
+        const full =
+          gifHere !== null ||
+          here.some((m) => m.kind === "video") ||
+          here.length >= MEDIA_MAX_IMAGES;
         return (
           <div
             // Blocks are plain strings; their position is their identity.
@@ -350,6 +375,24 @@ export function ThreadEditor({
                 }}
                 onPaste={(e) => paste(i, e)}
               />
+              {gifHere === null ? null : (
+                <div className="relative mt-2 w-fit overflow-hidden rounded-[var(--control-radius)] bg-white/7">
+                  <img
+                    src={gifHere.gif.url}
+                    alt={gifHere.gif.altText ?? ""}
+                    style={{ aspectRatio: `${gifHere.gif.width} / ${gifHere.gif.height}` }}
+                    className="block max-h-60 max-w-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Remove GIF"
+                    className="absolute top-1 left-1 grid size-7 cursor-pointer place-items-center rounded-full bg-black/75 hover:bg-black/60"
+                    onClick={() => onGif?.(null)}
+                  >
+                    <X className="size-4" />
+                  </button>
+                </div>
+              )}
               <MediaList
                 media={here}
                 previews={previews}
@@ -373,6 +416,17 @@ export function ThreadEditor({
                     >
                       <Image />
                     </button>
+                    {i === 0 && onGif !== undefined ? (
+                      <button
+                        type="button"
+                        className={tool}
+                        aria-label="Add a GIF"
+                        disabled={gifHere !== null || here.length > 0}
+                        onClick={() => setGifOpen(true)}
+                      >
+                        <ImagePlay />
+                      </button>
+                    ) : null}
                     {formatting ? (
                       <FormatTools
                         styles={styles ?? []}
@@ -471,6 +525,15 @@ export function ThreadEditor({
           </div>
         );
       })}
+      {gifOpen && onGif !== undefined ? (
+        <GifPicker
+          onClose={() => setGifOpen(false)}
+          onPick={(picked, query) => {
+            onGif({ gif: picked, query });
+            setGifOpen(false);
+          }}
+        />
+      ) : null}
       <button
         type="button"
         className="-ml-1 flex h-8 w-fit cursor-pointer items-center gap-2.5 rounded-md pr-2 pl-[11px] text-[13px] text-muted-foreground transition-colors duration-150 hover:text-foreground"

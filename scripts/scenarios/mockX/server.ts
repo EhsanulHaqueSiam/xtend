@@ -170,6 +170,12 @@ export async function startMockX(
       reads.push({ op: "friends/following/list", variables: { user_id: userId } });
       return json(state.knownFollowers(userId));
     }
+    // X's typeahead for its search box, which X's page asks as the user types.
+    if (url.pathname === "/i/api/1.1/search/typeahead.json" && req.method === "GET") {
+      const q = url.searchParams.get("q") ?? "";
+      reads.push({ op: "search/typeahead", variables: { q } });
+      return json(state.typeahead(q));
+    }
     const restWrite = /^\/i\/api\/1\.1\/(.+)\.json$/.exec(url.pathname);
     if (restWrite !== null && req.method === "POST")
       return json(state.write(restWrite[1]!, await readBody(req), from));
@@ -191,7 +197,13 @@ export async function startMockX(
           const paged = r.paged === undefined ? undefined : r.requests[r.paged];
           if (paged === undefined)
             return json({ graphql: [], html: "", next: null, title: r.title });
-          const next = { ...paged, variables: { ...paged.variables, cursor } };
+          const next = {
+            ...paged,
+            variables: {
+              ...paged.variables,
+              cursor: r.cursor === undefined ? cursor : r.cursor(cursor),
+            },
+          };
           const batch = state.batchFor(next.op, next.variables);
           return json({
             graphql: [httpRequest(next)],
@@ -207,6 +219,7 @@ export async function startMockX(
           url.searchParams.get("boot") === "1"
             ? [
                 { op: "Viewer", variables: {} },
+                { op: "ViewerBadgeCounts", variables: {} },
                 ...(state.sendsClaims ? [{ op: "GetUserClaims", variables: {} }] : []),
               ]
             : [];
@@ -280,6 +293,9 @@ export async function startMockX(
         });
         return json({ ok: true });
       }
+      // The recent searches X keeps on the device, which its search box shows while empty.
+      case "/__mock/recent-searches":
+        return json(state.recentSearches());
       case "/__mock/presses":
         return json(state.presses);
       // X's Space controls: each press X would send to its Spaces services, then X's dock as it is.
@@ -291,7 +307,11 @@ export async function startMockX(
             kind: "write",
             name: `space:${String(body.kind)}`,
             target:
-              typeof body.emoji === "string" ? body.emoji : String(body.id ?? body.title ?? ""),
+              typeof body.emoji === "string"
+                ? body.emoji
+                : typeof body.handle === "string"
+                  ? `${String(body.row ?? body.answer)} @${body.handle}`
+                  : String(body.id ?? body.title ?? ""),
             path: from,
           });
         return json({ ok });
@@ -326,12 +346,14 @@ export async function startMockX(
         return send(200, state.spaces.replayChat(id), "text/plain; charset=utf-8");
       }
       case "/__mock/chat-unlock":
-        state.chat.unlock();
+        state.chat.unlock((await readBody(req)).created === true);
         return json({ ok: true });
       case "/__mock/chat":
         return json({ ok: state.chat.write(await readBody(req)) });
       case "/__mock/grok":
         return json(state.grok.write(await readBody(req)));
+      case "/__mock/imagine":
+        return json(state.imagine.write(await readBody(req)));
       case "/favicon.ico":
         return send(204, "", "image/x-icon");
     }

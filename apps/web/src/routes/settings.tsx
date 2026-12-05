@@ -125,7 +125,7 @@ const DEFAULTS: Partial<Record<Page, SettingsUpdate>> = {
     dailyLibraryJobs: false,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   },
-  x: { sessionPostingEnabled: true, poolSharing: true },
+  x: { sessionPostingEnabled: true, poolSharing: true, videoAutoplay: true, hidePromoted: false },
 };
 
 /** Restore defaults for the open page, asking first; the X page also resets Clean X. */
@@ -528,6 +528,18 @@ function SettingsForm({ current }: { readonly current: SettingsShape }) {
                 onChange={(next) => setDraft((d) => ({ ...d, sessionPostingEnabled: next }))}
               />
             </SField>
+            <SField
+              wide
+              label="Hide promoted posts"
+              hint="Off by default: X's ads show in Xtend's timelines with X's Ad label, as on X. On: Xtend's timelines leave them out. X's own page is unchanged."
+            >
+              <Switch
+                className="mt-1"
+                label="Hide promoted posts"
+                checked={draft.hidePromoted ?? current.hidePromoted}
+                onChange={(next) => setDraft((d) => ({ ...d, hidePromoted: next }))}
+              />
+            </SField>
           </Section>
         ) : null}
         {isElectron || device !== null ? (
@@ -542,6 +554,20 @@ function SettingsForm({ current }: { readonly current: SettingsShape }) {
         )}
       </Page>
       <Page id="x">
+        <Section title="Autoplay">
+          <SField
+            wide
+            label="Autoplay videos"
+            hint="On by default, as on X: videos and GIFs in Xtend's X screens play muted while in view, one at a time. Off: they wait for your click. X's own page follows X's Autoplay setting."
+          >
+            <Switch
+              className="mt-1"
+              label="Autoplay videos"
+              checked={draft.videoAutoplay ?? current.videoAutoplay}
+              onChange={(next) => setDraft((d) => ({ ...d, videoAutoplay: next }))}
+            />
+          </SField>
+        </Section>
         <Section
           title="Pool"
           description="Trends from everyone's X. Library · Trends reads it free either way."

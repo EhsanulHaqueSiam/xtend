@@ -61,6 +61,9 @@ const read = (over: Partial<ChatRead>): ChatRead => ({
   composer: false,
   request: null,
   search: null,
+  passcode: null,
+  info: null,
+  confirm: null,
   ...over,
 });
 
