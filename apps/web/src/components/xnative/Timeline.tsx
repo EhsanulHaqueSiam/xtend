@@ -1,6 +1,7 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import type { EngineModule, EnginePost } from "@xtend/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 
@@ -12,6 +13,7 @@ import {
   showWaiting,
   updateEngine,
 } from "../../state/engine";
+import { settingsAtom } from "../../state/settings";
 import { loadNewPosts } from "../../state/x";
 import { useForgetPlace, useKeepPlace } from "./keepPlace";
 import { PostRail } from "./PostRail";
@@ -208,10 +210,16 @@ export function Timeline({
   const open = useOpenPost();
   const list = useRef<VirtuosoHandle>(null);
   const [selected, setSelected] = useState(0);
-  // Each post as this list shows it (its own "reposted" line and thread place), and X's modules.
-  const items = at(engine.lists, surface).flatMap(
-    (id) => postOn(engine, surface, id) ?? engine.modules.get(id) ?? [],
+  const hidePromoted = AsyncResult.getOrElse(
+    AsyncResult.map(useAtomValue(settingsAtom), (s) => s.hidePromoted),
+    () => false,
   );
+  // Each post as this list shows it (its own "reposted" line and thread place), and X's modules.
+  const items = at(engine.lists, surface).flatMap((id) => {
+    const post = postOn(engine, surface, id);
+    if (post?.isPromoted === true && hidePromoted) return [];
+    return post ?? engine.modules.get(id) ?? [];
+  });
   const waiting = at(engine.waiting, surface).flatMap((id) => postOn(engine, surface, id) ?? []);
   const shown = items[Math.min(selected, items.length - 1)];
   const current = isPost(shown) ? shown : undefined;

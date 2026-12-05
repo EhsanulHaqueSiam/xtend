@@ -40,6 +40,7 @@ interface SettingsRow {
   readonly assist_key: string | null;
   readonly pool_sharing: number;
   readonly long_posts: number | null;
+  readonly hide_promoted: number;
   readonly video_autoplay: number;
 }
 
@@ -105,6 +106,7 @@ const make = Effect.gen(function* () {
     assistKeySet: r.assist_key !== null,
     poolSharing: r.pool_sharing === 1,
     longPosts: r.long_posts === null ? null : r.long_posts === 1,
+    hidePromoted: r.hide_promoted === 1,
     videoAutoplay: r.video_autoplay === 1,
   });
 
@@ -170,6 +172,7 @@ const make = Effect.gen(function* () {
           assist_key = ${assistKey},
           pool_sharing = ${patch.poolSharing === undefined ? current.pool_sharing : patch.poolSharing ? 1 : 0},
           long_posts = ${patch.longPosts === undefined ? current.long_posts : patch.longPosts ? 1 : 0},
+          hide_promoted = ${patch.hidePromoted === undefined ? current.hide_promoted : patch.hidePromoted ? 1 : 0},
           video_autoplay = ${patch.videoAutoplay === undefined ? current.video_autoplay : patch.videoAutoplay ? 1 : 0},
           updated_at = ${at}
         WHERE id = 1

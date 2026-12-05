@@ -125,7 +125,7 @@ const DEFAULTS: Partial<Record<Page, SettingsUpdate>> = {
     dailyLibraryJobs: false,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   },
-  x: { sessionPostingEnabled: true, poolSharing: true, videoAutoplay: true },
+  x: { sessionPostingEnabled: true, poolSharing: true, videoAutoplay: true, hidePromoted: false },
 };
 
 /** Restore defaults for the open page, asking first; the X page also resets Clean X. */
@@ -526,6 +526,18 @@ function SettingsForm({ current }: { readonly current: SettingsShape }) {
                 label="Act through my X session for what I click"
                 checked={draft.sessionPostingEnabled ?? current.sessionPostingEnabled}
                 onChange={(next) => setDraft((d) => ({ ...d, sessionPostingEnabled: next }))}
+              />
+            </SField>
+            <SField
+              wide
+              label="Hide promoted posts"
+              hint="Off by default: X's ads show in Xtend's timelines with X's Ad label, as on X. On: Xtend's timelines leave them out. X's own page is unchanged."
+            >
+              <Switch
+                className="mt-1"
+                label="Hide promoted posts"
+                checked={draft.hidePromoted ?? current.hidePromoted}
+                onChange={(next) => setDraft((d) => ({ ...d, hidePromoted: next }))}
               />
             </SField>
           </Section>

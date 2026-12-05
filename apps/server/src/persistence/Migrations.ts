@@ -34,6 +34,7 @@ import Migration0030 from "./Migrations/030_Devices.ts";
 import Migration0031 from "./Migrations/031_XSettings.ts";
 import Migration0032 from "./Migrations/032_LongPosts.ts";
 import Migration0033 from "./Migrations/033_VideoAutoplay.ts";
+import Migration0034 from "./Migrations/034_HidePromoted.ts";
 
 export const migrationEntries = [
   [1, "Observations", Migration0001],
@@ -69,6 +70,7 @@ export const migrationEntries = [
   [31, "XSettings", Migration0031],
   [32, "LongPosts", Migration0032],
   [33, "VideoAutoplay", Migration0033],
+  [34, "HidePromoted", Migration0034],
 ] as const;
 
 const run = Migrator.make({});
