@@ -75,6 +75,9 @@ const SCRIPT = String.raw`
   let token = 0;
   let booted = false;
   let loadingMore = null;
+  // A Radar query's range and tab live in X's page while it shows: a new visit starts on 7D, Top.
+  let radarTab = "7:Top";
+  let radarAt = null;
   const here = () => location.pathname + location.search;
   // Pages that switch tabs in place, on one URL: Home's timelines, a Community search's orders,
   // a game's tabs.
@@ -84,6 +87,7 @@ const SCRIPT = String.raw`
     if (p === "/i/account_analytics" || p.startsWith("/i/account_analytics/")) return "analytics";
     // A Community's Top, Latest and Media, its last pick kept per Community as X does.
     if (/^\/i\/communities\/\d+$/.test(p)) return "community:" + p.split("/")[3];
+    if (/^\/i\/radar\/\d+$/.test(p)) return "radar";
     return p === "/home" ? "home" : /^\/i\/communities\/\d+\/search$/.test(p) ? "communitySearch" : /^\/i\/nba\/game\/\d+$/.test(p) ? "game" : null;
   };
   const pageTab = (path) => {
@@ -94,6 +98,7 @@ const SCRIPT = String.raw`
       return (localStorage.getItem("mockx:tab:analytics:" + p) || "7D") + ":" + (localStorage.getItem("mockx:metric:" + p) || "Likes") + ":" + (localStorage.getItem("mockx:window:" + p) || "OneDay");
     }
     if (kind?.startsWith("community:")) return localStorage.getItem("mockx:tab:" + kind) || "";
+    if (kind === "radar") return radarTab;
     const tab = kind === null ? "" : localStorage.getItem("mockx:tab:" + kind) || (kind === "home" ? "forYou" : kind === "game" ? "Top" : "Likes");
     // Home's Following carries its sort, so each sort is its own page and fetch.
     return kind === "home" && tab === "following" && localStorage.getItem("mockx:sort:following") === "popular" ? "following:popular" : tab;
@@ -442,6 +447,8 @@ const SCRIPT = String.raw`
 
   async function show() {
     const path = here();
+    if (inPage(path) === "radar" && path !== radarAt) radarTab = "7:Top";
+    radarAt = inPage(path) === "radar" ? path : null;
     const key = cacheKey(path);
     const mine = ++token;
     closeLayers();
@@ -1397,16 +1404,46 @@ const SCRIPT = String.raw`
   });
   // X's Radar: its form's Submit turns on once its field has text, sends X's create call and opens
   // the query's page; a row opens its query, and its Delete asks in X's dialog, after which X takes
-  // the row off its list without asking for the list again.
+  // the row off its list without asking for the list again. On a query's page its range and tab
+  // ask again, its pencil opens X's title field, which saves as it loses focus, and its Radar
+  // Alerts toggle sends X's call.
+  // X's title field saves on React's onBlur, which listens for focusout.
+  document.addEventListener("focusout", (event) => {
+    const box = event.target instanceof HTMLInputElement ? event.target.closest("[data-radar-title]") : null;
+    if (!box || box.dataset.saving) return;
+    box.dataset.saving = "1";
+    const title = event.target.value.trim();
+    if (title === "" || title === box.dataset.title) return void show();
+    void post("/i/api/graphql/" + window.__mockHash.insightProviderUpdateMutation + "/insightProviderUpdateMutation", { variables: { id: box.dataset.radarTitle, title, advanced_query: box.dataset.query, notifications_enabled: box.dataset.alerts === "true" } })
+      .then(() => show());
+  });
   document.addEventListener("input", (event) => {
     const form = event.target instanceof HTMLInputElement ? event.target.closest("[data-radar-form]") : null;
     if (form) form.querySelector("[data-radar-submit]").disabled = event.target.value.trim() === "";
   });
   document.addEventListener("click", (event) => {
-    const el = event.target instanceof Element ? event.target.closest("[data-radar-submit], [data-radar-delete], [data-radar-row]") : null;
+    const el = event.target instanceof Element ? event.target.closest("[data-radar-submit], [data-radar-delete], [data-radar-row], [data-radar-range], [data-radar-tab], [data-radar-alerts], [data-radar-title] button") : null;
     if (!el) return;
     event.stopPropagation();
-    if (el.dataset.radarSubmit !== undefined) {
+    const [days, product] = radarTab.split(":");
+    if (el.dataset.radarRange !== undefined || el.dataset.radarTab !== undefined) {
+      log("radar:" + el.textContent.trim());
+      radarTab = (el.dataset.radarRange ?? days) + ":" + (el.dataset.radarTab ?? product);
+      void show();
+    } else if (el.dataset.radarAlerts !== undefined) {
+      const on = el.getAttribute("aria-pressed") !== "true";
+      log("radar:Radar Alerts", el.dataset.radarAlerts);
+      void post("/i/api/graphql/" + window.__mockHash.toggleAlertNotificationMutation + "/toggleAlertNotificationMutation", { variables: { id: el.dataset.radarAlerts, advancedQuery: el.dataset.query, notificationsEnabled: on } })
+        .then(() => show());
+    } else if (el.closest("[data-radar-title]")) {
+      const box = el.closest("[data-radar-title]");
+      const field = box.querySelector("input");
+      if (field) return void field.blur();
+      log("radar:Edit title", box.dataset.radarTitle);
+      box.innerHTML = '<input><button type="button" aria-label="Save title"><svg></svg></button>';
+      box.querySelector("input").value = box.dataset.title;
+      setTimeout(() => box.querySelector("input").focus(), 0);
+    } else if (el.dataset.radarSubmit !== undefined) {
       const query = el.closest("[data-radar-form]").querySelector("input").value.trim();
       log("radar:Submit");
       void post("/i/api/graphql/" + window.__mockHash.createInsightInputMutation + "/createInsightInputMutation", { variables: { advanced_query: query, notifications_enabled: false, title: "" } })

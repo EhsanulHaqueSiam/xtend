@@ -118,11 +118,17 @@ const MORE_TEXT = [
   "Hiring note: the portfolio beats the resume, every time.",
 ] as const;
 
-/** The range X's Radar page asks a query's days and posts for: the last 7 days, by UTC day. */
-export const radarRange = (now = Date.now()) => {
-  const to = Math.floor(now / 86_400_000 + 1) * 86_400;
-  const from = to - 7 * 86_400;
-  return { from, to, since: new Date(from * 1000).toISOString().slice(0, 10) };
+/**
+ * The range X's Radar page asks a query's counts and posts for: `days` days from the first day
+ * X's page computes (mirrors `radarSince` in apps/web/src/state/engine.ts), in seconds.
+ */
+export const radarRange = (days = 7, now = new Date()) => {
+  const start = new Date(now);
+  start.setHours(23, 59, 59, 999);
+  start.setDate(start.getDate() - (days - 1));
+  start.setUTCHours(0, 0, 0, 0);
+  const from = start.getTime() / 1000;
+  return { from, to: from + days * 86_400, since: start.toISOString().slice(0, 10) };
 };
 
 const FEEDS = ["forYou", "following"] as const;
@@ -572,18 +578,29 @@ export function createMockState(options: MockOptions = {}) {
   };
 
   // X's Radar (Premium): off for the account until a test turns it on, as for most accounts. Its
-  // queries newest change first, as X's list sorts them.
+  // queries newest change first, as X's list sorts them. `days`, `hourly` and `alerts` are X's
+  // config for the account: how far back, whether by the hour (its 1D), and Radar Alerts.
   const radar = {
     premium: false,
     limit: 3,
+    days: 7,
+    hourly: false,
+    alerts: false,
     next: 1803,
     queries: [
-      { id: "1802", title: "", query: "design system", createdAt: "2026-10-30T09:00:00.000Z" },
+      {
+        id: "1802",
+        title: "",
+        query: "design system",
+        createdAt: "2026-10-30T09:00:00.000Z",
+        alerts: false,
+      },
       {
         id: "1801",
         title: "Growth",
         query: "growth OR ads",
         createdAt: "2026-10-28T09:00:00.000Z",
+        alerts: false,
       },
     ] as Array<Omit<EngineRadarQuery, "preview">>,
   };
@@ -594,13 +611,18 @@ export function createMockState(options: MockOptions = {}) {
       .filter((w) => w.length > 2);
     return allPosts().filter((p) => words.some((w) => p.text.toLowerCase().includes(w)));
   };
-  /** A query's posts per UTC day in `[from, to)` (seconds), plus a steady made-up base. */
-  const radarDays = (id: string, from: number, to: number): ReadonlyArray<EngineRadarCount> => {
+  /** A query's posts per day (or `step` seconds) in `[from, to)`, plus a steady made-up base. */
+  const radarDays = (
+    id: string,
+    from: number,
+    to: number,
+    step = 86_400,
+  ): ReadonlyArray<EngineRadarCount> => {
     const query = radar.queries.find((q) => q.id === id)?.query ?? "";
     const hits = radarHits(query).map((p) => Date.parse(p.createdAt) / 1000);
-    return Array.from({ length: Math.max(0, Math.round((to - from) / 86_400)) }, (_, i) => {
-      const start = from + i * 86_400;
-      const own = hits.filter((t) => t >= start && t < start + 86_400).length;
+    return Array.from({ length: Math.max(0, Math.round((to - from) / step)) }, (_, i) => {
+      const start = from + i * step;
+      const own = hits.filter((t) => t >= start && t < start + step).length;
       return { at: new Date(start * 1000).toISOString(), count: ((Number(id) + i * 7) % 23) + own };
     });
   };
@@ -1294,7 +1316,13 @@ export function createMockState(options: MockOptions = {}) {
       }
       // X's Radar, only for an account with Premium.
       case "insightsConfigQuery":
-        return radar.premium ? page(op, null, [], { top: null, radarLimit: radar.limit }) : null;
+        return radar.premium
+          ? page(op, null, [], {
+              top: null,
+              radarLimit: radar.limit,
+              radarConfig: { days: radar.days, hourly: radar.hourly, alerts: radar.alerts },
+            })
+          : null;
       case "insightsListContextQuery":
         return radar.premium
           ? page(op, "radar", [], {
@@ -1310,13 +1338,19 @@ export function createMockState(options: MockOptions = {}) {
         if (!radar.premium || q === undefined) return null;
         return op === "insightProviderGetQuery"
           ? page(op, q.id, [], { top: null, radarQueries: [radarQuery(q, false)] })
-          : page(op, q.id, [], {
+          : page(op, variables.granularity === "Hour" ? `${q.id}:Hour` : q.id, [], {
               top: null,
-              radarCounts: radarDays(q.id, Number(variables.from_time), Number(variables.to_time)),
+              radarCounts: radarDays(
+                q.id,
+                Number(variables.from_time),
+                Number(variables.to_time),
+                variables.granularity === "Hour" ? 3600 : 86_400,
+              ),
             });
       }
       case "postListQuery": {
-        const [, query = ""] = /^(.+) -is:retweet since:/.exec(s(variables, "query") ?? "") ?? [];
+        const [, query = "", since = ""] =
+          /^(.+) -is:retweet since:(\S+)/.exec(s(variables, "query") ?? "") ?? [];
         const product = s(variables, "product") ?? "Top";
         const hits = radarHits(query).toSorted((a, b) =>
           product === "Latest"
@@ -1324,7 +1358,7 @@ export function createMockState(options: MockOptions = {}) {
             : b.metrics.likes - a.metrics.likes,
         );
         return radar.premium && query !== ""
-          ? page(op, `radar:${product}:${query}`, hits, { top: null })
+          ? page(op, `radar:${product}:${since}:${query}`, hits, { top: null })
           : null;
       }
       // X's Active times count the one metric its page asks for: another metric reads another
@@ -1806,6 +1840,7 @@ export function createMockState(options: MockOptions = {}) {
           title: s(input, "title") ?? "",
           query: s(input, "advanced_query") ?? "",
           createdAt: new Date().toISOString(),
+          alerts: input.notifications_enabled === true,
         });
         return {
           data: {
@@ -1813,6 +1848,29 @@ export function createMockState(options: MockOptions = {}) {
               __typename: "InsightRuleMutationSuccess",
               result: { rest_id: made, id: btoa(`InsightRule:${made}`) },
             },
+          },
+        };
+      }
+      // X's title field sends the whole query back; its alerts toggle, only its alerts.
+      case "insightProviderUpdateMutation":
+      case "toggleAlertNotificationMutation": {
+        const at = radar.queries.findIndex((r) => r.id === id);
+        const q = radar.queries[at];
+        if (q !== undefined)
+          radar.queries[at] = {
+            ...q,
+            title: s(input, "title") ?? q.title,
+            alerts: (input.notifications_enabled ?? input.notificationsEnabled) === true,
+          };
+        return {
+          data: {
+            update_insight_rule_v2:
+              q === undefined
+                ? { __typename: "InsightRuleFailure", error_code: 404, error_message: "Not found" }
+                : {
+                    __typename: "InsightRuleMutationSuccess",
+                    result: { rest_id: id, id: btoa(`InsightRule:${id}`) },
+                  },
           },
         };
       }

@@ -894,7 +894,7 @@ const radarRule = (q: EngineRadarQuery, index: number): Json => ({
     advanced_query: q.query,
     created_at: q.createdAt,
     updated_at: new Date(Date.UTC(2026, 10, 2) - index * 60_000).toISOString(),
-    notifications_enabled: false,
+    notifications_enabled: q.alerts,
   },
   ...when(q.preview.length > 0, () => ({
     preview: {
@@ -2263,14 +2263,14 @@ export function encodeBody(
         insights_config: {
           __typename: "InsightsConfigSuccess",
           allow_build_query: false,
-          allow_granularity: ["Day"],
+          allow_granularity: batch.radarConfig?.hourly === true ? ["Hour", "Day"] : ["Day"],
           allow_impressions: false,
           allow_post_counts: true,
           allow_unique_users: false,
           saved_query_limit: batch.radarLimit ?? 0,
           subscription_type: "PremiumPlus",
-          time_range_limit_days: 7,
-          allow_alert_notifications: false,
+          time_range_limit_days: batch.radarConfig?.days ?? 7,
+          allow_alert_notifications: batch.radarConfig?.alerts === true,
           alerts_enabled_by_default: false,
         },
       });
