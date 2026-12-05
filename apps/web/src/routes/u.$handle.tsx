@@ -54,14 +54,16 @@ type Tab = (typeof TABS)[number]["id"];
 const TAB_IDS: ReadonlySet<string> = new Set(TABS.map((t) => t.id));
 
 const COPY_LINK = "Copy link to profile";
+const ABOUT = "About this account";
 
 /**
  * A profile's "...": X's own rows for this person, read from X's menu when it opens and pressed
- * there for the user's click. X's pages and dialogs (About, Lists, Block, Report) show over the
- * main area until X closes them.
+ * there for the user's click. About is Xtend's screen of X's answer; X's other pages and dialogs
+ * (Lists, Block, Report) show over the main area until X closes them.
  */
 function ProfileMenu({ handle }: { readonly handle: string }) {
   const { pressRow, setToast } = useXPress();
+  const navigate = useNavigate();
   const setOver = useAtomSet(xOverAtom);
   // Undefined while X's rows are read, null when X showed none.
   const [rows, setRows] = useState<ReadonlyArray<string> | null | undefined>(undefined);
@@ -101,7 +103,9 @@ function ProfileMenu({ handle }: { readonly handle: string }) {
             onClick={() =>
               label === COPY_LINK
                 ? copy()
-                : void pressRow(() => xProfileMenuPress(handle, label, setOver))
+                : label === ABOUT
+                  ? void navigate({ to: "/u/$handle/about", params: { handle } })
+                  : void pressRow(() => xProfileMenuPress(handle, label, setOver))
             }
           >
             {label}

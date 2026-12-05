@@ -1926,9 +1926,30 @@ export function route(
     if (second === "about" && u !== undefined)
       return {
         title: `About @${u.handle} / X`,
-        requests: [r("UserByScreenName", { screen_name: u.handle })],
-        render: () =>
-          `${header("About this account")}<div><h2>${esc(u.name)}</h2><div>@${esc(u.handle)}</div>${u.joinedAt === null ? "" : `<div>Date joined ${esc(new Date(u.joinedAt).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }))}</div>`}<div>Account based in ${esc(u.location ?? "Unknown")}</div></div>`,
+        requests: [r("AboutAccountQuery", { screenName: u.handle })],
+        render: ([b]) => {
+          const a = b?.about;
+          if (a == null)
+            return `${header("About this account")}<div>This account doesn't exist</div>`;
+          const month = (iso: string) =>
+            new Date(iso).toLocaleDateString("en-US", {
+              month: "long",
+              year: "numeric",
+              timeZone: "UTC",
+            });
+          const row = (label: string, value?: string) =>
+            `<div data-x-about-row><span>${esc(label)}</span>${value === undefined ? "" : `<span>${esc(value)}</span>`}</div>`;
+          return `${header("About this account")}<div><h2>${esc(a.name)}</h2><div>@${esc(a.handle)}</div>${[
+            a.joinedAt === null
+              ? ""
+              : row("Date joined", [month(a.joinedAt), a.joinedIn].filter(Boolean).join(", ")),
+            a.basedIn === null ? "" : row("Account based in", a.basedIn),
+            a.verifiedSince === null ? "" : row("Verified", `Since ${month(a.verifiedSince)}`),
+            a.idVerified ? row("ID Verified") : "",
+            a.affiliate === null ? "" : row(`An affiliate of @${a.affiliate.handle}`),
+            a.connectedVia === null ? "" : row("Connected via", a.connectedVia),
+          ].join("")}</div>`;
+        },
       };
     const people = PEOPLE_TABS.find((t) => t.path === second);
     if (people !== undefined && u !== undefined) {

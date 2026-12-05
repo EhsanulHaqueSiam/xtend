@@ -1,4 +1,5 @@
 import type {
+  EngineAbout,
   EngineAccountAnalytics,
   EngineArticle,
   EngineArticleBlock,
@@ -1361,6 +1362,7 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
   const s = (k: string) => asString(variables[k]);
   // One list per query; X's picker opens on its empty query.
   if (op === "GifSearch") return `gifs:${s("query") ?? ""}`;
+  if (op === "AboutAccountQuery") return s("screenName")?.toLowerCase() ?? null;
   // X's Articles page lists Drafts and Published apart.
   if (op === "ArticleEntitiesSlice") return `articles:${s("lifecycle") ?? "Draft"}`;
   if (op === "HomeTimeline") return s("tag") === undefined ? null : `tag:${s("tag")}`;
@@ -1883,6 +1885,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   const articles = walkTweets(body, readArticle);
   const space = readSpace(op, data);
   const asked = asString(variables.id);
+  const about = readAbout(op, data);
   const spaceUnavailable =
     op === "AudioSpaceById" && space === undefined && asked !== undefined && SPACE_ID.test(asked)
       ? asked
@@ -1930,7 +1933,11 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
             const conversation = conversations.get(p.postId);
             return conversation === undefined ? p : { ...p, conversation };
           }),
-    users: readUsers(body, op === "UserByScreenName" ? result(data.user) : undefined),
+    // X's About names its person without bio, counts or follow state; its rows go in `about`.
+    users:
+      op === "AboutAccountQuery"
+        ? []
+        : readUsers(body, op === "UserByScreenName" ? result(data.user) : undefined),
     people,
     sections,
     order,
@@ -1965,6 +1972,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     ...readSpaceAnalytics(op, data),
     ...readLiveAnalytics(op, variables, data),
     ...(spaceUnavailable === undefined ? {} : { spaceUnavailable }),
+    ...(about === undefined ? {} : { about }),
     ...(communityAdmin.size === 0 ? {} : { communityAdmin: [...communityAdmin.values()] }),
     ...readCommunityCreate(op, data),
     ...readModeration(op, variables, data),
@@ -2488,6 +2496,49 @@ function readViewer(value: unknown): EngineViewer | null {
 }
 
 /** X's REST call, on each profile load, for the people the viewer follows who follow that profile. */
+/** X's milliseconds, which it sends as a string of digits, as ISO. */
+const msecIso = (value: unknown) =>
+  isoOf(typeof value === "string" && /^\d{1,15}$/.test(value) ? Number(value) : value) ?? null;
+
+/**
+ * X's About this account (AboutAccountQuery), in the fields X's own About page reads: undefined
+ * for an answer that is not one (an error), null when X answered with no account.
+ */
+function readAbout(op: string, data: Json): EngineAbout | null | undefined {
+  if (op !== "AboutAccountQuery" || !isRecord(data.user_result_by_screen_name)) return undefined;
+  const value = result(data.user_result_by_screen_name);
+  const user = readUser(value);
+  if (user === undefined) return null;
+  const about = record(value.about_profile);
+  const changes = record(about.username_changes);
+  const count = Number.parseInt(asString(changes.count) ?? "", 10);
+  const lastAt = msecIso(changes.last_changed_at_msec);
+  const affiliate = asString(about.affiliate_username);
+  const label = record(record(value.identity_profile_labels_highlighted_label).label);
+  return {
+    userId: user.userId,
+    handle: user.handle,
+    name: user.name,
+    avatarUrl: user.avatarUrl,
+    avatarShape: user.avatarShape,
+    verified: user.verified || record(value.verification).is_blue_verified === true,
+    verifiedType: user.verifiedType,
+    joinedAt: msecIso(record(value.core).created_at_ms) ?? user.joinedAt,
+    joinedIn: asString(about.created_country) ?? null,
+    joinedInAccurate: about.created_country_accurate !== false,
+    basedIn: asString(about.account_based_in) ?? null,
+    basedInAccurate: about.location_accurate !== false,
+    verifiedSince: msecIso(record(record(value.verification_info).reason).verified_since_msec),
+    idVerified: record(value.verification_info).is_identity_verified === true,
+    affiliate:
+      affiliate === undefined || !X_HANDLE.test(affiliate)
+        ? null
+        : { handle: affiliate, badgeUrl: asString(record(label.badge).url) ?? null },
+    usernameChanges: count > 0 && lastAt !== null ? { count, lastAt } : null,
+    connectedVia: asString(about.source) ?? null,
+  };
+}
+
 export const isKnownFollowersUrl = (url: string) =>
   url.includes("/i/api/1.1/friends/following/list.json");
 
@@ -2608,6 +2659,7 @@ export const hasEngineContent = (b: EngineBatch) =>
   b.prompt !== undefined ||
   b.analytics !== undefined ||
   b.knownFollowers !== undefined ||
+  b.about !== undefined ||
   b.accountAnalytics !== undefined ||
   b.story !== undefined ||
   b.standings !== undefined ||

@@ -43,6 +43,7 @@ import { Route as ListsIdRouteImport } from './routes/lists.$id'
 import { Route as CommunitiesIdRouteImport } from './routes/communities.$id'
 import { Route as ArticleIdRouteImport } from './routes/article.$id'
 import { Route as UHandlePeopleRouteImport } from './routes/u.$handle_.people'
+import { Route as UHandleAboutRouteImport } from './routes/u.$handle_.about'
 import { Route as PostIdHiddenRouteImport } from './routes/post.$id_.hidden'
 import { Route as PostIdAnalyticsRouteImport } from './routes/post.$id_.analytics'
 import { Route as PostIdActivityRouteImport } from './routes/post.$id_.activity'
@@ -222,6 +223,11 @@ const UHandlePeopleRoute = UHandlePeopleRouteImport.update({
   path: '/u/$handle/people',
   getParentRoute: () => rootRouteImport,
 } as any)
+const UHandleAboutRoute = UHandleAboutRouteImport.update({
+  id: '/u/$handle_/about',
+  path: '/u/$handle/about',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PostIdHiddenRoute = PostIdHiddenRouteImport.update({
   id: '/post/$id_/hidden',
   path: '/post/$id/hidden',
@@ -305,6 +311,7 @@ export interface FileRoutesByFullPath {
   '/post/$id/activity': typeof PostIdActivityRoute
   '/post/$id/analytics': typeof PostIdAnalyticsRoute
   '/post/$id/hidden': typeof PostIdHiddenRoute
+  '/u/$handle/about': typeof UHandleAboutRoute
   '/u/$handle/people': typeof UHandlePeopleRoute
   '/communities/$id/moderation/$queue': typeof CommunitiesIdModerationQueueRoute
   '/communities/$id/tools/settings': typeof CommunitiesIdToolsSettingsRoute
@@ -349,6 +356,7 @@ export interface FileRoutesByTo {
   '/post/$id/activity': typeof PostIdActivityRoute
   '/post/$id/analytics': typeof PostIdAnalyticsRoute
   '/post/$id/hidden': typeof PostIdHiddenRoute
+  '/u/$handle/about': typeof UHandleAboutRoute
   '/u/$handle/people': typeof UHandlePeopleRoute
   '/communities/$id/moderation/$queue': typeof CommunitiesIdModerationQueueRoute
   '/communities/$id/tools/settings': typeof CommunitiesIdToolsSettingsRoute
@@ -394,6 +402,7 @@ export interface FileRoutesById {
   '/post/$id_/activity': typeof PostIdActivityRoute
   '/post/$id_/analytics': typeof PostIdAnalyticsRoute
   '/post/$id_/hidden': typeof PostIdHiddenRoute
+  '/u/$handle_/about': typeof UHandleAboutRoute
   '/u/$handle_/people': typeof UHandlePeopleRoute
   '/communities/$id_/moderation/$queue': typeof CommunitiesIdModerationQueueRoute
   '/communities/$id_/tools_/settings': typeof CommunitiesIdToolsSettingsRoute
@@ -440,6 +449,7 @@ export interface FileRouteTypes {
     | '/post/$id/activity'
     | '/post/$id/analytics'
     | '/post/$id/hidden'
+    | '/u/$handle/about'
     | '/u/$handle/people'
     | '/communities/$id/moderation/$queue'
     | '/communities/$id/tools/settings'
@@ -484,6 +494,7 @@ export interface FileRouteTypes {
     | '/post/$id/activity'
     | '/post/$id/analytics'
     | '/post/$id/hidden'
+    | '/u/$handle/about'
     | '/u/$handle/people'
     | '/communities/$id/moderation/$queue'
     | '/communities/$id/tools/settings'
@@ -528,6 +539,7 @@ export interface FileRouteTypes {
     | '/post/$id_/activity'
     | '/post/$id_/analytics'
     | '/post/$id_/hidden'
+    | '/u/$handle_/about'
     | '/u/$handle_/people'
     | '/communities/$id_/moderation/$queue'
     | '/communities/$id_/tools_/settings'
@@ -573,6 +585,7 @@ export interface RootRouteChildren {
   PostIdActivityRoute: typeof PostIdActivityRoute
   PostIdAnalyticsRoute: typeof PostIdAnalyticsRoute
   PostIdHiddenRoute: typeof PostIdHiddenRoute
+  UHandleAboutRoute: typeof UHandleAboutRoute
   UHandlePeopleRoute: typeof UHandlePeopleRoute
   CommunitiesIdModerationQueueRoute: typeof CommunitiesIdModerationQueueRoute
   CommunitiesIdToolsSettingsRoute: typeof CommunitiesIdToolsSettingsRoute
@@ -818,6 +831,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof UHandlePeopleRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/u/$handle_/about': {
+      id: '/u/$handle_/about'
+      path: '/u/$handle/about'
+      fullPath: '/u/$handle/about'
+      preLoaderRoute: typeof UHandleAboutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/post/$id_/hidden': {
       id: '/post/$id_/hidden'
       path: '/post/$id/hidden'
@@ -917,6 +937,7 @@ const rootRouteChildren: RootRouteChildren = {
   PostIdActivityRoute: PostIdActivityRoute,
   PostIdAnalyticsRoute: PostIdAnalyticsRoute,
   PostIdHiddenRoute: PostIdHiddenRoute,
+  UHandleAboutRoute: UHandleAboutRoute,
   UHandlePeopleRoute: UHandlePeopleRoute,
   CommunitiesIdModerationQueueRoute: CommunitiesIdModerationQueueRoute,
   CommunitiesIdToolsSettingsRoute: CommunitiesIdToolsSettingsRoute,

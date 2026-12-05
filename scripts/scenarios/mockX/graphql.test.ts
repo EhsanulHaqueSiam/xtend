@@ -20,6 +20,7 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
   ["/noor_lind/status/700000000016"],
   ["/theo_varga/article/700000000980"],
   ["/mira_brandt"],
+  ["/mira_brandt/about"],
   ["/notifications"],
   ["/notifications/mentions"],
   ["/search?q=design%20system&src=typed_query"],

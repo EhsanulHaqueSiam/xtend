@@ -916,9 +916,11 @@ export function synth(): Readonly<Record<string, Fixture>> {
   );
   const own = [pinned, ...following.filter((p) => p.author.userId === profileUser.userId)];
   const profile: Fixture = {
-    meta: meta("profile", `@${profileUser.handle}'s profile: header, pinned post, posts`, [
-      `/u/${profileUser.handle}`,
-    ]),
+    meta: meta(
+      "profile",
+      `@${profileUser.handle}'s profile: header, pinned post, posts, and X's About this account`,
+      [`/u/${profileUser.handle}`, `/u/${profileUser.handle}/about`],
+    ),
     batches: [
       batch("UserByScreenName", profileUser.handle, [], {
         users: [{ ...profileUser, pinnedPostId: pinned.postId }],
@@ -934,6 +936,29 @@ export function synth(): Readonly<Record<string, Fixture>> {
           name,
           avatarUrl,
         })),
+      }),
+      batch("AboutAccountQuery", profileUser.handle, [], {
+        top: null,
+        bottom: null,
+        about: {
+          userId: profileUser.userId,
+          handle: profileUser.handle,
+          name: profileUser.name,
+          avatarUrl: profileUser.avatarUrl,
+          avatarShape: profileUser.avatarShape,
+          verified: profileUser.verified,
+          verifiedType: profileUser.verifiedType,
+          joinedAt: profileUser.joinedAt,
+          joinedIn: "Portugal",
+          joinedInAccurate: true,
+          basedIn: "Portugal",
+          basedInAccurate: false,
+          verifiedSince: "2023-04-01T00:00:00.000Z",
+          idVerified: true,
+          affiliate: { handle: PEOPLE[2]!.handle, badgeUrl: PEOPLE[2]!.avatarUrl },
+          usernameChanges: { count: 2, lastAt: "2024-08-01T00:00:00.000Z" },
+          connectedVia: "Portugal App Store",
+        },
       }),
     ],
   };
