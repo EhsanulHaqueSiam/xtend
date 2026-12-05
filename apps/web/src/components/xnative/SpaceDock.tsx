@@ -11,6 +11,7 @@ import {
   MessageCircle,
   Mic,
   MicOff,
+  MoreHorizontal,
   Share,
   Users,
   X as Close,
@@ -23,21 +24,26 @@ import { engineAtom } from "../../state/engine";
 import { trackedPeopleAtom } from "../../state/leads";
 import {
   spaceDockAtom,
+  spaceGuestRows,
   spaceLiveAtom,
   spacePhase,
+  spaceRemindersAtom,
   spaceTargetsAtom,
   watchSpaceDock,
   xSpaceCaptions,
   xSpaceDockNow,
   xSpaceDockPress,
+  xSpaceGuest,
   xSpaceLeavePage,
   xSpaceListen,
   xSpacePlay,
   xSpaceReact,
   xSpaceReactions,
   xSpaceRead,
+  xSpaceRemind,
   xSpaceStart,
   SPACE_ERROR,
+  type SpaceGuestRow,
 } from "../../state/spaces";
 import { xOverAtom } from "../../state/x";
 import { fmt } from "../analyze/ui";
@@ -244,6 +250,9 @@ function SpaceDockBody({
   const phase = spacePhase(space);
   const tracked = useTracked(space);
   const [live, setLive] = useAtom(spaceLiveAtom);
+  const { viewer } = useAtomValue(engineAtom);
+  const [reminders, setReminders] = useAtom(spaceRemindersAtom);
+  const reminded = reminders.get(space.spaceId) === true;
   const [collapsed, setCollapsed] = useState(false);
   const [people, setPeople] = useState(false);
   const { blocked, setToast } = useXPress();
@@ -254,6 +263,11 @@ function SpaceDockBody({
   // X's dock plays this Space: the user joined it from here, and X still draws its dock.
   const read = live.joined === space.spaceId ? live.read : null;
   const more = Math.max(0, (space.total ?? space.people.length) - FACES);
+  // The user's role in the Space X's dock plays: a host or co-host manages its guests, as on X.
+  const role =
+    read === null
+      ? undefined
+      : space.people.find((p) => p.handle === viewer?.handle.toLowerCase())?.role;
 
   /** One press of X's own control at a time, only while session actions are on. */
   const press = async (run: () => Promise<boolean>) => {
@@ -281,6 +295,14 @@ function SpaceDockBody({
       if (label === "End" && done !== null) await xSpaceLeavePage(space.spaceId);
       return done !== null;
     });
+  const remind = () =>
+    press(async () => {
+      const now = await xSpaceRemind(space.spaceId, !reminded);
+      if (now !== null) setReminders((m) => new Map(m).set(space.spaceId, now));
+      return now !== null;
+    });
+  const guest = (handle: string, row: SpaceGuestRow) =>
+    press(async () => (await xSpaceGuest(handle, row)) === true);
   const caption = read?.captions?.at(-1);
 
   return (
@@ -350,7 +372,13 @@ function SpaceDockBody({
       </div>
       <h2 className="text-[17px] leading-6 font-extrabold">{space.title}</h2>
       {collapsed ? null : people ? (
-        <PeopleList space={space} tracked={tracked} />
+        <PeopleList
+          space={space}
+          tracked={tracked}
+          rows={(p) => spaceGuestRows(role, p.role)}
+          busy={busy}
+          onRow={(p, row) => void guest(p.handle, row)}
+        />
       ) : (
         <>
           <p className="-mt-2 text-[13px] text-[#71767b]">
@@ -415,6 +443,22 @@ function SpaceDockBody({
           {read === null ? "Play recording" : "Open the recording"}
         </button>
       ) : null}
+      {phase !== "scheduled" ? null : window.desktopBridge === undefined ? (
+        <p className="text-[13px] text-[#71767b]">X sets reminders in the desktop app.</p>
+      ) : (
+        <button
+          type="button"
+          aria-pressed={reminded}
+          disabled={busy}
+          className={cn(
+            "h-10 cursor-pointer rounded-full text-[15px] font-bold transition-opacity duration-150 hover:opacity-90 disabled:opacity-50",
+            reminded ? "border border-white/[0.2]" : "bg-foreground text-background",
+          )}
+          onClick={() => void remind()}
+        >
+          {reminded ? "Reminder set" : "Set reminder"}
+        </button>
+      )}
       {phase !== "live" ? null : window.desktopBridge === undefined ? (
         <p className="text-[13px] text-[#71767b]">X plays Spaces in the desktop app.</p>
       ) : read === null ? (
@@ -584,13 +628,22 @@ function TrackedRow({
   );
 }
 
-/** Everyone X lists in the Space, virtualized: a big Space lists hundreds. */
+/**
+ * Everyone X lists in the Space, virtualized: a big Space lists hundreds. Each guest's `rows` are
+ * X's Manage menu on them, for the user hosting it.
+ */
 function PeopleList({
   space,
   tracked,
+  rows,
+  busy,
+  onRow,
 }: {
   readonly space: EngineSpace;
   readonly tracked: ReadonlyMap<string, string>;
+  readonly rows: (person: EngineSpacePerson) => ReadonlyArray<SpaceGuestRow>;
+  readonly busy: boolean;
+  readonly onRow: (person: EngineSpacePerson, row: SpaceGuestRow) => void;
 }) {
   return (
     <Virtuoso
@@ -611,6 +664,30 @@ function PeopleList({
               {tracked.get(p.handle)}
             </span>
           ) : null}
+          {rows(p).length === 0 ? null : (
+            <Menu
+              // X's rows follow the guest's role: a menu closing as it changes would stay up.
+              key={p.role}
+              label={`Manage ${p.name}`}
+              align="end"
+              trigger={
+                <button
+                  type="button"
+                  aria-label={`Manage ${p.name}`}
+                  disabled={busy}
+                  className={ICON}
+                >
+                  <MoreHorizontal className="size-4" />
+                </button>
+              }
+            >
+              {rows(p).map((row) => (
+                <MenuItem key={row} disabled={busy} onClick={() => onRow(p, row)}>
+                  {row}
+                </MenuItem>
+              ))}
+            </Menu>
+          )}
         </div>
       )}
     />
