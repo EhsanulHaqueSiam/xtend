@@ -77,6 +77,7 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
   ["/sam_sato/status/700000000034"],
   ["/ines_berg/status/700000000035"],
   ["/noor_lind/status/700000000036"],
+  ["/sam_sato/status/700000000037"],
   ["/i/spaces/900000700001/peek"],
   ["/i/spaces/900000700003/peek"],
   ["/i/account_analytics/spaces"],

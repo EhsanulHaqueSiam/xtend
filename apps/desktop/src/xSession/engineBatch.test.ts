@@ -2,6 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   hasEngineContent,
+  isAccountSettingsUrl,
+  renderAccountSettings,
   renderEngineBatch,
   renderKnownFollowers,
   renderProfileSave,
@@ -5422,5 +5424,182 @@ describe("renderEngineBatch for an account's About", () => {
       { errors: [{ code: 88 }] },
     );
     expect(limited.about).toBeUndefined();
+  });
+});
+
+// Shapes from X's web client on abs.twimg.com (main.ffd2713f0b0de6d2a.js, 2026-10): its tweet
+// normalizer, URT tombstone parser and sensitive media cover. Handles and ids are made up.
+describe("renderEngineBatch sensitive media and unavailable posts", () => {
+  const author = { core: { user_results: { result: user("1700000000000000101", "mock_author") } } };
+  const photo = (warning?: Record<string, boolean>) => ({
+    type: "photo",
+    url: "https://t.co/m1",
+    media_url_https: "https://pbs.twimg.com/media/mock1.jpg",
+    original_info: { width: 1200, height: 800 },
+    ...(warning === undefined ? {} : { sensitive_media_warning: warning }),
+  });
+  const withMedia = (id: string, legacy: Record<string, unknown>, media = [photo()]) =>
+    tweet(id, { ...legacy, extended_entities: { media } }, author);
+  const richText = (text: string, link?: string) => ({
+    rtl: false,
+    text,
+    entities:
+      link === undefined
+        ? []
+        : [
+            {
+              fromIndex: text.indexOf("Learn more"),
+              toIndex: text.length,
+              ref: { type: "TimelineUrl", url: link, urlType: "ExternalUrl" },
+            },
+          ],
+  });
+  const entry = (entryId: string, itemContent: Record<string, unknown>) => ({
+    entryId,
+    sortIndex: entryId,
+    content: { entryType: "TimelineTimelineItem", itemContent },
+  });
+  const tweetEntry = (entryId: string, result: Record<string, unknown>) =>
+    entry(entryId, { itemType: "TimelineTweet", tweet_results: { result } });
+  const timeline = (entries: ReadonlyArray<unknown>) => ({
+    data: {
+      home: {
+        home_timeline_urt: { instructions: [{ type: "TimelineAddEntries", entries }] },
+      },
+    },
+  });
+
+  it("covers a post's media in X's words: the author's categories, X's interstitial, or X's flag", () => {
+    const body = timeline([
+      tweetEntry(
+        "tweet-1001",
+        withMedia("1001", {}, [
+          photo({ adult_content: true }),
+          photo({ graphic_violence: true, adult_content: false }),
+        ]),
+      ),
+      tweetEntry("tweet-1002", {
+        __typename: "TweetWithVisibilityResults",
+        tweet: withMedia("1002", {}),
+        mediaVisibilityResults: {
+          blurred_image_interstitial: {
+            opacity: 0.6,
+            title: { text: "Content warning: Sensitive content" },
+            text: richText("X put a warning on this media."),
+          },
+        },
+      }),
+      tweetEntry("tweet-1003", withMedia("1003", { possibly_sensitive: true })),
+      // Nothing to cover: X's flag on a post with no media, and a post X did not flag.
+      tweetEntry("tweet-1004", tweet("1004", { possibly_sensitive: true }, author)),
+      tweetEntry("tweet-1005", withMedia("1005", { possibly_sensitive: false })),
+    ]);
+    const posts = renderEngineBatch("HomeTimeline", {}, body).posts;
+    expect(posts.map((p) => [p.postId, p.sensitive ?? null])).toEqual([
+      [
+        "1001",
+        {
+          title: "Content warning: Nudity and Violence",
+          text: "The post author flagged this post as showing sensitive content.",
+        },
+      ],
+      [
+        "1002",
+        { title: "Content warning: Sensitive content", text: "X put a warning on this media." },
+      ],
+      ["1003", { title: "Content warning:", text: "The following may contain sensitive material" }],
+      ["1004", null],
+      ["1005", null],
+    ]);
+  });
+
+  it("lists X's rows for deleted, unavailable and covered posts where X put them, and a quote's", () => {
+    const deleted = "This post was deleted by the post author. Learn more";
+    const help = "https://help.x.com/rules-and-policies/notices-on-x";
+    const body = timeline([
+      tweetEntry("tweet-2001", withMedia("2001", {})),
+      tweetEntry("tweet-2002", {
+        __typename: "TweetTombstone",
+        tombstone: { __typename: "TextTombstone", text: richText(deleted, help) },
+      }),
+      tweetEntry("tweet-2003", { __typename: "TweetUnavailable", reason: "Suspended" }),
+      tweetEntry("tweet-2004", { __typename: "TweetUnavailable", reason: "SomethingNew" }),
+      entry("tweet-2005", {
+        itemType: "TimelineTombstone",
+        tombstoneDisplayType: "Inline",
+        tombstoneInfo: { text: "This post has been withheld." },
+      }),
+      tweetEntry("tweet-2006", {
+        __typename: "TweetWithVisibilityResults",
+        tweet: tweet("2006", {}, author),
+        tweetInterstitial: {
+          __typename: "ContextualTweetInterstitial",
+          displayType: "EntireTweet",
+          text: richText("This post violated the X Rules. Learn more", help),
+          revealText: richText("View"),
+        },
+      }),
+      tweetEntry(
+        "tweet-2007",
+        tweet(
+          "2007",
+          { is_quote_status: true, quoted_status_id_str: "2008" },
+          {
+            ...author,
+            quoted_status_result: {
+              result: { __typename: "TweetUnavailable", reason: "Protected" },
+            },
+          },
+        ),
+      ),
+    ]);
+    const batch = renderEngineBatch("HomeTimeline", {}, body);
+    expect(batch.order).toEqual(["2001", "2002", "2003", "2004", "2005", "2006", "2007"]);
+    const start = deleted.indexOf("Learn more");
+    expect(batch.tombstones).toEqual([
+      {
+        id: "2002",
+        text: deleted,
+        link: { range: [start, deleted.length], url: help },
+        reveal: null,
+      },
+      { id: "2003", text: "This post is from a suspended account.", link: null, reveal: null },
+      { id: "2004", text: "This post is unavailable.", link: null, reveal: null },
+      { id: "2005", text: "This post has been withheld.", link: null, reveal: null },
+      {
+        id: "2006",
+        text: "This post violated the X Rules. Learn more",
+        link: { range: [32, 42], url: help },
+        reveal: "View",
+      },
+    ]);
+    expect(batch.posts.find((p) => p.postId === "2007")?.quotedUnavailable).toEqual({
+      text: "This post is from a protected account.",
+      link: null,
+    });
+    // The covered post is still read, under X's notice.
+    expect(batch.posts.map((p) => p.postId)).toEqual(["2001", "2006", "2007"]);
+    expect(hasEngineContent({ ...batch, posts: [], order: [] })).toBe(true);
+  });
+
+  it("renders a directly opened missing post while leaving retryable errors alone", () => {
+    const detail = (code: number) =>
+      renderEngineBatch("TweetDetail", { focalTweetId: "2009" }, { errors: [{ code }] });
+    const missing = detail(144);
+    expect(missing.order).toEqual(["2009"]);
+    expect(missing.tombstones).toEqual([
+      { id: "2009", text: "This post is unavailable.", link: null, reveal: null },
+    ]);
+    expect(hasEngineContent(detail(88))).toBe(false);
+  });
+
+  it("reads the viewer's own X setting for sensitive media from X's account settings", () => {
+    const url = "https://x.com/i/api/1.1/account/settings.json?include_ext_sharing=true";
+    expect(isAccountSettingsUrl(url)).toBe(true);
+    expect(isAccountSettingsUrl("https://api.x.com/1.1/account/settings.json")).toBe(true);
+    expect(isAccountSettingsUrl("https://x.com/i/api/1.1/account/settings/geo.json")).toBe(false);
+    expect(renderAccountSettings({ display_sensitive_media: true })?.showSensitive).toBe(true);
+    expect(renderAccountSettings({ display_sensitive_media: false })?.showSensitive).toBe(false);
+    expect(renderAccountSettings({ errors: [{ code: 88 }] })).toBeNull();
   });
 });

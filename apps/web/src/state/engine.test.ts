@@ -205,6 +205,46 @@ it("tells For you's ranked pages apart by cursor, not by date", () => {
   expect(showWaiting(state, "forYou").lists.forYou).toEqual(["2", "3", "1"]);
 });
 
+it("lists X's rows for unavailable posts where X put them, and keeps the viewer's sensitive media setting", () => {
+  const gone = (id: string) => ({
+    id,
+    text: "This post is unavailable.",
+    link: null,
+    reveal: null,
+  });
+  let state = mergeBatch(
+    emptyEngine,
+    batch("HomeTimeline", [post("1", "2026-10-01T03:00:00Z")], {
+      order: ["1", "2"],
+      tombstones: [gone("2"), gone("9")],
+    }),
+  );
+  expect(state.lists.forYou).toEqual(["1", "2"]);
+  expect([...state.tombstones.keys()]).toEqual(["2", "9"]);
+  expect(state.showSensitive).toBeNull();
+  state = mergeBatch(state, batch("AccountSettings", [], { showSensitive: true }));
+  state = mergeBatch(state, batch("HomeTimeline", [], { cursor: "b" }));
+  expect(state.showSensitive).toBe(true);
+});
+
+it("replaces a cached post with X's unavailable response and restores it when X sends the post again", () => {
+  const sent = post("2", "2026-10-01T03:00:00Z");
+  let state = mergeBatch(emptyEngine, batch("HomeTimeline", [sent]));
+  state = mergeBatch(
+    state,
+    batch("TweetDetail", [], {
+      key: "2",
+      order: ["2"],
+      tombstones: [{ id: "2", text: "This post is unavailable.", link: null, reveal: null }],
+    }),
+  );
+  expect(postOn(state, "forYou", "2")).toBeUndefined();
+  expect(at(state.lists, postSurface("2", "Relevance"))).toEqual(["2"]);
+  state = mergeBatch(state, batch("HomeTimeline", [sent]));
+  expect(postOn(state, "forYou", "2")).toEqual(sent);
+  expect(state.tombstones.has("2")).toBe(false);
+});
+
 it("keeps X's Who to follow among the posts across pages and the pill", () => {
   const wtf = (id: string) => ({ id, title: "Who to follow", userIds: ["5"] });
   const hour = (h: number) => `2026-10-01T0${h}:00:00Z`;

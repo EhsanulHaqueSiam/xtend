@@ -138,6 +138,80 @@ it("draws what the engine received: the post, its video playing muted and openin
   expect(screen.getByRole("article").elements()).toHaveLength(1);
 });
 
+it("covers sensitive media until Show, with no video playing under it, and draws X's rows for unavailable posts", async () => {
+  const bridge = installFakeBridge();
+  // The store outlives each test: Following holds the first test's posts, and ids of its own keep
+  // these rows off later tests' posts.
+  updateEngine((s) => resetSurface(s, "following"));
+  await using screen = await render(
+    <div style={{ width: 390, height: 1200, display: "flex" }}>
+      <EngineSync />
+      <Timeline surface="following" header={null} empty="Loading" onReopen={() => {}} />
+    </div>,
+    { service: {} },
+  );
+  const gone = (id: string, text: string, reveal: string | null = null) => ({
+    id,
+    text,
+    link: null,
+    reveal,
+  });
+  bridge.emitEngine({
+    ...batch("HomeLatestTimeline", [
+      post("801", "Flagged clip", {
+        media: [
+          {
+            kind: "video",
+            url: "https://pbs.twimg.com/poster.jpg",
+            videoUrl: "https://video.twimg.com/high.mp4",
+            width: 1280,
+            height: 720,
+            durationMs: 24866,
+            altText: null,
+          },
+        ],
+        sensitive: {
+          title: "Content warning: Violence",
+          text: "The post author flagged this post as showing sensitive content.",
+        },
+      }),
+      post("802", "Quoting a gone post", {
+        quotedId: "803",
+        quotedUnavailable: { text: "This post is from a suspended account.", link: null },
+      }),
+      post("803", "Cached quoted post"),
+      post("805", "Under X's notice"),
+    ]),
+    order: ["801", "802", "804", "805"],
+    tombstones: [
+      gone("804", "This post was deleted by the post author."),
+      gone("805", "This post violated the X Rules.", "View"),
+    ],
+  });
+  const flagged = screen.getByRole("article").first();
+  await expect.element(flagged.getByText("Content warning: Violence")).toBeVisible();
+  // X's still under the cover, never its player.
+  expect(flagged.element().querySelector("video")).toBeNull();
+  await flagged.getByRole("button", { name: "Show" }).click();
+  expect(flagged.element().querySelector("video")?.getAttribute("src")).toBe(
+    "https://video.twimg.com/high.mp4",
+  );
+  await flagged.getByRole("button", { name: "Hide" }).click();
+  expect(flagged.element().querySelector("video")).toBeNull();
+  // A quote X answered as unavailable, a deleted post in X's place, and X's notice until View.
+  await expect.element(screen.getByText("This post is from a suspended account.")).toBeVisible();
+  await expect.element(screen.getByText("Cached quoted post")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("This post was deleted by the post author.")).toBeVisible();
+  await expect.element(screen.getByText("Under X's notice")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "View" }).click();
+  await expect.element(screen.getByText("Under X's notice")).toBeVisible();
+  // The viewer's own X setting shows sensitive media: X draws no cover at all.
+  bridge.emitEngine({ ...batch("AccountSettings", []), showSensitive: true });
+  await expect.element(flagged.getByText("Content warning: Violence")).not.toBeInTheDocument();
+  expect(flagged.element().querySelector("video")).not.toBeNull();
+  bridge.emitEngine({ ...batch("AccountSettings", []), showSensitive: false });
+});
+
 it("draws X's Who to follow between the posts X put it between: three people with Follow, and Show more", async () => {
   const bridge = installFakeBridge();
   await using screen = await render(
