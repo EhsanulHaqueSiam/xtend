@@ -109,3 +109,102 @@ test("Opening a page X keeps from another screen shows X's page over the main ar
   await e.app.locator('section[aria-label="x.com"]').getByText("Password reset").waitFor();
   expect(await pane()).toBe("main");
 });
+
+test("Account information after X's password step: the username is typed in Xtend into X's own field, checked by X, and saved only by Save", async () => {
+  await go("/settings?tab=x-account&x=%2Fsettings%2Fyour_twitter_data%2Faccount");
+  // X's password step is X's own page; the user confirms there.
+  await expect.poll(pane).toBe("main");
+  await e.engine(
+    `document.querySelector('input[type="password"]').value = "pw", document.querySelector('[data-mock-submit="confirm"]').click(), true`,
+  );
+  await expect.poll(pane).toBe("hidden");
+  const main = e.app.locator("main");
+  await main.getByRole("button", { name: /Username/ }).click();
+  await expect.poll(enginePath).toBe("/settings/screen_name");
+
+  const field = main.getByRole("textbox", { name: "Username" });
+  const save = main.getByRole("button", { name: "Save" });
+  await expect.poll(() => field.inputValue()).toBe(e.mock.state.viewer.handle);
+  expect(await save.isDisabled()).toBe(true);
+  const taken = e.mock.state.account.people[0]!.handle;
+  await field.fill(taken);
+  await main.getByText("That username has been taken. Please choose another.").waitFor();
+  expect(await save.isDisabled()).toBe(true);
+  await field.fill("mock_renamed");
+  await expect.poll(() => save.isDisabled()).toBe(false);
+  expect(await e.engine<string>(`document.querySelector('input[name="screen_name"]').value`)).toBe(
+    "mock_renamed",
+  );
+  expect(writes()).not.toContain("account:screen_name");
+
+  await save.click();
+  // X goes back to Account information, and Xtend follows it there natively.
+  await expect.poll(enginePath).toBe("/settings/your_twitter_data/account");
+  await main.getByText("@mock_renamed").waitFor();
+  expect([writes().at(-1), e.mock.state.account.username, await pane()]).toEqual([
+    "account:screen_name",
+    "mock_renamed",
+    "hidden",
+  ]);
+
+  // Automation is drawn here; connecting its managing account signs in on X's own page.
+  await main.getByRole("button", { name: /Automation/ }).click();
+  await main.getByRole("button", { name: /Set up account automation/ }).click();
+  await expect.poll(pane).toBe("main");
+  expect(await enginePath()).toBe("/i/flow/automated_account");
+});
+
+test("Switching to a professional account: X's steps drawn natively, its category list searched from Xtend, each step X's own button", async () => {
+  await go("/settings?tab=x-account&x=%2Fi%2Fflow%2Fconvert_to_professional");
+  const main = e.app.locator("main");
+  await main.getByRole("button", { name: "Agree & Continue" }).click();
+  await main.getByRole("heading", { name: "Select a category" }).waitFor();
+  expect(await main.getByRole("radio").count()).toBe(6);
+  await main.getByRole("textbox", { name: "Search categories" }).fill("avi");
+  await expect.poll(() => main.getByRole("radio").count()).toBe(1);
+  const next = main.getByRole("button", { name: "Next" });
+  expect(await next.isDisabled()).toBe(true);
+  await main.getByRole("radio", { name: "Aviation" }).click();
+  await expect.poll(() => next.isDisabled()).toBe(false);
+  await next.click();
+  await main.getByRole("heading", { name: "Select an account type" }).waitFor();
+  await main.getByRole("radio", { name: /Creator/ }).click();
+  await expect.poll(() => main.getByRole("button", { name: "Next" }).isDisabled()).toBe(false);
+  await main.getByRole("button", { name: "Next" }).click();
+  // Done: X goes on to the profile, X's own page over the main area.
+  await expect.poll(pane).toBe("main");
+  expect([writes().slice(-3), e.mock.state.account.professional]).toEqual([
+    ["account:pro_agree", "account:pro_category", "account:pro_type"],
+    { category: "Aviation", type: "Creator" },
+  ]);
+});
+
+test("Delegate: X's invite dialog drawn natively, people found by typing in Xtend, and the invite sent only by Invite", async () => {
+  await go("/settings?tab=x-security&x=%2Fsettings%2Fdelegate%2Fmembers");
+  const main = e.app.locator("main");
+  await main.getByRole("button", { name: "Invite members" }).click();
+  await main.getByRole("heading", { name: "Invite members" }).waitFor();
+  const person = e.mock.state.account.people[0]!;
+  await main.getByRole("textbox", { name: "Search people" }).fill(person.handle.slice(0, 4));
+  const row = main.getByRole("button", { name: new RegExp(`@${person.handle}`) });
+  await row.click();
+  await expect.poll(() => row.getAttribute("aria-pressed")).toBe("true");
+  expect(writes()).not.toContain("account:invite");
+  await main.getByRole("button", { name: "Invite", exact: true }).click();
+  await main.getByText(`@${person.handle} · Pending`).waitFor();
+  expect([writes().at(-1), e.mock.state.account.invited]).toEqual([
+    "account:invite",
+    [person.handle],
+  ]);
+});
+
+test("Deactivating: Xtend draws X's first page, and its Deactivate hands off to X's own password step, where nothing is pressed", async () => {
+  await go("/settings?tab=x-account&x=%2Fsettings%2Fdeactivate");
+  const main = e.app.locator("main");
+  await main.getByText("This will deactivate your account").waitFor();
+  const before = writes().length;
+  await main.getByRole("button", { name: "Deactivate" }).click();
+  await expect.poll(enginePath).toBe("/settings/deactivate/confirm");
+  await expect.poll(pane).toBe("main");
+  expect(writes().length).toBe(before);
+});

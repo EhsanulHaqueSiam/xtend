@@ -14,7 +14,7 @@ import type {
 import { articlesPage } from "./articles.ts";
 import { chatPage } from "./chat.ts";
 import { grokHistoryPage, grokPage } from "./grok.ts";
-import { settingsPage } from "./settings.ts";
+import { professionalFlow, settingsPage } from "./settings.ts";
 import {
   type GraphqlRequest,
   INSPIRATION_FILTERS,
@@ -527,9 +527,17 @@ export function route(
   }
   // X's settings pages, as X's components draw them (settings.ts).
   const settings =
-    lower === "settings" ? settingsPage(state.settings, url.pathname, width) : undefined;
+    lower === "settings"
+      ? settingsPage(state.settings, state.account, url.pathname, width)
+      : undefined;
   if (settings !== undefined)
     return { title: "Settings / X", requests: [], render: () => settings };
+  if (lower === "i" && second === "flow" && third === "convert_to_professional")
+    return {
+      title: "X for Professionals / X",
+      requests: [],
+      render: () => professionalFlow(state.account),
+    };
   if (lower === "i" && second === "chat") {
     const page = chatPage(state.chat, url.pathname);
     return { title: page.title, requests: [], render: () => page.html };
