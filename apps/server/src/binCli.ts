@@ -12,6 +12,7 @@ import {
   Leads_METHODS,
   PortSchema,
   Scores_METHODS,
+  Search_METHODS,
   type ServiceSupervisor,
   type SignalAgent,
   type SpendSummary,
@@ -166,6 +167,36 @@ const spend = Command.make("spend").pipe(
       ),
     ),
   ),
+);
+
+const savedSearchList = Command.make("list").pipe(
+  Command.withDescription("List the current account's saved searches as JSON."),
+  Command.withHandler(() =>
+    withApi(
+      Effect.flatMap(call<unknown>(Search_METHODS.list, {}), (result) =>
+        Console.log(JSON.stringify(result, null, 2)),
+      ),
+    ),
+  ),
+);
+
+const savedSearchSave = Command.make("save", { query: Argument.String("query") }).pipe(
+  Command.withDescription("Save a query locally for the current account."),
+  Command.withHandler(({ query }) =>
+    withApi(call<unknown>(Search_METHODS.save, { query }).pipe(Effect.asVoid)),
+  ),
+);
+
+const savedSearchUnsave = Command.make("unsave", { query: Argument.String("query") }).pipe(
+  Command.withDescription("Remove a saved query from the current account."),
+  Command.withHandler(({ query }) =>
+    withApi(call<unknown>(Search_METHODS.unsave, { query }).pipe(Effect.asVoid)),
+  ),
+);
+
+const savedSearches = Command.make("saved-searches").pipe(
+  Command.withDescription("Manage saved searches in Xtend."),
+  Command.withSubcommands([savedSearchList, savedSearchSave, savedSearchUnsave]),
 );
 
 const agentsRun = Command.make("run", { name: Argument.String("name") }).pipe(
@@ -405,6 +436,7 @@ export const cli = root.pipe(
     queue,
     report,
     spend,
+    savedSearches,
     agents,
     methods,
     callCommand,
