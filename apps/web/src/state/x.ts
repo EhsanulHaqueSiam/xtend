@@ -579,7 +579,7 @@ export const xPickInspiration = (
 };
 
 let analyticsPresses: Promise<unknown> = Promise.resolve();
-const analyticsLatest = new Map<"range" | "metric", object>();
+const analyticsLatest = new Map<"range" | "metric" | "window", object>();
 
 /**
  * The heading each of X's analytics pages draws, or the words that stand for it. X's URL changes
@@ -618,7 +618,7 @@ export const xRunHeld = (code: string, signal: AbortSignal) =>
  */
 const pressAnalytics = (
   path: string,
-  group: "range" | "metric",
+  group: "range" | "metric" | "window",
   press: (run: number, drawn: string) => string,
   loaded: Promise<unknown>,
   signal: AbortSignal,
@@ -702,6 +702,48 @@ export const xPickAnalyticsMetric = (
           const option = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent.trim() === ${JSON.stringify(label)});
           if (option !== undefined) {
             press(option);
+            return true;
+          }
+        }
+        return false;
+      }
+      await wait();
+    }
+    return false;
+  })()`,
+    loaded,
+    signal,
+  );
+
+/**
+ * Picks `label` (Last hour, Last 24 hours...) in X's Active followers window dropdown on X's
+ * account overview, which asks X's tile for that window: its trigger, named for the window it
+ * shows, opened, then its radio item. Nothing is pressed when X already shows `label`. X's
+ * dropdown (Base UI's Menu) answers a pointer's whole press.
+ */
+export const xPickActiveWindow = (label: string, loaded: Promise<unknown>, signal: AbortSignal) =>
+  pressAnalytics(
+    "/i/account_analytics",
+    "window",
+    (run, drawn) => `(async () => {
+    const press = (el) => {
+      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"])
+        el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, isPrimary: true, pointerType: "mouse", button: 0 }));
+      el.click();
+    };
+    const wait = () => new Promise((r) => setTimeout(r, 150));
+    for (let i = 0; i < 40 && ${stillMine(run)}; i++) {
+      const trigger = ${drawn}
+        ? [...document.querySelectorAll("button[aria-label]")].find((b) => b.getAttribute("aria-label").startsWith("Active window: "))
+        : undefined;
+      if (trigger !== undefined) {
+        if (trigger.getAttribute("aria-label") === ${JSON.stringify(`Active window: ${label}`)}) return true;
+        press(trigger);
+        for (let j = 0; j < 20 && ${stillMine(run)}; j++) {
+          await wait();
+          const item = [...document.querySelectorAll('[role="menuitemradio"]')].find((o) => o.textContent.trim() === ${JSON.stringify(label)});
+          if (item !== undefined) {
+            press(item);
             return true;
           }
         }

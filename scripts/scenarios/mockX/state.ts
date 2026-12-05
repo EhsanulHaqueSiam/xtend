@@ -171,6 +171,7 @@ const span = (from: unknown, to: unknown) => Math.round((msOf(to) - msOf(from)) 
 /** The range each of X's account analytics queries asked for, as the capture keys its answer. */
 const ACCOUNT_ANALYTICS_KEYS: Readonly<Record<string, (v: Json) => string>> = {
   accountOverviewDailyQuery: (v) => `overview:${span(v.current_from, v.current_to)}`,
+  accountOverviewHourlyQuery: (v) => `overview:${span(v.current_from, v.current_to)}`,
   contentPageQuery: (v) => `content:${span(v.from_time, v.to_time)}`,
   mediaMetricsQuery: (v) => `video:${Math.round(span(v.from_timestamp, v.to_timestamp) / 2)}`,
   videoListProviderQuery: () => "videos",
@@ -1300,6 +1301,20 @@ export function createMockState(options: MockOptions = {}) {
           },
         };
       }
+      // X's Active followers tile, a video's page and a post's page of X's analytics, by what each
+      // asked about; X's realtime chart by the hour is not one Xtend reads.
+      case "activeFollowersTileQuery":
+        return premium ? (fixture(op, s(variables, "window") ?? "") ?? null) : null;
+      case "videoDetailsProviderQuery":
+      case "videoDetailsProviderMediaPostsQuery":
+        return premium ? (fixture(op, s(variables, "id") ?? "") ?? null) : null;
+      case "postDetailsProviderMetricsTotalQuery":
+      case "postDetailsProviderAudienceQuery":
+        return premium ? (fixture(op, s(variables, "rest_id") ?? "") ?? null) : null;
+      case "postDetailsProviderRealtimeDataQuery":
+        return premium && s(variables, "granularity") === "OneMinute"
+          ? (fixture(op, s(variables, "restId") ?? "") ?? null)
+          : null;
       default:
         if (Object.hasOwn(ACCOUNT_ANALYTICS_KEYS, op))
           return premium ? (fixture(op, ACCOUNT_ANALYTICS_KEYS[op]!(variables)) ?? null) : null;

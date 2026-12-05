@@ -405,10 +405,11 @@ test("Analyze draws X's own analytics for the range X's page shows, a range pres
     "press range:7D",
   ]);
 
+  // A post opens its page of X's account analytics, as X's Content does.
   await go("/analyze?tab=x-content");
   await expect.poll(enginePath).toBe("/i/account_analytics/content");
   await e.app.getByText("Shipped a dark mode for the editor.", { exact: false }).click();
-  await expect.poll(enginePath).toBe("/you/status/700000000902/analytics");
+  await expect.poll(enginePath).toBe("/i/account_analytics/content/700000000902");
 
   // X's audience page answers with who follows the user and its Active times by the hour.
   await go("/analyze?tab=x-audience");
@@ -467,6 +468,56 @@ test("Analyze draws X's own analytics for the range X's page shows, a range pres
     ),
   ).toBe("1284");
   await e.app.getByText("Peak Viewers: 120").waitFor();
+});
+
+test("Analyze reads X's Active followers for a window X's dropdown picks, X's 48H by the hour, a video's own page, and a post's page with its last hour and audience", async () => {
+  const tile = (label: string) =>
+    e.app.locator(`main [data-x-tile="${label}"] .font-mono`).first().textContent();
+  const asked = (op: string) => e.mock.reads.filter((r) => r.op === op).map((r) => r.variables);
+  await go("/analyze?tab=x-overview");
+  await expect.poll(enginePath).toBe("/i/account_analytics");
+  // The last 24 hours ride on X's overview.
+  await expect.poll(() => tile("Active followers")).toBe("1,102 / 1,840");
+  await e.app.getByRole("button", { name: "Active window: Last 24 hours" }).click();
+  await e.app.getByRole("menuitem", { name: "Last hour" }).click();
+  await expect.poll(() => tile("Active followers")).toBe("96 / 1,840");
+  expect(presses()).toContain("press window:OneHour");
+  expect(asked("activeFollowersTileQuery")).toEqual([{ window: "OneHour" }]);
+
+  // 48H: X's page asks by the hour, and the chart draws each hour.
+  await e.app.getByRole("tab", { name: "48H", exact: true }).click();
+  await expect.poll(() => asked("accountOverviewHourlyQuery").length).toBe(1);
+  await expect
+    .poll(() => e.app.locator("main [role=slider]").first().getAttribute("aria-valuemax"))
+    .toBe("48");
+
+  // A video opens its own page of X's analytics, and Back returns to X's Video overview.
+  await go("/analyze?tab=x-video");
+  await expect.poll(enginePath).toBe("/i/account_analytics/video");
+  await e.app.getByText("Editor dark mode walkthrough").click();
+  await expect.poll(enginePath).toMatch(/^\/i\/account_analytics\/video\/13_\d+$/);
+  await expect.poll(() => tile("Completion Rate")).toBe("66.7%");
+  await e.app.getByText("Posts (1)").waitFor();
+  await e.app.getByRole("button", { name: "Back to videos" }).click();
+  await expect.poll(enginePath).toBe("/i/account_analytics/video");
+
+  // A post's page of X's account analytics: X's totals, its last hour by the minute, who engaged.
+  await go("/analyze?tab=x-content");
+  await expect.poll(enginePath).toBe("/i/account_analytics/content");
+  await e.app.getByText("Rewrote our pricing page", { exact: false }).click();
+  await expect.poll(enginePath).toBe("/i/account_analytics/content/700000000027");
+  await expect.poll(() => tile("Impressions")).toBe("48,210");
+  await expect
+    .poll(() => e.app.locator("main [role=slider]").first().getAttribute("aria-valuemax"))
+    .toBe("60");
+  // The innermost section with that heading: the post's column is a section too.
+  const gender = e.app
+    .locator("main section")
+    .filter({ has: e.app.getByRole("heading", { name: "Gender", exact: true }) })
+    .last();
+  await expect
+    .poll(() => gender.locator("li").allTextContents())
+    .toEqual(["Male62.3%", "Female37.7%", "Not specified0.0%"]);
 });
 
 test("Without Premium X sends no claims: Analyze reads X's upsell on X's page and shows X's paywall", async () => {

@@ -1,7 +1,13 @@
 import type {
   EngineAbout,
   EngineAccountAnalytics,
+  EngineActiveFollowers,
   EngineActiveHour,
+  EngineAnalyticsPost,
+  EngineAudienceRow,
+  EngineMetrics,
+  EngineRealtime,
+  EngineVideoStats,
   EngineArticle,
   EngineBatch,
   EngineBookmarkFolder,
@@ -548,6 +554,18 @@ export interface EngineState {
   readonly broadcastList: ReadonlyArray<EngineBroadcastRow> | null;
   readonly broadcastMore: boolean;
   readonly broadcastStats: ReadonlyMap<string, EngineBroadcastStats | null>;
+  /** Each video's own page of X's analytics as X last sent it, and the posts X says carry it. */
+  readonly videoStats: ReadonlyMap<string, EngineVideoStats>;
+  readonly videoPosts: ReadonlyMap<string, ReadonlyArray<EngineAnalyticsPost>>;
+  /** Each post's page of X's account analytics, what X has sent of it (see `EngineBatch.postAnalytics`). */
+  readonly postStats: ReadonlyMap<string, PostStats>;
+}
+
+/** A post's page of X's account analytics: X's totals, who engaged, and the last hour by the minute. */
+interface PostStats {
+  readonly totals?: EngineMetrics;
+  readonly audience?: ReadonlyArray<EngineAudienceRow>;
+  readonly realtime?: EngineRealtime;
 }
 
 /** X's claim for its account analytics (GetUserClaims), Premium. */
@@ -574,6 +592,8 @@ interface AccountAnalytics {
    * last 28 days, so no range's. X's page serves a metric it already asked for from its store.
    */
   readonly heatmaps: ReadonlyMap<string, ReadonlyArray<EngineActiveHour>>;
+  /** X's active followers by the window X's tile asked about; the overview's are the last 24 hours. */
+  readonly activeFollowers: ReadonlyMap<string, EngineActiveFollowers>;
 }
 
 const without = <K extends string, A>(record: Readonly<Partial<Record<K, A>>>, key: K) =>
@@ -598,10 +618,21 @@ const mergeAccountAnalytics = (prior: AccountAnalytics, b: EngineBatch): Account
   // X's claims, when X sends them, say it outright.
   const access = b.claims === undefined ? a.access : b.claims.includes(ANALYTICS_CLAIM);
   const answer = b.accountAnalytics;
-  if (answer === undefined || b.key === null) return access === a.access ? a : { ...a, access };
+  const day = answer?.kind === "overview" ? answer.activeFollowers : null;
+  const activeFollowers =
+    b.activeFollowers !== undefined
+      ? new Map(a.activeFollowers).set(b.activeFollowers.window, b.activeFollowers)
+      : day !== null
+        ? new Map(a.activeFollowers).set("OneDay", day)
+        : a.activeFollowers;
+  if (answer === undefined || b.key === null)
+    return access === a.access && activeFollowers === a.activeFollowers
+      ? a
+      : { ...a, access, activeFollowers };
   return {
     ...a,
     access,
+    activeFollowers,
     answers: new Map(a.answers).set(b.key, answer),
     heatmaps:
       answer.kind === "audience" && answer.activeMetric !== null
@@ -691,6 +722,7 @@ export const emptyEngine: EngineState = {
     shown: {},
     picking: {},
     heatmaps: new Map(),
+    activeFollowers: new Map(),
   },
   stories: new Map(),
   standings: [],
@@ -712,6 +744,9 @@ export const emptyEngine: EngineState = {
   broadcastList: null,
   broadcastMore: false,
   broadcastStats: new Map(),
+  videoStats: new Map(),
+  videoPosts: new Map(),
+  postStats: new Map(),
 };
 
 /** Whether X id `a` came after `b`: X's ids are numbers that grow with time, too long for a float. */
@@ -1062,6 +1097,7 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
           : state.spacesUnavailable,
     xArticles: mergeXArticles(state.xArticles, batch),
     ...mergeLive(state, batch),
+    ...mergeVideoAndPostStats(state, batch),
   };
   // Each version this answer made newest takes its earlier one's place, once.
   const swapped =
@@ -1233,6 +1269,36 @@ function mergeLive(
       live.kind === "broadcast" ? live.broadcast.broadcastId : live.broadcastId,
       live.kind === "broadcast" ? live.broadcast : null,
     ),
+  };
+}
+
+/** A video's or a post's page of X's analytics with this answer's part of it. */
+function mergeVideoAndPostStats(
+  state: EngineState,
+  batch: EngineBatch,
+): Pick<EngineState, "videoStats" | "videoPosts" | "postStats"> {
+  const { videoStats, videoPosts, postStats } = state;
+  const video = batch.videoAnalytics;
+  const post = batch.postAnalytics;
+  const stats = post === undefined ? undefined : postStats.get(post.postId);
+  return {
+    videoStats:
+      video?.kind === "video"
+        ? new Map(videoStats).set(video.video.mediaKey, video.video)
+        : videoStats,
+    videoPosts:
+      video?.kind === "posts" ? new Map(videoPosts).set(video.mediaKey, video.posts) : videoPosts,
+    postStats:
+      post === undefined
+        ? postStats
+        : new Map(postStats).set(post.postId, {
+            ...stats,
+            ...(post.kind === "totals"
+              ? { totals: post.metrics }
+              : post.kind === "audience"
+                ? { audience: post.rows }
+                : { realtime: post.realtime }),
+          }),
   };
 }
 

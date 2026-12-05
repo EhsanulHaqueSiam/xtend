@@ -1497,9 +1497,32 @@ export function synth(): Readonly<Record<string, Fixture>> {
         Follows: 3,
         Unfollows: 1,
       },
+      hours: null,
       followers: 1_840,
       verifiedFollowers: 212,
+      activeFollowers: { count: 1_102, approximate: false },
     });
+  // X's 48H asks by the hour, from the midnight two days back.
+  const hours = Array.from({ length: 48 }, (_, i) => {
+    const busy = Math.max(0, Math.round(9 * Math.sin((Math.PI * ((i % 24) - 6)) / 16)));
+    return { Impressions: 12 + busy * 14, Likes: busy, ProfileVisits: busy % 3 };
+  });
+  const sumDay = (d: number) => ({
+    Impressions: hours.slice(d * 24, d * 24 + 24).reduce((n, h) => n + h.Impressions, 0),
+    Likes: hours.slice(d * 24, d * 24 + 24).reduce((n, h) => n + h.Likes, 0),
+    ProfileVisits: hours.slice(d * 24, d * 24 + 24).reduce((n, h) => n + h.ProfileVisits, 0),
+  });
+  const hourly = ranged("accountOverviewHourlyQuery", "overview:2", {
+    kind: "overview",
+    days: 2,
+    from: new Date(today - DAY).toISOString(),
+    daily: [sumDay(0), sumDay(1)],
+    hours,
+    previous: { Impressions: 610, Likes: 70, ProfileVisits: 9, Follows: 0, Unfollows: 0 },
+    followers: 1_840,
+    verifiedFollowers: 212,
+    activeFollowers: { count: 1_102, approximate: false },
+  });
   // The user's broadcasts on X's Live analytics: two ended, one scheduled.
   const broadcast = (
     n: number,
@@ -1539,6 +1562,21 @@ export function synth(): Readonly<Record<string, Fixture>> {
     batches: [
       overview(7),
       overview(28),
+      hourly,
+      // X's Active followers for the windows its tile offers besides the last 24 hours.
+      ...(
+        [
+          ["OneHour", 96],
+          ["ThreeHours", 241],
+          ["SixHours", 388],
+        ] as const
+      ).map(([window, count]) =>
+        batch("activeFollowersTileQuery", window, [], {
+          top: null,
+          bottom: null,
+          activeFollowers: { window, count, approximate: false },
+        }),
+      ),
       ranged("contentPageQuery", "content:7", {
         kind: "content",
         days: 7,
@@ -1581,6 +1619,163 @@ export function synth(): Readonly<Record<string, Fixture>> {
           Playback75: 2,
           PlaybackComplete: 2,
         },
+        from: new Date(today - 6 * DAY).toISOString(),
+        // The video posted the day before yesterday, watched over its first two days.
+        daily: [
+          {},
+          {},
+          {},
+          {},
+          {
+            VideoView: 2,
+            WatchTime: 74_000,
+            PlaybackStart: 2,
+            Playback25: 2,
+            Playback50: 2,
+            Playback75: 2,
+            PlaybackComplete: 2,
+          },
+          { VideoView: 1, WatchTime: 37_000, PlaybackStart: 1, Playback25: 1, Playback50: 1 },
+          {},
+        ],
+      }),
+      // The walkthrough's own page, on X's All time.
+      batch("videoDetailsProviderQuery", mediaKey(1_500), [], {
+        top: null,
+        bottom: null,
+        videoAnalytics: {
+          kind: "video",
+          video: {
+            mediaKey: mediaKey(1_500),
+            name: "Editor dark mode walkthrough",
+            previewUrl: placeholder("video-1", 640, 360),
+            views: 3,
+            completionRate: 66.7,
+            averageWatchMs: 37_000,
+            quartiles: [
+              { stage: "Start", views: 3 },
+              { stage: "25%", views: 3 },
+              { stage: "50%", views: 3 },
+              { stage: "75%", views: 2 },
+              { stage: "Complete", views: 2 },
+            ],
+            series: [
+              { at: new Date(today - 2 * DAY).toISOString(), views: 2, watchMs: 74_000 },
+              { at: new Date(today - DAY).toISOString(), views: 1, watchMs: 37_000 },
+              { at: new Date(today).toISOString(), views: 0, watchMs: 0 },
+            ],
+            countries: [
+              { name: "US", share: 66.7 },
+              { name: "BD", share: 33.3 },
+            ],
+            devices: [
+              { name: "iOS", share: 66.7 },
+              { name: "Web", share: 33.3 },
+            ],
+          },
+        },
+      }),
+      batch("videoDetailsProviderMediaPostsQuery", mediaKey(1_500), [], {
+        top: null,
+        bottom: null,
+        videoAnalytics: {
+          kind: "posts",
+          mediaKey: mediaKey(1_500),
+          posts: [
+            {
+              postId: "700000000902",
+              text: "Shipped a dark mode for the editor. Took a weekend.",
+              createdAt: ago(4_200),
+              reply: false,
+              community: false,
+              metrics: { Impressions: 9_870, Likes: 233, Replies: 18, Retweets: 25 },
+            },
+          ],
+        },
+      }),
+      // The user's post on its page of X's account analytics: its totals, who engaged, and its last
+      // hour by the minute up to the fixture's now.
+      batch("postDetailsProviderMetricsTotalQuery", yours.postId, [], {
+        top: null,
+        bottom: null,
+        postAnalytics: {
+          kind: "totals",
+          postId: yours.postId,
+          metrics: {
+            Impressions: 48_210,
+            Engagements: 1_380,
+            Likes: 912,
+            Replies: 41,
+            Retweets: 77,
+            Bookmark: 130,
+            Share: 22,
+            ProfileVisits: 96,
+            Follows: 7,
+            MediaViews: 0,
+          },
+        },
+      }),
+      batch("postDetailsProviderAudienceQuery", yours.postId, [], {
+        top: null,
+        bottom: null,
+        postAnalytics: {
+          kind: "audience",
+          postId: yours.postId,
+          rows: [
+            {
+              type: "Displayed",
+              count: 30_000,
+              age: "Age25to34",
+              gender: "Male",
+              app: "129032",
+              country: null,
+              inNetwork: false,
+            },
+            {
+              type: "Displayed",
+              count: 18_210,
+              age: "Age18to24",
+              gender: "Female",
+              app: "3033300",
+              country: null,
+              inNetwork: true,
+            },
+            {
+              type: "Displayed",
+              count: 31_000,
+              age: null,
+              gender: null,
+              app: null,
+              country: "US",
+              inNetwork: null,
+            },
+            {
+              type: "Displayed",
+              count: 17_210,
+              age: null,
+              gender: null,
+              app: null,
+              country: "GB",
+              inNetwork: null,
+            },
+          ],
+        },
+      }),
+      batch("postDetailsProviderRealtimeDataQuery", yours.postId, [], {
+        top: null,
+        bottom: null,
+        postAnalytics: {
+          kind: "realtime",
+          postId: yours.postId,
+          realtime: {
+            to: SYNTH_AT,
+            minutes: Array.from({ length: 60 }, (_, i) => ({
+              at: ago(59 - i),
+              type: "Displayed",
+              count: 4 + ((i * 7) % 9),
+            })),
+          },
+        },
       }),
       batch("videoListProviderQuery", "videos", [], {
         top: null,
@@ -1594,7 +1789,6 @@ export function synth(): Readonly<Record<string, Fixture>> {
               views: 3,
               durationMs: 74_000,
               previewUrl: placeholder("video-1", 640, 360),
-              postId: "700000000902",
               createdAt: ago(1_500),
             },
             {
@@ -1603,7 +1797,6 @@ export function synth(): Readonly<Record<string, Fixture>> {
               views: 0,
               durationMs: 12_000,
               previewUrl: null,
-              postId: null,
               createdAt: ago(9_000),
             },
           ],

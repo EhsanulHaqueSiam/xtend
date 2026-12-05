@@ -54,6 +54,11 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
   ["/i/nba/game/900000500004", "Latest"],
   ["/i/account_analytics"],
   ["/i/account_analytics", "4W"],
+  ["/i/account_analytics", "48H"],
+  ["/i/account_analytics", "7D:Likes:OneHour"],
+  ["/i/account_analytics", "7D:Likes:ThreeHours"],
+  ["/i/account_analytics", "7D:Likes:SixHours"],
+  ["/i/account_analytics/content/700000000027"],
   ["/i/account_analytics/content"],
   ["/i/account_analytics/video"],
   ["/i/account_analytics/audience"],
@@ -76,7 +81,13 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
 it("answers every request X's pages make with the batch the made-up fixtures hold, as the capture reads it", () => {
   const state = createMockState();
   const read: Array<EngineBatch> = [];
-  for (const [path, tab = "forYou"] of PAGES) {
+  // A video's own page, by the media key X's list names it by.
+  const videos = state.fixture("videoListProviderQuery", "videos")!.accountAnalytics;
+  const video = videos?.kind === "videos" ? videos.videos[0]!.mediaKey : "";
+  for (const [path, tab = "forYou"] of [
+    ...PAGES,
+    [`/i/account_analytics/video/${encodeURIComponent(video)}`] as const,
+  ]) {
     const page = route(state, path, tab);
     for (const { op, variables } of [
       { op: "Viewer", variables: {} },
