@@ -233,7 +233,7 @@ export function createMainWindow(options: MainWindowOptions) {
     show: options.headless !== true,
     width: 1440,
     height: 920,
-    minWidth: 900,
+    minWidth: 600,
     minHeight: 600,
     backgroundColor: "#000000",
     title: "Xtend",
