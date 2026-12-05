@@ -11,6 +11,7 @@ import type {
   EngineUser,
 } from "@xtend/contracts";
 
+import { EXPLORE_EVENT } from "../../../apps/web/src/components/xnative/engineFixtures.ts";
 import { articlesPage } from "./articles.ts";
 import { chatPage } from "./chat.ts";
 import { grokHistoryPage, grokPage } from "./grok.ts";
@@ -175,7 +176,9 @@ const followButton = (u: EngineUser) =>
     : `<button data-testid="${u.userId}-follow" aria-label="Follow @${esc(u.handle)}" data-handle="${esc(u.handle)}">Follow</button>`;
 
 const trendRow = (t: EngineTrend, i: number) =>
-  `<div data-testid="trend" data-trend="${esc(t.name)}" role="link" tabindex="0" data-href="${esc(new URL(t.url).pathname + new URL(t.url).search)}"><div class="muted">${i + 1} · ${esc(t.context ?? "Trending")}</div><div style="font-weight:700"><span>${esc(t.name)}</span></div><button data-testid="caret" aria-label="More" aria-haspopup="menu" aria-expanded="false" data-menu="trend:${esc(t.name)}">…</button></div>`;
+  t.kind === "event"
+    ? `<a href="${esc(new URL(t.url).pathname)}">${esc(t.name)}</a>`
+    : `<div data-testid="trend" data-trend="${esc(t.name)}" role="link" tabindex="0" data-href="${esc(new URL(t.url).pathname + new URL(t.url).search)}"><div class="muted">${i + 1} · ${esc(t.context ?? "Trending")}</div><div style="font-weight:700"><span>${esc(t.name)}</span></div><button data-testid="caret" aria-label="More" aria-haspopup="menu" aria-expanded="false" data-menu="trend:${esc(t.name)}">…</button></div>`;
 
 const notificationRow = (n: EngineNotification, state: MockState) =>
   n.kind === "post"
@@ -703,7 +706,7 @@ export function route(
             href: t.id === "for_you" ? "/explore" : `/explore/tabs/${t.id}`,
             on: t.id === tab.id,
           })),
-        )}${tab.id === "trending" ? `<div class="banner">Global Trending</div>` : ""}<section data-list>${(
+        )}${tab.id === "trending" ? `<a class="banner" href="/i/jf/global-trending/home">Global Trending</a>` : ""}<section data-list>${(
           b?.trends ?? []
         )
           .map((t, i) => `<div data-trend-slot style="height:120px">${trendRow(t, i)}</div>`)
@@ -1468,6 +1471,20 @@ export function route(
         ),
     };
   }
+  if (url.pathname === new URL(EXPLORE_EVENT.url).pathname) {
+    return {
+      title: `${EXPLORE_EVENT.name} on X`,
+      requests: [],
+      render: () =>
+        `${header("Event")}<div class="bar"><h1>${esc(EXPLORE_EVENT.name)}</h1><p>${esc(EXPLORE_EVENT.context)}</p></div>`,
+    };
+  }
+  if (url.pathname === "/i/jf/global-trending/home")
+    return {
+      title: "Global Trending / X",
+      requests: [],
+      render: () => header("Global Trending"),
+    };
   // X's news story: its summary, then the posts of the tab `?timeline=` names (the first, without).
   if (lower === "i" && second === "trending" && third !== undefined && fourth === undefined) {
     const story = state.batchFor("AiTrendByRestId", { trendId: third })?.story;
