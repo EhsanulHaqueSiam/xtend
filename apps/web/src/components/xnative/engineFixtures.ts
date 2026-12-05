@@ -11,6 +11,7 @@ import type {
   EngineCommunity,
   EngineEntities,
   EngineGame,
+  EngineNbaMatchupSide,
   EngineList,
   EngineMedia,
   EngineNotification,
@@ -1728,9 +1729,37 @@ export function synth(): Readonly<Record<string, Fixture>> {
     game(2, "COMPLETED", -4, side("CTY", "Lights", 108), { ...HBH, points: 97 }),
     game(3, "COMPLETED", -2, { ...HBH, points: 115 }, side("BAY", "Gulls", 111)),
     liveGame,
-    game(5, "SCHEDULED", 2, side("DES", "Dunes", null), HBH),
+    game(
+      5,
+      "SCHEDULED",
+      2,
+      { ...side("DES", "Dunes", null), teamId: "900000530005" },
+      { ...HBH, teamId: "900000530001" },
+    ),
     game(6, "SCHEDULED", 4, HBH, side("FRS", "Pines", null)),
   ];
+  const upcoming = season[4]!;
+  const matchupSide = (
+    points: number,
+    allowed: number,
+    injuries: EngineNbaMatchupSide["injuries"],
+    results: ReadonlyArray<
+      readonly [id: number, daysAgo: number, opponent: string, points: number, allowed: number]
+    >,
+  ): EngineNbaMatchupSide => ({
+    seasonStats: {
+      team: { ...teamLine(points, 951, 1980, 879, 514), games_played: 20 },
+      opponent: { points: allowed, games_played: 20 },
+    },
+    injuries,
+    recent: results.map(([id, daysAgo, opponent, points, opponentPoints]) => ({
+      gameId: String(900_000_500_000 + id),
+      startsAt: new Date(Date.parse(SYNTH_AT) - daysAgo * 86_400_000).toISOString(),
+      opponent,
+      points,
+      opponentPoints,
+    })),
+  });
   const day = [
     game(7, "COMPLETED", 0, side("MTN", "Peaks", 101), side("CTY", "Lights", 99)),
     liveGame,
@@ -1742,11 +1771,11 @@ export function synth(): Readonly<Record<string, Fixture>> {
     say(3, "Best home crowd of the season tonight.", 11),
   ];
   const sports: Fixture = {
-    meta: meta(
-      "sports",
-      "A team's profile with X's schedule carousel, and its live game: the day's strip, X's header, Top and Latest",
-      [`/u/${team.handle}`, `/nba/game/${liveGame.gameId}`],
-    ),
+    meta: meta("sports", "A team's schedule, live NBA game stats, and a pregame matchup", [
+      `/u/${team.handle}`,
+      `/nba/game/${liveGame.gameId}`,
+      `/nba/game/${upcoming.gameId}?tab=stats`,
+    ]),
     batches: [
       batch("UserByScreenName", team.handle, [], { users: [team] }),
       batch("UserSportsProfile", team.userId, [], { top: null, bottom: null, games: season }),
@@ -1807,6 +1836,48 @@ export function synth(): Readonly<Record<string, Fixture>> {
         top: null,
         bottom: null,
         games: [{ ...liveGame, ...liveDetail }],
+      }),
+      batch("NBAGameHydrate", upcoming.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [{ ...upcoming, venue: liveDetail.venue, broadcasts: liveDetail.broadcasts }],
+      }),
+      batch("NBAMatchup", `${upcoming.away.teamId}:${upcoming.home.teamId}`, [], {
+        top: null,
+        bottom: null,
+        nbaMatchup: {
+          kind: "recent",
+          day: new Date(upcoming.startsAt!).toLocaleDateString("en-CA"),
+          hasSeasonData: true,
+          away: matchupSide(
+            2317,
+            2232,
+            [
+              {
+                playerId: "900000510012",
+                name: "Ada Quinn",
+                position: "G",
+                injury: "Ankle",
+                status: "day_to_day",
+              },
+            ],
+            [
+              [11, 1, "RVR", 117, 111],
+              [12, 3, "FRS", 103, 108],
+              [13, 5, "BAY", 114, 101],
+            ],
+          ),
+          home: matchupSide(
+            2264,
+            2184,
+            [],
+            [
+              [3, 2, "BAY", 115, 111],
+              [2, 4, "CTY", 97, 108],
+              [1, 6, "MTN", 132, 123],
+            ],
+          ),
+        },
       }),
       // X's odds card for the live game, from its own call.
       batch("NBAGameOdds", liveGame.gameId, [], {

@@ -16,6 +16,7 @@ import type {
   EngineLeaders,
   EngineList,
   EngineModule,
+  EngineNbaMatchup,
   EngineNotification,
   EnginePeopleSection,
   EnginePost,
@@ -457,6 +458,7 @@ export interface EngineState {
   readonly discounted: ReadonlyMap<string, ReadonlySet<string>>;
   /** NBA games by id, each the sum of what X's responses said of it (see `EngineGame`). */
   readonly games: ReadonlyMap<string, EngineGame>;
+  readonly nbaMatchups: ReadonlyMap<string, EngineNbaMatchup>;
   /** A team's schedule by the team's user id, in X's order: its profile's carousel. */
   readonly schedules: ReadonlyMap<string, ReadonlyArray<string>>;
   /** Per game, the games of its day in X's order: the score strip atop its page. */
@@ -640,6 +642,7 @@ export const emptyEngine: EngineState = {
   standings: [],
   leaders: [],
   nbaDay: null,
+  nbaMatchups: new Map(),
   formatting: null,
   radar: { list: null, queries: new Map(), limit: null, counts: new Map() },
   xArticles: { byId: new Map(), Draft: null, Published: null },
@@ -1396,6 +1399,11 @@ function mergeXArticles(known: XArticles, batch: EngineBatch): XArticles {
 }
 
 const keepTeam = (known: EngineGameTeam, fresh: EngineGameTeam): EngineGameTeam => ({
+  ...(fresh.teamId !== undefined
+    ? { teamId: fresh.teamId }
+    : known.teamId !== undefined
+      ? { teamId: known.teamId }
+      : {}),
   abbreviation: fresh.abbreviation ?? known.abbreviation,
   name: fresh.name ?? known.name,
   points: fresh.points ?? known.points,
@@ -1403,12 +1411,36 @@ const keepTeam = (known: EngineGameTeam, fresh: EngineGameTeam): EngineGameTeam 
   bonus: fresh.bonus ?? known.bonus,
 });
 
+export function nbaPregame(state: EngineState, game: EngineGame, now = Date.now()) {
+  if (game.away.teamId === undefined || game.home.teamId === undefined) return null;
+  const teams = `${game.away.teamId}:${game.home.teamId}`;
+  const day = new Date(game.startsAt ?? now).toLocaleDateString("en-CA");
+  const recent = state.nbaMatchups.get(`${teams}:${day}`);
+  if (recent?.kind !== "recent") return null;
+  if (recent.hasSeasonData) return recent;
+  const season = state.nbaMatchups.get(`${teams}:${new Date(now).getFullYear() - 1}`);
+  if (season?.kind !== "season") return recent;
+  return {
+    ...recent,
+    away: { ...recent.away, seasonStats: season.away ?? recent.away.seasonStats },
+    home: { ...recent.home, seasonStats: season.home ?? recent.home.seasonStats },
+  };
+}
+
 /**
  * A response's games into the store, each field X left out (null) keeping what an earlier one
  * said: a live re-poll names only the score. A team's profile lists its schedule; X's scoreboard
  * names each of its games' day.
  */
 function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
+  const matchup = batch.nbaMatchup;
+  if (matchup !== undefined && batch.key !== null) {
+    const window = matchup.kind === "recent" ? matchup.day : matchup.year;
+    return {
+      ...state,
+      nbaMatchups: new Map(state.nbaMatchups).set(`${batch.key}:${window}`, matchup),
+    };
+  }
   const fresh = batch.games ?? [];
   // X's schedule for a day without games: the day X shows is empty.
   if (fresh.length === 0)

@@ -46,10 +46,11 @@ embedded posts, dividers, LaTeX). Without Premium, Articles shows X's offer, and
 unlock** opens X's own page. Writing works in a browser too; Publish now needs the desktop app.
 
 An NBA team's profile shows its schedule as X does. A game opens with the day's scores, the
-score, clock and last play, and X's Top and Latest posts. **Stats** has the score by quarter, team
-stats, the box score for either team, the game leaders, and when, where and on which network it
-plays, with **Watch live** while X links one. **Odds** shows X's betting odds until the game is
-over; X's sportsbook link opens in the browser. Highlights, Plays and Chat open X's own game page
+score, clock and last play, and X's Top and Latest posts. Before tip-off, **Game** shows season
+stats, each team's recent results and the injury report when X has them. **Stats** has the score
+by quarter, team stats, the box score for either team, the game leaders, and when, where and on
+which network it plays, with **Watch live** while X links one. **Odds** shows X's betting odds
+until the game is over; X's sportsbook link opens in the browser. Highlights, Plays and Chat open X's own game page
 in the panel. **NBA** on a game opens the league page: the day's games, the
 standings by conference, and the stat leaders for the stat you pick.
 
