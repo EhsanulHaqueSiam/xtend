@@ -71,6 +71,11 @@ const OPAQUE_IDS = new Set(["id", "timelineId"]);
 const FAKE_OPAQUE = /^(([a-z_]+:)?s\d+|n-\d+|conv-\d+|post-[6-9]00000\d{6}|[a-z_-]+)$/;
 // X's account analytics kinds and the ranges X's pages offer, in days (48H, 7D, 2W, 4W/28D, 3M, 1Y).
 const ANALYTICS_RANGE = /^(overview|content|video|audience):(2|7|14|28|90|365)$/;
+// synth builds a video's media id from a time alone; X's real ids carry worker and sequence bits.
+const madeUpMediaKey = (value: string) => {
+  const id = /^(7|13)_(\d{1,20})$/.exec(value)?.[2];
+  return id !== undefined && (BigInt(id) & ((1n << 22n) - 1n)) === 0n;
+};
 // Batch keys and cursors: an id, a search, a handle, or a counter.
 const CURSORS = new Set(["key", "top", "bottom", "cursor"]);
 
@@ -112,6 +117,17 @@ function realField(
       ANALYTICS_RANGE.test(value) &&
       range !== undefined &&
       value === `${range.kind}:${range.days}`
+    )
+      return undefined;
+    // A video's own page of X's analytics is keyed by the media key it answers about.
+    const video = owner.videoAnalytics as
+      | { video?: { mediaKey?: unknown }; mediaKey?: unknown }
+      | undefined;
+    if (
+      key === "key" &&
+      video !== undefined &&
+      madeUpMediaKey(value) &&
+      (video.video?.mediaKey ?? video.mediaKey) === value
     )
       return undefined;
     // A search's query is text, scrubbed as text: short numbers in it are words (years, counts).

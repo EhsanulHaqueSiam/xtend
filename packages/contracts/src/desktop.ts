@@ -790,6 +790,34 @@ export interface EngineBatch {
    */
   readonly accountAnalytics?: EngineAccountAnalytics;
   /**
+   * X's count of the user's followers active on X within `window` (OneHour, ThreeHours, SixHours,
+   * OneDay), from the window X's Active followers tile asked about (activeFollowersTileQuery).
+   */
+  readonly activeFollowers?: EngineActiveFollowers & { readonly window: string };
+  /**
+   * One of the user's videos on its own page of X's analytics (`key` its media key): its numbers
+   * for all time (videoDetailsProviderQuery), or the posts that carry it.
+   */
+  readonly videoAnalytics?:
+    | { readonly kind: "video"; readonly video: EngineVideoStats }
+    | {
+        readonly kind: "posts";
+        readonly mediaKey: string;
+        readonly posts: ReadonlyArray<EngineAnalyticsPost>;
+      };
+  /**
+   * One of the user's posts on its page of X's account analytics (`key` its id): X's totals for
+   * it, who engaged with it, or its engagements by the minute over the last hour.
+   */
+  readonly postAnalytics?:
+    | { readonly kind: "totals"; readonly postId: string; readonly metrics: EngineMetrics }
+    | {
+        readonly kind: "audience";
+        readonly postId: string;
+        readonly rows: ReadonlyArray<EngineAudienceRow>;
+      }
+    | { readonly kind: "realtime"; readonly postId: string; readonly realtime: EngineRealtime };
+  /**
    * The range X's analytics page shows for `kind`, as a dev fixture's replay sets it; the desktop
    * never captures it, since the page reads its own selected range button.
    */
@@ -926,8 +954,6 @@ export interface EngineAnalyticsVideo {
   readonly views: number;
   readonly durationMs: number;
   readonly previewUrl: string | null;
-  /** The post that carries it, when X names one. */
-  readonly postId: string | null;
   readonly createdAt: string;
 }
 
@@ -951,6 +977,48 @@ export interface EngineActiveHour {
   readonly count: number;
 }
 
+/** X's count of the user's followers active on X lately; `approximate` for a large account. */
+export interface EngineActiveFollowers {
+  readonly count: number;
+  readonly approximate: boolean;
+}
+
+/** A post's engagements by the minute over the hour X asked about, which ends at `to`. */
+export interface EngineRealtime {
+  readonly to: string;
+  readonly minutes: ReadonlyArray<EngineRealtimeCount>;
+}
+
+/** One minute's count of one engagement on a post, as X's realtime chart reads them. */
+export interface EngineRealtimeCount {
+  readonly at: string;
+  /** X's engagement type: `Displayed` (impressions), `Fav`, `Reply`, `Retweet`... */
+  readonly type: string;
+  readonly count: number;
+}
+
+/** One of the user's videos as its own page of X's analytics counts it, for all time. */
+export interface EngineVideoStats {
+  readonly mediaKey: string;
+  readonly name: string;
+  readonly previewUrl: string | null;
+  readonly views: number;
+  /** X's share of views watched to the end, in percent. */
+  readonly completionRate: number;
+  readonly averageWatchMs: number;
+  /** X's views at each stage of the video (Start, 25%, 50%, 75%, Complete), in X's order. */
+  readonly quartiles: ReadonlyArray<{ readonly stage: string; readonly views: number }>;
+  /** X's views and watch time per day, organic and promoted together, oldest first. */
+  readonly series: ReadonlyArray<{
+    readonly at: string;
+    readonly views: number;
+    readonly watchMs: number;
+  }>;
+  /** X's shares of the video's views by country and by device, in percent, in X's order. */
+  readonly countries: ReadonlyArray<{ readonly name: string; readonly share: number }>;
+  readonly devices: ReadonlyArray<{ readonly name: string; readonly share: number }>;
+}
+
 export type EngineAccountAnalytics =
   | {
       /** Account overview: `daily[i]` is the UTC day `from` plus i, X's counts for it. */
@@ -958,18 +1026,34 @@ export type EngineAccountAnalytics =
       readonly days: number;
       readonly from: string;
       readonly daily: ReadonlyArray<EngineMetrics>;
+      /**
+       * X's counts by the hour from `from`, when X's page asked by the hour (its 48H, or Hourly
+       * picked there); null when it asked by the day. `daily` then sums each 24 of them.
+       */
+      readonly hours: ReadonlyArray<EngineMetrics> | null;
       /** The same counts over the range before, for X's change. */
       readonly previous: EngineMetrics;
       readonly followers: number;
       readonly verifiedFollowers: number | null;
+      /** X's followers active in the last 24 hours, when X's answer carries them. */
+      readonly activeFollowers: EngineActiveFollowers | null;
     }
   | {
       readonly kind: "content";
       readonly days: number;
       readonly posts: ReadonlyArray<EngineAnalyticsPost>;
     }
-  /** Video overview: X's video counts over the range (VideoView, WatchTime, PlaybackStart...). */
-  | { readonly kind: "video"; readonly days: number; readonly totals: EngineMetrics }
+  /**
+   * Video overview: X's video counts over the range (VideoView, WatchTime, PlaybackStart...), and
+   * per day, `daily[i]` the UTC day `from` plus i.
+   */
+  | {
+      readonly kind: "video";
+      readonly days: number;
+      readonly totals: EngineMetrics;
+      readonly from: string;
+      readonly daily: ReadonlyArray<EngineMetrics>;
+    }
   | { readonly kind: "videos"; readonly videos: ReadonlyArray<EngineAnalyticsVideo> }
   | {
       readonly kind: "audience";

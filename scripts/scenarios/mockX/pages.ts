@@ -288,7 +288,8 @@ const ANALYTICS_TABS = [
   ["spaces", "Spaces"],
 ] as const;
 const ANALYTICS_RANGES: Readonly<Record<string, ReadonlyArray<string>>> = {
-  overview: ["7D", "2W", "4W", "3M", "1Y"],
+  // 48H while X's hourly overview is on (rweb_analytics_hourly_overview_enabled).
+  overview: ["48H", "7D", "2W", "4W", "3M", "1Y"],
   content: ["7D", "2W", "4W", "3M"],
   video: ["7D", "2W", "4W", "3M", "1Y"],
   audience: ["7D", "28D", "3M"],
@@ -304,7 +305,15 @@ const AUDIENCE_METRICS = [
   ["Retweets", "Reposts"],
   ["ProfileVisits", "Profile visits"],
 ] as const;
+/** X's Active followers windows, by X's id, in X's order, with the trigger's short word. */
+const ACTIVE_WINDOWS = [
+  ["OneHour", "Last hour", "1h"],
+  ["ThreeHours", "Last 3 hours", "3h"],
+  ["SixHours", "Last 6 hours", "6h"],
+  ["OneDay", "Last 24 hours", "24h"],
+] as const;
 const ANALYTICS_DAYS: Readonly<Record<string, number>> = {
+  "48H": 2,
   "7D": 7,
   "2W": 14,
   "4W": 28,
@@ -929,6 +938,63 @@ export function route(
       },
     };
   }
+  // A video's own page and a post's page of X's analytics (bundle.AccountAnalytics), as X's lists
+  // open them; X's paywall without Premium.
+  if (
+    lower === "i" &&
+    second === "account_analytics" &&
+    (third === "video" || third === "content") &&
+    fourth !== undefined
+  ) {
+    if (!state.premium) return route(state, "/i/account_analytics", homeTab);
+    const id = decodeURIComponent(fourth);
+    if (third === "video")
+      return {
+        title: "Analytics / X",
+        requests: [
+          r("videoDetailsProviderQuery", { id, end_time_ms: Date.now(), granularity: null }),
+          r("videoDetailsProviderMediaPostsQuery", { id }),
+        ],
+        render: ([b]) =>
+          `${header("Analytics")}<button type="button" aria-label="Back to videos">←</button>${
+            b?.videoAnalytics?.kind === "video"
+              ? `<h2>${esc(b.videoAnalytics.video.name || "Untitled")}</h2><h2>Video Completion</h2>`
+              : ""
+          }`,
+      };
+    // X's realtime chart asks for the hour up to now; here the fixture's now.
+    const realtime = state.fixture("postDetailsProviderRealtimeDataQuery", id)?.postAnalytics;
+    const to = realtime?.kind === "realtime" ? Date.parse(realtime.realtime.to) : Date.now();
+    return {
+      title: "Analytics / X",
+      requests: [
+        r("postDetailsProviderMetricsTotalQuery", {
+          rest_id: id,
+          requested_metrics: ["Impressions", "Likes", "Replies", "Retweets", "Bookmark", "Share"],
+          from_time: new Date(to - 30 * DAY_MS).toISOString(),
+          to_time: new Date(to).toISOString(),
+        }),
+        r("postDetailsProviderAudienceQuery", {
+          rest_id: id,
+          dimensions: ["Age", "Gender", "EngagementType", "ClientAppId", "IsInNetwork"],
+          from_time_incl: to - 30 * DAY_MS,
+          to_time_excl: to,
+        }),
+        r("postDetailsProviderRealtimeDataQuery", {
+          restId: id,
+          fromTimestamp: to - 3_600_000,
+          toTimestamp: to,
+          granularity: "OneMinute",
+        }),
+      ],
+      render: ([b]) =>
+        `${header("Analytics")}<button type="button" aria-label="Back to content">←</button><h2>Post Analytics</h2>${
+          b?.postAnalytics?.kind === "totals"
+            ? `<div data-testid="analytics-tile"><span>Impressions</span> <span>${b.postAnalytics.metrics.Impressions ?? 0}</span></div>`
+            : ""
+        }`,
+    };
+  }
   if (lower === "i" && second === "account_analytics") {
     const page = third ?? "overview";
     const labels = ANALYTICS_RANGES[page];
@@ -950,8 +1016,10 @@ export function route(
             ? `${header("Analytics")}${nav}`
             : `${header("Analytics")}<div role="dialog" data-testid="analytics-paywall"><h2>Advanced analytics with Plus</h2><p>See your profile analytics, understand your audience and more. Upgrade to continue.</p><a href="/i/premium_sign_up">Upgrade</a><button type="button">Maybe later</button></div>`,
       };
-    // The page's tab is its range, then on Audience the metric its dropdown shows.
-    const [rangeTab = "", metricTab = ""] = homeTab.split(":");
+    // The page's tab is its range, then on Audience the metric its dropdown shows, then on the
+    // overview the window its Active followers tile shows.
+    const [rangeTab = "", metricTab = "", windowTab = ""] = homeTab.split(":");
+    const activeWindow = ACTIVE_WINDOWS.find(([id]) => id === windowTab) ?? ACTIVE_WINDOWS[3];
     const range = labels.includes(rangeTab) ? rangeTab : "7D";
     const metric = AUDIENCE_METRICS.find(([id]) => id === metricTab) ?? AUDIENCE_METRICS[0];
     const days = ANALYTICS_DAYS[range]!;
@@ -969,38 +1037,55 @@ export function route(
     const tile = (label: string, value: string) =>
       `<div data-testid="analytics-tile"><span>${esc(label)}</span> <span>${esc(value)}</span></div>`;
     const top = (title: string) => `${header("Analytics")}${nav}<h2>${title}</h2>${buttons}`;
-    if (page === "overview")
+    if (page === "overview") {
+      const ranged = {
+        current_from: from,
+        current_from_iso: iso(from),
+        current_to: end,
+        current_to_iso: iso(end),
+        prev_from: from - days * DAY_MS,
+        prev_from_iso: iso(from - days * DAY_MS),
+        prev_to: from,
+        prev_to_iso: iso(from),
+        show_realtime_active_followers: true,
+        show_verified_followers: true,
+      };
+      // X's 48H asks by the hour; its tile asks for any window but the day the overview carries.
+      const [windowId, windowLabel, windowShort] = activeWindow;
       return {
         title: "Analytics / X",
         requests: [
-          r("accountOverviewDailyQuery", {
-            current_from: from,
-            current_from_iso: iso(from),
-            current_to: end,
-            current_to_iso: iso(end),
-            prev_from: from - days * DAY_MS,
-            prev_from_iso: iso(from - days * DAY_MS),
-            prev_to: from,
-            prev_to_iso: iso(from),
-            backfill_from: end - 2 * DAY_MS,
-            backfill_to: end,
-            show_realtime_active_followers: false,
-            show_verified_followers: true,
-          }),
+          range === "48H"
+            ? r("accountOverviewHourlyQuery", ranged)
+            : r("accountOverviewDailyQuery", {
+                ...ranged,
+                backfill_from: end - 2 * DAY_MS,
+                backfill_to: end,
+              }),
+          ...(windowId === "OneDay" ? [] : [r("activeFollowersTileQuery", { window: windowId })]),
         ],
-        render: ([b]) => {
+        render: ([b, w]) => {
           const a = b?.accountAnalytics;
           if (a?.kind !== "overview") return top("Account overview");
           const total = (m: string) => a.daily.reduce((n, d) => n + (d[m] ?? 0), 0);
           const engagements = ANALYTICS_ENGAGING.reduce((n, m) => n + total(m), 0);
+          const active = windowId === "OneDay" ? a.activeFollowers : w?.activeFollowers;
+          // X's window dropdown is a Base UI Menu: its radio items drawn only while it is open.
           return `${top("Account overview")}<div class="tiles">${[
             tile("Impressions", total("Impressions").toLocaleString("en")),
             tile("Engagements", engagements.toLocaleString("en")),
             tile("Likes", total("Likes").toLocaleString("en")),
             tile("Reposts", total("Retweets").toLocaleString("en")),
-          ].join("")}</div>`;
+          ].join("")}</div><h2>Followers</h2>${tile(
+            "Active followers",
+            active === undefined || active === null ? "–" : active.count.toLocaleString("en"),
+          )}<button type="button" aria-label="Active window: ${windowLabel}" data-window-select>${windowShort}</button><template data-window-options>${ACTIVE_WINDOWS.map(
+            ([id, label]) =>
+              `<div role="menuitemradio" aria-checked="${id === windowId}" data-window="${id}">${label}</div>`,
+          ).join("")}</template>`;
         },
       };
+    }
     if (page === "content")
       return {
         title: "Analytics / X",

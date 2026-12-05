@@ -1,5 +1,7 @@
 import type {
   EngineAccountAnalytics,
+  EngineActiveFollowers,
+  EngineAudienceRow,
   EngineArticle,
   EngineArticleBlock,
   EngineXArticle,
@@ -1387,6 +1389,16 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
   if (op === "liveOverviewProviderQuery")
     return variables.cursor === null || variables.cursor === undefined ? "live" : null;
   if (op === "liveDetailsQuery") return s("broadcastId") ?? null;
+  if (op === "activeFollowersTileQuery") return s("window") ?? null;
+  // A video's own page on X's All time, which it opens on (no start); X's other ranges are not read.
+  if (op === "videoDetailsProviderQuery")
+    return (variables.start_time_ms ?? null) === null ? (s("id") ?? null) : null;
+  if (op === "videoDetailsProviderMediaPostsQuery") return s("id") ?? null;
+  if (op === "postDetailsProviderMetricsTotalQuery" || op === "postDetailsProviderAudienceQuery")
+    return s("rest_id") ?? null;
+  // X's realtime chart asks for the last hour by the minute and three by the hour: Xtend reads the minutes.
+  if (op === "postDetailsProviderRealtimeDataQuery")
+    return s("granularity") === "OneMinute" ? (s("restId") ?? null) : null;
   const accountAnalytics = accountAnalyticsKey(op, variables);
   if (accountAnalytics !== undefined) return accountAnalytics;
   // A news story's page asks for it by its trend id.
@@ -1936,6 +1948,9 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     ...(space === undefined ? {} : { spaces: [space] }),
     ...readSpaceAnalytics(op, variables, data),
     ...readLiveAnalytics(op, variables, data),
+    ...readActiveFollowers(op, variables, data),
+    ...readVideoAnalytics(op, variables, data),
+    ...readPostAnalytics(op, variables, data),
     ...(spaceUnavailable === undefined ? {} : { spaceUnavailable }),
     ...(communityAdmin.size === 0 ? {} : { communityAdmin: [...communityAdmin.values()] }),
     ...readCommunityCreate(op, data),
@@ -1961,6 +1976,10 @@ const ACCOUNT_ANALYTICS: Readonly<
   Record<string, (v: Json) => { kind: EngineAccountAnalytics["kind"]; days: number | null }>
 > = {
   accountOverviewDailyQuery: (v) => ({
+    kind: "overview",
+    days: spanDays(v.current_from, v.current_to),
+  }),
+  accountOverviewHourlyQuery: (v) => ({
     kind: "overview",
     days: spanDays(v.current_from, v.current_to),
   }),
@@ -2046,6 +2065,62 @@ const followsOf = (counts: Readonly<Record<string, number>>) => ({
 });
 
 const MEDIA_KEY = /^(7|13)_(\d{1,20})$/;
+const HOUR_MS = 3_600_000;
+
+/** Adds each metric of `list` up. */
+const sumMetrics = (list: ReadonlyArray<Readonly<Record<string, number>>>) => {
+  const out: Record<string, number> = {};
+  for (const m of list) for (const [k, v] of Object.entries(m)) out[k] = (out[k] ?? 0) + v;
+  return out;
+};
+
+/** X's `{ active_count, is_approximate }`; null when X's answer carries none. */
+const activeOf = (value: unknown): EngineActiveFollowers | null => {
+  const active = record(value);
+  const count = asCount(active.active_count);
+  return count === null ? null : { count, approximate: active.is_approximate === true };
+};
+
+/** What X's overview answers say beside their series, whichever granularity X asked for. */
+const overviewTotals = (viewer: Json) => {
+  const previousFollows = [...followsByDay(viewer.legacy_previous_metrics).values()];
+  // X sends it as a string ("6").
+  const verified = Number(viewer.verified_follower_count ?? Number.NaN);
+  return {
+    previous: {
+      ...countRows(arr(viewer.previous_totals)),
+      Follows: previousFollows.reduce((n, d) => n + (d.Follows ?? 0), 0),
+      Unfollows: previousFollows.reduce((n, d) => n + (d.Unfollows ?? 0), 0),
+    },
+    followers: asNumber(record(viewer.relationship_counts).followers),
+    verifiedFollowers: Number.isFinite(verified) ? verified : null,
+    activeFollowers: activeOf(viewer.realtime_active_followers),
+  };
+};
+
+/** X's audience rows (its breakdown by age, gender, app and following, then by country). */
+const readAudienceRows = (rows: unknown, countries: unknown): Array<EngineAudienceRow> => {
+  const text = (value: unknown) => asString(value) ?? null;
+  return [...arr(rows), ...arr(countries)]
+    .map((value) => {
+      const r = record(value);
+      const network = text(r.is_in_network);
+      return {
+        type: asString(r.engagement_type) ?? "",
+        count: Number(r.count ?? 0),
+        age: text(r.age),
+        gender: text(r.gender),
+        app:
+          r.client_app_id === undefined || r.client_app_id === null
+            ? null
+            : String(r.client_app_id),
+        country: text(r.country),
+        // X's page counts "true" as followers and any other value it sends as not.
+        inNetwork: network === null || network === "" ? null : network === "true",
+      };
+    })
+    .filter((r) => r.type !== "");
+};
 
 /**
  * X's account analytics answers, read as X's page reads them.
@@ -2076,9 +2151,6 @@ function readAccountAnalytics(
         if (hours !== undefined) daily[i] = countRows(hours);
       }
       const follows = followsByDay(viewer.legacy_current_metrics);
-      const previousFollows = [...followsByDay(viewer.legacy_previous_metrics).values()];
-      // X sends it as a string ("6").
-      const verified = Number(viewer.verified_follower_count ?? Number.NaN);
       return {
         accountAnalytics: {
           kind: "overview",
@@ -2088,13 +2160,31 @@ function readAccountAnalytics(
             const day = follows.get(from + i * DAY_MS);
             return day === undefined ? counts : { ...counts, ...followsOf(day) };
           }),
-          previous: {
-            ...countRows(arr(viewer.previous_totals)),
-            Follows: previousFollows.reduce((n, d) => n + (d.Follows ?? 0), 0),
-            Unfollows: previousFollows.reduce((n, d) => n + (d.Unfollows ?? 0), 0),
-          },
-          followers: asNumber(record(viewer.relationship_counts).followers),
-          verifiedFollowers: Number.isFinite(verified) ? verified : null,
+          hours: null,
+          ...overviewTotals(viewer),
+        },
+      };
+    }
+    case "accountOverviewHourlyQuery": {
+      // X asks from the local midnight of its range's first day, by the hour.
+      const from = msOf(variables.current_from);
+      const byHour = rowsByDay(viewer.current_time_series);
+      const follows = followsByDay(viewer.legacy_current_metrics);
+      const hours = Array.from({ length: days * 24 }, (_, i) => {
+        const counts = countRows(byHour.get(from + i * HOUR_MS) ?? []);
+        const hour = follows.get(from + i * HOUR_MS);
+        return hour === undefined ? counts : { ...counts, ...followsOf(hour) };
+      });
+      return {
+        accountAnalytics: {
+          kind: "overview",
+          days,
+          from: new Date(from).toISOString(),
+          daily: Array.from({ length: days }, (_, d) =>
+            sumMetrics(hours.slice(d * 24, d * 24 + 24)),
+          ),
+          hours,
+          ...overviewTotals(viewer),
         },
       };
     }
@@ -2126,12 +2216,24 @@ function readAccountAnalytics(
     case "mediaMetricsQuery": {
       // X counts the range only, from its first day; the rows before are the range before it.
       const start = msOf(variables.to_timestamp) + 1 - days * DAY_MS;
-      const totals: Record<string, number> = {};
-      for (const point of arr(record(viewer.media_metrics_time_series_for_publisher).metric_values))
-        if (msOf(record(point).timestamp) >= start)
+      const daily: Array<Record<string, number>> = Array.from({ length: days }, () => ({}));
+      for (const point of arr(
+        record(viewer.media_metrics_time_series_for_publisher).metric_values,
+      )) {
+        const day = daily[Math.floor((msOf(record(point).timestamp) - start) / DAY_MS)];
+        if (day !== undefined)
           for (const [metric, value] of Object.entries(metricValues(record(point).metric_values)))
-            totals[metric] = (totals[metric] ?? 0) + value;
-      return { accountAnalytics: { kind: "video", days, totals } };
+            day[metric] = (day[metric] ?? 0) + value;
+      }
+      return {
+        accountAnalytics: {
+          kind: "video",
+          days,
+          totals: sumMetrics(daily),
+          from: new Date(start).toISOString(),
+          daily,
+        },
+      };
     }
     case "videoListProviderQuery": {
       const seen = new Set<string>();
@@ -2143,11 +2245,6 @@ function readAccountAnalytics(
         seen.add(mediaKey);
         const info = record(media.media_info);
         const views = record(media.video_view_count).total;
-        // shortcut: the first post X lists carries the video; X picks its earliest, which needs
-        // the post's date X's Relay resolver reads. Upgrade if a video lists several posts.
-        const postId = arr(media.get_media_posts_results)
-          .map((p) => asString(record(p).rest_id))
-          .find((p) => p !== undefined && X_ID.test(p));
         return [
           {
             mediaKey,
@@ -2155,7 +2252,6 @@ function readAccountAnalytics(
             views: typeof views === "number" ? views : asNumber(media.public_video_view_count),
             durationMs: asNumber(info.duration_millis),
             previewUrl: asString(record(info.preview_image).original_img_url) ?? null,
-            postId: postId ?? null,
             // A media id is a snowflake: its time is in its upper bits, as X's page reads it.
             createdAt: new Date(Number((BigInt(id) >> 22n) + 1_288_834_974_657n)).toISOString(),
           },
@@ -2169,33 +2265,14 @@ function readAccountAnalytics(
       };
     }
     case "audienceOverviewDataQuery": {
-      const text = (value: unknown) => asString(value) ?? null;
-      const row = (r: Json) => {
-        const network = text(r.is_in_network);
-        return {
-          type: asString(r.engagement_type) ?? "",
-          count: Number(r.count ?? 0),
-          age: text(r.age),
-          gender: text(r.gender),
-          app:
-            r.client_app_id === undefined || r.client_app_id === null
-              ? null
-              : String(r.client_app_id),
-          country: text(r.country),
-          // X's page counts "true" as followers and any other value it sends as not.
-          inNetwork: network === null || network === "" ? null : network === "true",
-        };
-      };
       return {
         accountAnalytics: {
           kind: "audience",
           days,
-          rows: [
-            ...arr(viewer.uec_metrics_daily_time_series_count),
-            ...arr(viewer.uec_country_metrics_daily_time_series_count),
-          ]
-            .map((r) => row(record(r)))
-            .filter((r) => r.type !== ""),
+          rows: readAudienceRows(
+            viewer.uec_metrics_daily_time_series_count,
+            viewer.uec_country_metrics_daily_time_series_count,
+          ),
           activeMetric: asString(arr(variables.requested_metrics)[0]) ?? null,
           // X's heatmap sums each hour's values.
           active: arr(viewer.organic_metrics_time_series).flatMap((point) => {
@@ -2205,6 +2282,170 @@ function readAccountAnalytics(
               ? [{ at: new Date(at).toISOString(), count: values.reduce((a, b) => a + b, 0) }]
               : [];
           }),
+        },
+      };
+    }
+    default:
+      return {};
+  }
+}
+
+/** X's Active followers tile for the window it asked about (activeFollowersTileQuery). */
+function readActiveFollowers(
+  op: string,
+  variables: Json,
+  data: Json,
+): Pick<EngineBatch, "activeFollowers"> {
+  const window = asString(variables.window);
+  if (op !== "activeFollowersTileQuery" || window === undefined) return {};
+  const active = activeOf(result(record(data.viewer_v2).user_results).realtime_active_followers);
+  return active === null ? {} : { activeFollowers: { window, ...active } };
+}
+
+/** X's `[{ name, value }]` shares, in percent. */
+const sharesOf = (value: unknown) =>
+  arr(value).flatMap((d) => {
+    const name = asString(record(d).name);
+    const share = Number(record(d).value);
+    return name === undefined || !Number.isFinite(share) ? [] : [{ name, share }];
+  });
+
+/**
+ * A video's own page of X's analytics (bundle.AccountAnalytics): its numbers for all time
+ * (videoDetailsProviderQuery) and the posts that carry it (videoDetailsProviderMediaPostsQuery).
+ */
+function readVideoAnalytics(
+  op: string,
+  variables: Json,
+  data: Json,
+): Pick<EngineBatch, "videoAnalytics"> {
+  const media = record(data.api_media_v2);
+  const mediaKey = asString(media.media_key);
+  if (mediaKey === undefined || !MEDIA_KEY.test(mediaKey)) return {};
+  // X counts views and watch time as digit strings.
+  const n = (value: unknown) => asCount(value) ?? 0;
+  if (op === "videoDetailsProviderMediaPostsQuery")
+    return {
+      videoAnalytics: {
+        kind: "posts",
+        mediaKey,
+        posts: arr(media.get_media_posts_results).flatMap((entry) => {
+          const tweet = result(entry);
+          const postId = asString(tweet.rest_id);
+          const details = record(tweet.details);
+          if (postId === undefined || !X_ID.test(postId)) return [];
+          const range = arr(details.display_text_range);
+          const text = [...(asString(details.full_text) ?? "")];
+          const counts = record(tweet.counts);
+          return [
+            {
+              postId,
+              text: text.slice(asNumber(range[0]), asNumber(range[1]) || undefined).join(""),
+              createdAt: new Date(asNumber(details.created_at_ms)).toISOString(),
+              reply: false,
+              community: false,
+              metrics: {
+                Impressions: n(record(tweet.views).count),
+                Likes: n(counts.favorite_count),
+                Replies: n(counts.reply_count),
+                Retweets: n(counts.retweet_count),
+              },
+            },
+          ];
+        }),
+      },
+    };
+  if (op !== "videoDetailsProviderQuery" || (variables.start_time_ms ?? null) !== null) return {};
+  const counts = (c: unknown) => ({
+    views: n(record(c).video_views),
+    watchMs: n(record(c).watch_time_ms),
+  });
+  const info = record(media.media_info);
+  return {
+    videoAnalytics: {
+      kind: "video",
+      video: {
+        mediaKey,
+        name: asString(media.video_media_name) ?? "",
+        previewUrl: asString(record(info.preview_image).original_img_url) ?? null,
+        views: n(record(media.total_views).total),
+        completionRate: Number(record(media.video_completion_rate).total ?? 0) || 0,
+        averageWatchMs: Number(media.average_watch_time_for_video ?? 0) || 0,
+        quartiles: arr(media.video_quartile_views).map((q) => ({
+          stage: asString(record(q).stage) ?? "",
+          views: n(record(q).total),
+        })),
+        series: arr(record(media.video_detail_time_series).timeseries).flatMap((point) => {
+          const at = Number(record(point).timestamp_ms);
+          const organic = counts(record(point).organic_media_counts);
+          const promoted = counts(record(point).promoted_media_counts);
+          return Number.isFinite(at)
+            ? [
+                {
+                  at: new Date(at).toISOString(),
+                  views: organic.views + promoted.views,
+                  watchMs: organic.watchMs + promoted.watchMs,
+                },
+              ]
+            : [];
+        }),
+        countries: sharesOf(media.get_country_distribution_for_video),
+        devices: sharesOf(media.get_client_distribution_for_video),
+      },
+    },
+  };
+}
+
+/**
+ * A post's page of X's account analytics (x.com/i/account_analytics/content/<id>): X's totals for
+ * it, who engaged with it, and its engagements by the minute, which X's page asks for again every
+ * ten seconds while it shows.
+ */
+function readPostAnalytics(
+  op: string,
+  variables: Json,
+  data: Json,
+): Pick<EngineBatch, "postAnalytics"> {
+  const tweet = result(data.tweet_result_by_rest_id);
+  const postId = asString(tweet.rest_id);
+  if (tweet.__typename !== "Tweet" || postId === undefined || !X_ID.test(postId)) return {};
+  switch (op) {
+    case "postDetailsProviderMetricsTotalQuery":
+      return {
+        postAnalytics: {
+          kind: "totals",
+          postId,
+          metrics: metricValues(tweet.organic_metrics_total),
+        },
+      };
+    case "postDetailsProviderAudienceQuery":
+      return {
+        postAnalytics: {
+          kind: "audience",
+          postId,
+          rows: readAudienceRows(
+            tweet.uec_metrics_daily_time_series_count,
+            tweet.uec_country_metrics_daily_time_series_count,
+          ),
+        },
+      };
+    case "postDetailsProviderRealtimeDataQuery": {
+      const to = Number(variables.toTimestamp);
+      if (variables.granularity !== "OneMinute" || !Number.isFinite(to)) return {};
+      return {
+        postAnalytics: {
+          kind: "realtime",
+          postId,
+          realtime: {
+            to: new Date(to).toISOString(),
+            minutes: arr(record(tweet.uec_instant_refresh).items).flatMap((item) => {
+              const at = Number(record(item).timestamp);
+              const type = asString(record(item).engagement_type);
+              return Number.isFinite(at) && type !== undefined
+                ? [{ at: new Date(at).toISOString(), type, count: Number(record(item).count ?? 0) }]
+                : [];
+            }),
+          },
         },
       };
     }
@@ -2542,6 +2783,9 @@ export const hasEngineContent = (b: EngineBatch) =>
   b.analytics !== undefined ||
   b.knownFollowers !== undefined ||
   b.accountAnalytics !== undefined ||
+  b.activeFollowers !== undefined ||
+  b.videoAnalytics !== undefined ||
+  b.postAnalytics !== undefined ||
   b.story !== undefined ||
   b.standings !== undefined ||
   b.leaders !== undefined ||
