@@ -155,12 +155,11 @@ it("holds back what X would refuse, in X's words, and what each lane cannot carr
   await using screen = await render(editor("a1"), {
     service: service(() => [article({ body: "It worked.\n\n---", media: [cover] })]),
   });
-  // X's paste drops a divider; the X API lane has no media upload, so no way out is open.
+  // X's paste drops a divider, so the X API carries it, its cover uploaded at its price.
   await expect.element(screen.getByText(/go out through the X API/).first()).toBeVisible();
-  await expect
-    .element(screen.getByText(/A cover goes out only with Publish now/).first())
-    .toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Queue", exact: true })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: /^Publish$/ }));
+  const ways = page.getByRole("list", { name: "Ways out" });
+  await expect.element(ways.getByRole("button", { name: /^Queue.*\$0\.025$/ })).toBeEnabled();
 });
 
 it("draws X's media blocks: a GIF, a photo set picked from Insert with its caption, and Delete takes its files", async () => {
@@ -210,13 +209,14 @@ it("draws X's media blocks: a GIF, a photo set picked from Insert with its capti
   await userEvent.click(screen.getByRole("textbox", { name: "Article body" }));
   await userEvent.click(screen.getByRole("button", { name: "Insert" }));
   await userEvent.click(page.getByRole("menuitem", { name: "Media" }));
-  const set = screen.container.querySelector<HTMLElement>('[data-kind="media"]');
-  await expect.poll(() => set?.querySelector("img")).toBeTruthy();
-  await userEvent.fill(page.getByLabelText("Caption").first(), "Our desk");
+  const findSet = () => screen.container.querySelector<HTMLElement>('[data-kind="media"]');
+  await expect.poll(() => findSet()?.querySelector("img")).toBeTruthy();
+  const set = page.elementLocator(findSet()!);
+  await userEvent.fill(set.getByLabelText("Caption"), "Our desk");
   await expect
     .poll(() => row.body)
     .toBe("It worked.\n\n![Our desk](media:1)\n\n![](https://media.giphy.com/a.gif)");
-  await userEvent.click(page.elementLocator(set!).getByRole("button", { name: "Delete block" }));
+  await userEvent.click(set.getByRole("button", { name: "Delete block" }));
   await expect.poll(() => calls).toEqual(["add 1 image", "remove m1"]);
   await expect.poll(() => row.body).toBe("It worked.\n\n![](https://media.giphy.com/a.gif)");
   click.mockRestore();

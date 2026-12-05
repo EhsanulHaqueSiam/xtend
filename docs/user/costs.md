@@ -22,9 +22,13 @@ for that action; where the read cache would make a click free, the button says s
 | trending                                | 0.001       |
 | likers page (X bills per user, 20 each) | 0.20        |
 | reposters page                          | 0.001       |
+| media upload, per image                 | 0.015       |
+| alt text on an image                    | 0.005       |
+| media upload, per video (at most)       | 0.095       |
 
-Posts with media and replies sent from Engage go through your x.com session and are not
-billed (see [x.com inside Xtend](./x-view.md)).
+Posts you send with Post now and replies sent from Engage go through your x.com session and
+are not billed (see [x.com inside Xtend](./x-view.md)). Queued posts with media pay for the
+upload as well as the post.
 
 Model calls (assist actions, labels, drafts) are free through Xtend. They run on the Claude or
 Codex login on the machine running the service, or another model you set in Settings, Writing;

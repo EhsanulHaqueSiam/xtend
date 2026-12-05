@@ -5,8 +5,11 @@ import {
   ComposeError,
   type DesktopUnavailableError,
   type Draft,
+  type DraftMedia,
   hasArticleMedia,
   hasLink,
+  MEDIA_UPLOAD_MAX_BYTES,
+  mediaCostUsd,
   type PickedGif,
   type PostCommunity,
   postLimit,
@@ -20,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
@@ -125,6 +129,47 @@ const make = Effect.gen(function* () {
   const session = yield* SessionPosting.SessionPosting;
   const articles = yield* Articles.Articles;
   const settings = yield* SettingsStore.SettingsStore;
+  const fs = yield* FileSystem.FileSystem;
+
+  /**
+   * Uploads `media` through the X API for an unattended post. Every file is read and checked, and
+   * the whole price (`alsoUsd` for what follows) held against the budget, before the first paid call.
+   */
+  const upload = Effect.fn("Publisher.upload")(function* (
+    media: ReadonlyArray<DraftMedia>,
+    purpose: string,
+    alsoUsd: number,
+  ) {
+    const files = yield* Effect.forEach(media, (m) =>
+      fs.readFile(m.path).pipe(
+        Effect.map((bytes) => ({ m, bytes })),
+        Effect.mapError(
+          () =>
+            new ComposeError({ operation: "post", detail: `A media file is missing: ${m.path}` }),
+        ),
+      ),
+    );
+    if (files.some((f) => f.m.kind === "image" && f.bytes.byteLength > MEDIA_UPLOAD_MAX_BYTES))
+      return yield* new ComposeError({
+        operation: "post",
+        detail: `X's API takes images up to ${MEDIA_UPLOAD_MAX_BYTES / 1024 / 1024} MB: send this one now, through your session`,
+      });
+    const usd = media.reduce((sum, m) => sum + mediaCostUsd(XClient.RATE_CARD, m), alsoUsd);
+    if (yield* settings.wouldExceedBudget(usd).pipe(Effect.orElseSucceed(() => true)))
+      return yield* new ComposeError({
+        operation: "post",
+        detail: `Its $${usd.toFixed(3)} with media would go over the monthly budget`,
+      });
+    return yield* Effect.forEach(files, ({ m, bytes }) =>
+      x.uploadMedia({
+        bytes,
+        kind: m.kind,
+        ext: m.path.slice(m.path.lastIndexOf(".") + 1),
+        ...(m.kind === "image" ? { alt: m.alt } : {}),
+        purpose,
+      }),
+    );
+  });
 
   const postBlocks = Effect.fn("Publisher.postBlocks")(function* (
     draft: Draft,
@@ -135,9 +180,9 @@ const make = Effect.gen(function* () {
     community: PostCommunity | undefined,
   ) {
     const ids = [...draft.postIds];
-    // A click goes through the user's own composer, poll and who-can-reply included; unattended
-    // posts keep the API. Media, a GIF and bold or italic only the session can add, so they wait
-    // for a click.
+    // A click goes through the user's own composer, poll, media and who-can-reply included;
+    // unattended posts keep the API, which uploads media at its price. A GIF and bold or italic
+    // only the session can add, so they wait for a click.
     const sessionClick =
       clicked &&
       (yield* settings.get.pipe(
@@ -165,14 +210,14 @@ const make = Effect.gen(function* () {
             }
           : {};
       const styles = draft.blocks[i]?.styles ?? [];
-      // Media and formatting ride only the session, and the session only acts on a click.
-      if ((media.length > 0 || styles.length > 0) && !clicked)
+      // Formatting rides only the session, and the session only acts on a click.
+      if (styles.length > 0 && !clicked)
         return yield* new ComposeError({
           operation: "post",
-          detail: `Posts with ${media.length > 0 ? "media" : "formatting"} need your click: press Post now`,
+          detail: "Posts with formatting need your click: press Post now",
         });
       const { postId } =
-        media.length > 0 || Object.keys(picked).length > 0 || styles.length > 0 || sessionClick
+        Object.keys(picked).length > 0 || styles.length > 0 || sessionClick
           ? yield* session
               .post({
                 text,
@@ -196,6 +241,14 @@ const make = Effect.gen(function* () {
                   purpose,
                   ...(previous === undefined ? {} : { replyToPostId: previous }),
                   ...(replySettings === "everyone" ? {} : { replySettings }),
+                  // Uploads run before the post goes out, so their failures stay retryable.
+                  ...(attached.length === 0
+                    ? {}
+                    : {
+                        mediaIds: (yield* upload(attached, purpose, XClient.postCostUsd(text))).map(
+                          (u) => u.mediaId,
+                        ),
+                      }),
                   ...poll,
                 })
                 .pipe(Effect.catch(unsure));
@@ -259,20 +312,20 @@ const make = Effect.gen(function* () {
         return [sent.postId];
       }
     }
-    // X's publish endpoint takes no reply setting or caption, and treg uploads no media yet.
-    if (cover !== undefined)
-      return yield* new ComposeError({
-        operation: "articlePublish",
-        detail: "A cover goes out only with Publish now: the X API lane cannot upload media yet",
-      });
+    // X's draft and publish routes take no reply setting or caption.
     if (draft.replySettings !== "everyone")
       return yield* new ComposeError({
         operation: "articlePublish",
         detail: "Through the X API everyone can reply: Publish now sets who can reply",
       });
+    // A retry reuses X's draft, which already holds the cover.
+    const [coverMedia] =
+      cover === undefined || draft.articleId !== null
+        ? []
+        : yield* upload([cover], purpose, articles.quote.articleUsd * 2);
     // A publish that timed out may be live on X; like a post, it is never retried on its own.
     const { articleId, postId } = yield* articles
-      .publish(draft, purpose)
+      .publish(draft, purpose, coverMedia)
       .pipe(
         Effect.catch((e) =>
           Effect.fail(mayHavePosted(e) ? new Unconfirmed({ post: 1, detail: e.message }) : e),

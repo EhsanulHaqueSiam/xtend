@@ -54,6 +54,9 @@ export const rates: RateCard = {
   trending: 0.001,
   likersPage: 0.2,
   repostersPage: 0.001,
+  mediaUpload: 0.015,
+  mediaStatus: 0.005,
+  mediaAlt: 0.005,
 };
 
 export const paid = (usd: number): CostQuote => ({ usd, cached: false });

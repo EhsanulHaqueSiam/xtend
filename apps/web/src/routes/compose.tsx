@@ -708,7 +708,7 @@ export function ComposeEditor({
   const hasMedia = media.length > 0;
   const hasMediaAt = (i: number) => media.some((m) => m.blockIndex === i);
   const blank = isBlank(editor) && gif === null;
-  // Bold and italic only X's composer applies: like media, such a post goes through the session.
+  // Bold and italic only X's composer applies, so such a post goes through the session.
   const styledAt = (i: number) => (blocks[i]?.styles?.length ?? 0) > 0;
   const quoteUrl = editor.quoteUrl.trim() === "" ? null : editor.quoteUrl.trim();
   const quoteBad = quoteUrl !== null && quotedPostId(quoteUrl) === null;
@@ -743,9 +743,7 @@ export function ComposeEditor({
   const total = sumUsd(costs);
   const scheduledTotal = sumUsd(priced(false));
   const linkCount = rates === null ? 0 : costs.filter((c) => c === rates.postWithLink).length;
-  const sessionCount = blocks.filter(
-    (_, i) => i >= skipped && (hasMediaAt(i) || styledAt(i) || laneText),
-  ).length;
+  const sessionCount = blocks.filter((_, i) => i >= skipped && (styledAt(i) || laneText)).length;
   const toPost = blocks.length - skipped;
   // What the publisher would refuse (Publisher.refusal), caught before a thread stops halfway.
   const emptyAt = blocks.findIndex(
@@ -775,9 +773,11 @@ export function ComposeEditor({
     !blank && !locked && sendUsd !== null && !quoteBad && blocker === null && busy === null;
   // Fields stay put while the service owns the draft or a post is going out.
   const frozen = locked || busy === "post";
-  const sessionBlocked =
-    (hasMedia || blocks.some((_, i) => styledAt(i))) &&
-    (!sessionPosting || context?.desktopConnected === false);
+  // With session actions off, media goes through the API at its price; formatting cannot.
+  const styled = blocks.some((_, i) => styledAt(i));
+  const sessionBlocked = sessionPosting
+    ? (hasMedia || styled) && context?.desktopConnected === false
+    : styled;
   // Queue and Schedule: what the slot will charge.
   const price =
     scheduledUsd === null ? (
@@ -858,7 +858,7 @@ export function ComposeEditor({
                     <div className="flex justify-between py-0.5 text-muted-foreground">
                       <dt>
                         {sessionCount}
-                        {laneText ? "" : " with media or formatting,"} through your x.com session
+                        {laneText ? "" : " with formatting,"} through your x.com session
                       </dt>
                       <dd>free</dd>
                     </div>
@@ -1028,7 +1028,7 @@ export function ComposeEditor({
               <p className="mb-3 text-xs text-warning-foreground">
                 {sessionPosting
                   ? "Media and formatting go through your x.com session, and no desktop is connected."
-                  : "Media and formatting go through your x.com session. Turn on Session posting in Settings."}
+                  : "Formatting goes through your x.com session. Turn on Session posting in Settings."}
               </p>
             ) : null}
             {waiting ? (
@@ -1076,7 +1076,14 @@ export function ComposeEditor({
                     rates === null ? null : i < skipped ? (
                       "already on X, free"
                     ) : hasMediaAt(i) ? (
-                      "media, through your session, free"
+                      laneText ? (
+                        "media, through your session, free"
+                      ) : (
+                        <>
+                          media, X API
+                          <Cost usd={c} />
+                        </>
+                      )
                     ) : styledAt(i) ? (
                       "formatting, through your session, free"
                     ) : c === rates.postWithLink ? (
