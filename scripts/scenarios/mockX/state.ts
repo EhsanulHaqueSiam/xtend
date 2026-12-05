@@ -204,6 +204,10 @@ export function createMockState(options: MockOptions = {}) {
   }
   // The user is no one X lists or suggests: the fixtures name them only as their own posts' author.
   const people = [...baseUsers.values()].filter((u) => u.userId !== viewer.userId);
+  const creators = fixture("ConnectTabTimeline", "connect:creators")!.people;
+  const profileCreator = fixtures.profile!.batches[0]!.users[0]!;
+  const isCreator = (id: string) => id === profileCreator.userId || creators.includes(id);
+  const subscribed = (id: string) => id === creators[1];
   const forYou = fixture("HomeTimeline", null)!;
   const following = fixture("HomeLatestTimeline", null)!;
 
@@ -446,15 +450,26 @@ export function createMockState(options: MockOptions = {}) {
             context: { type: "Retweet", text: `${u.name} reposted`, handle: u.handle },
           })),
       );
-    // A creator's Subs to someone who does not subscribe: X's prompt in place of posts.
+    // Only subscribers get posts in X's Subs timeline.
     if (op === "UserSuperFollowTweets")
-      return page(op, u.userId, [], {
-        prompt: {
-          header: "Unlock more with Subscriptions",
-          body: `@${u.handle} has shared 12 Subscriber-only posts. Subscribe to see their exclusive posts and bonus content.`,
-          button: { text: "Subscribe", url: `https://x.com/${u.handle}/superfollows/subscribe` },
-        },
-      });
+      return subscribed(u.userId)
+        ? page(
+            op,
+            u.userId,
+            allPosts()
+              .filter((p) => p.author.userId === u.userId)
+              .slice(0, 3),
+          )
+        : page(op, u.userId, [], {
+            prompt: {
+              header: "Unlock more with Subscriptions",
+              body: `@${u.handle} has shared 12 Subscriber-only posts. Subscribe to see their exclusive posts and bonus content.`,
+              button: {
+                text: "Subscribe",
+                url: `https://x.com/${u.handle}/superfollows/subscribe`,
+              },
+            },
+          });
     const theirs = allPosts().filter((p) => p.author.userId === u.userId);
     const picked =
       op === "UserMedia"
@@ -851,10 +866,8 @@ export function createMockState(options: MockOptions = {}) {
             users: [
               {
                 ...liveUser(u),
-                offersSubscriptions: fixture(
-                  "ConnectTabTimeline",
-                  "connect:creators",
-                )!.people.includes(u.userId),
+                offersSubscriptions: isCreator(u.userId),
+                ...(isCreator(u.userId) ? { subscribed: subscribed(u.userId) } : {}),
               },
             ],
           })
@@ -1715,9 +1728,7 @@ export function createMockState(options: MockOptions = {}) {
     byHandle,
     /** Whether post notifications are on for someone the user follows (X's bell). */
     bellOn: (userId: string) => bell.has(userId),
-    /** Whether X offers a subscription to this person: the creators its Follow page lists. */
-    isCreator: (userId: string) =>
-      fixture("ConnectTabTimeline", "connect:creators")!.people.includes(userId),
+    isCreator,
     /** Everything pressed and written, in order. */
     presses,
     /** The images' descriptions X was sent, by media id. */

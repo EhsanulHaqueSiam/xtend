@@ -1334,6 +1334,33 @@ export const xPressOver = async (
 };
 
 /**
+ * Presses X's own Message on `handle`'s profile for the user's click. X's composer or chat shows
+ * over the main area until X is back on the profile; sending stays in X.
+ */
+export const xProfileMessage = (handle: string, over: (shown: boolean) => void) => {
+  if (!validHandle(handle)) return Promise.resolve(null);
+  // X has drawn the DM button as a composer link and as a plain button: match neither's shape.
+  const away = `(location.pathname.split("/")[1] ?? "").toLowerCase() !== ${JSON.stringify(handle.toLowerCase())} || !!document.querySelector('[role="dialog"]')`;
+  return xPressOver(
+    (mine) => `(async () => {
+    const find = () => !(${away}) && document.querySelector('[data-testid="UserProfileHeader_Items"] [data-testid="sendDMFromProfile"]');
+    for (let i = 0; i < 40 && ${mine} && !find(); i++) await new Promise((r) => setTimeout(r, 100));
+    const button = find();
+    if (!${mine}) return "cancelled";
+    if (!button) return null;
+    button.click();
+    for (let i = 0; i < 40 && ${mine}; i++) {
+      if (${away}) return "over";
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return ${mine} ? null : "cancelled";
+  })()`,
+    away,
+    over,
+  );
+};
+
+/**
  * Presses X's own Subscribe for a creator for the user's click: in place where the engine page
  * draws it (X's Follow page lists creators with it, but only the rows near its scroll), otherwise
  * on their profile. X answers with its own subscribe dialog, shown over the main area (see

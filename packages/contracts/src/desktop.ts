@@ -404,6 +404,15 @@ export interface EngineSpace {
   readonly total: number | null;
 }
 
+/** The profile's birthday, with separate visibility for the day and year. */
+export interface EngineBirthday {
+  readonly month: number;
+  readonly day: number;
+  readonly year: number | null;
+  readonly visibility: string | null;
+  readonly yearVisibility: string | null;
+}
+
 /** A person as X lists them (search People, Who to follow, a profile's header). */
 export interface EngineUser {
   readonly userId: string;
@@ -435,6 +444,13 @@ export interface EngineUser {
   } | null;
   /** A creator who offers Subscriptions (X's Subs tab); absent when the response did not say. */
   readonly offersSubscriptions?: boolean;
+  readonly subscribed?: boolean;
+  readonly canMessage?: boolean;
+  /** Only from the user's profile response. Timelines can carry less detail. */
+  readonly profileDetails?: {
+    readonly category: string | null;
+    readonly birthday: EngineBirthday | null;
+  };
 }
 
 /** A trend on Explore; `url` is the x.com page it opens (a search, or X's trend page). */
@@ -797,6 +813,10 @@ export interface EngineBatch {
    * you know only when it is above 0.
    */
   readonly knownFollowers?: number;
+  /** The first people named by the same response, for the profile header. */
+  readonly knownFollowerPreview?: ReadonlyArray<
+    Pick<EngineUser, "userId" | "handle" | "name" | "avatarUrl">
+  >;
   /** What one of X's own Edit profile saves just changed on the user's profile. */
   readonly profileSaved?: EngineProfileSave;
   /**

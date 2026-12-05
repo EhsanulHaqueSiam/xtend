@@ -107,6 +107,33 @@ function encodeUser(u: EngineUser, typed = true): Json {
     ...when(u.offersSubscriptions !== undefined, () => ({
       super_follow_eligible: u.offersSubscriptions,
     })),
+    ...when(u.subscribed !== undefined, () => ({ super_following: u.subscribed })),
+    ...when(u.canMessage !== undefined, () => ({ dm_permissions: { can_dm: u.canMessage } })),
+    ...(u.profileDetails?.category == null
+      ? {}
+      : {
+          professional: {
+            rest_id: u.userId,
+            category: [
+              { id: 1, name: u.profileDetails.category, icon_name: "IconBriefcaseStroke" },
+            ],
+          },
+        }),
+    ...(u.profileDetails?.birthday == null
+      ? {}
+      : {
+          legacy_extended_profile: {
+            birthdate: {
+              month: u.profileDetails.birthday.month,
+              day: u.profileDetails.birthday.day,
+              ...(u.profileDetails.birthday.year === null
+                ? {}
+                : { year: u.profileDetails.birthday.year }),
+              visibility: u.profileDetails.birthday.visibility,
+              year_visibility: u.profileDetails.birthday.yearVisibility,
+            },
+          },
+        }),
   };
 }
 
