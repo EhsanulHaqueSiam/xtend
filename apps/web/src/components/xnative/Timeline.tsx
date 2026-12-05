@@ -34,6 +34,49 @@ const KEY_BUTTONS: Readonly<Record<string, string>> = {
   s: "Save to Library",
 };
 
+/**
+ * The first post of the self-thread `index` ends, when it ends one: the last post of a
+ * conversation X grouped on the list, all by one author. A reply under someone else's post is
+ * a conversation too, but no thread of theirs.
+ */
+const threadStart = (
+  items: ReadonlyArray<EnginePost | EngineModule>,
+  index: number,
+): EnginePost | undefined => {
+  const last = items[index];
+  if (!isPost(last) || last.conversation === null) return undefined;
+  const { id, index: at, size } = last.conversation;
+  if (size < 2 || at !== size - 1) return undefined;
+  const module = items.slice(index - at, index + 1);
+  const same = module.every(
+    (p) => isPost(p) && p.conversation?.id === id && p.author.userId === last.author.userId,
+  );
+  return same && isPost(module[0]) ? module[0] : undefined;
+};
+
+/** X's row under a self-thread on a list: the author's face on the thread's line, and the link. */
+function ShowThread({
+  start,
+  onOpen,
+}: {
+  readonly start: EnginePost;
+  readonly onOpen: (p: EnginePost) => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-x="show-thread"
+      className="group grid w-full cursor-pointer grid-cols-[40px_minmax(0,1fr)] items-center gap-x-3 border-b border-border px-4 pb-3 text-left text-[15px] leading-5 text-[#1d9bf0] transition-colors duration-150 hover:bg-white/[0.03]"
+      onClick={() => onOpen(start)}
+    >
+      <span className="flex justify-center">
+        <Avatar url={start.avatarUrl} size={32} />
+      </span>
+      <span className="group-hover:underline">Show this thread</span>
+    </button>
+  );
+}
+
 /** Opens a post in Xtend's own post screen. */
 export const useOpenPost = () => {
   const navigate = useNavigate();
@@ -106,21 +149,27 @@ function PostList({
       itemContent={(index, item) => {
         if (!isPost(item)) return <WhoToFollow module={item} />;
         const below = items[index + 1];
+        const start = threadStart(items, index);
         return (
-          <XPostView
-            post={item}
-            // X joins a conversation it groups on a timeline (a self-thread, a reply under its
-            // post) with a line from each avatar down to the next.
-            threaded={
-              item.conversation !== null &&
-              isPost(below) &&
-              below.conversation?.id === item.conversation.id
-            }
-            quoted={quoted(item.quotedId)}
-            selected={index === selected}
-            onOpen={onOpen}
-            onHover={() => setSelected(index)}
-          />
+          <>
+            <XPostView
+              post={item}
+              // X joins a conversation it groups on a timeline (a self-thread, a reply under its
+              // post) with a line from each avatar down to the next, and a self-thread on to
+              // its Show this thread.
+              threaded={
+                start !== undefined ||
+                (item.conversation !== null &&
+                  isPost(below) &&
+                  below.conversation?.id === item.conversation.id)
+              }
+              quoted={quoted(item.quotedId)}
+              selected={index === selected}
+              onOpen={onOpen}
+              onHover={() => setSelected(index)}
+            />
+            {start === undefined ? null : <ShowThread start={start} onOpen={onOpen} />}
+          </>
         );
       }}
     />
