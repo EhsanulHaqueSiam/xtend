@@ -52,6 +52,7 @@ import { Route as NhlGameIdRouteImport } from './routes/nhl.game.$id'
 import { Route as NbaGameIdRouteImport } from './routes/nba.game.$id'
 import { Route as MlbGameIdRouteImport } from './routes/mlb.game.$id'
 import { Route as ListsIdPeopleRouteImport } from './routes/lists.$id_.people'
+import { Route as EplGameIdRouteImport } from './routes/epl.game.$id'
 import { Route as CommunitiesIdToolsRouteImport } from './routes/communities.$id_.tools'
 import { Route as CommunitiesIdToolsSettingsRouteImport } from './routes/communities.$id_.tools_.settings'
 import { Route as CommunitiesIdModerationQueueRouteImport } from './routes/communities.$id_.moderation.$queue'
@@ -271,6 +272,11 @@ const ListsIdPeopleRoute = ListsIdPeopleRouteImport.update({
   path: '/lists/$id/people',
   getParentRoute: () => rootRouteImport,
 } as any)
+const EplGameIdRoute = EplGameIdRouteImport.update({
+  id: '/epl/game/$id',
+  path: '/epl/game/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CommunitiesIdToolsRoute = CommunitiesIdToolsRouteImport.update({
   id: '/communities/$id_/tools',
   path: '/communities/$id/tools',
@@ -324,6 +330,7 @@ export interface FileRoutesByFullPath {
   '/lists/': typeof ListsIndexRoute
   '/nba/': typeof NbaIndexRoute
   '/communities/$id/tools': typeof CommunitiesIdToolsRoute
+  '/epl/game/$id': typeof EplGameIdRoute
   '/lists/$id/people': typeof ListsIdPeopleRoute
   '/mlb/game/$id': typeof MlbGameIdRoute
   '/nba/game/$id': typeof NbaGameIdRoute
@@ -372,6 +379,7 @@ export interface FileRoutesByTo {
   '/lists': typeof ListsIndexRoute
   '/nba': typeof NbaIndexRoute
   '/communities/$id/tools': typeof CommunitiesIdToolsRoute
+  '/epl/game/$id': typeof EplGameIdRoute
   '/lists/$id/people': typeof ListsIdPeopleRoute
   '/mlb/game/$id': typeof MlbGameIdRoute
   '/nba/game/$id': typeof NbaGameIdRoute
@@ -421,6 +429,7 @@ export interface FileRoutesById {
   '/lists/': typeof ListsIndexRoute
   '/nba/': typeof NbaIndexRoute
   '/communities/$id_/tools': typeof CommunitiesIdToolsRoute
+  '/epl/game/$id': typeof EplGameIdRoute
   '/lists/$id_/people': typeof ListsIdPeopleRoute
   '/mlb/game/$id': typeof MlbGameIdRoute
   '/nba/game/$id': typeof NbaGameIdRoute
@@ -471,6 +480,7 @@ export interface FileRouteTypes {
     | '/lists/'
     | '/nba/'
     | '/communities/$id/tools'
+    | '/epl/game/$id'
     | '/lists/$id/people'
     | '/mlb/game/$id'
     | '/nba/game/$id'
@@ -519,6 +529,7 @@ export interface FileRouteTypes {
     | '/lists'
     | '/nba'
     | '/communities/$id/tools'
+    | '/epl/game/$id'
     | '/lists/$id/people'
     | '/mlb/game/$id'
     | '/nba/game/$id'
@@ -567,6 +578,7 @@ export interface FileRouteTypes {
     | '/lists/'
     | '/nba/'
     | '/communities/$id_/tools'
+    | '/epl/game/$id'
     | '/lists/$id_/people'
     | '/mlb/game/$id'
     | '/nba/game/$id'
@@ -616,6 +628,7 @@ export interface RootRouteChildren {
   ListsIndexRoute: typeof ListsIndexRoute
   NbaIndexRoute: typeof NbaIndexRoute
   CommunitiesIdToolsRoute: typeof CommunitiesIdToolsRoute
+  EplGameIdRoute: typeof EplGameIdRoute
   ListsIdPeopleRoute: typeof ListsIdPeopleRoute
   MlbGameIdRoute: typeof MlbGameIdRoute
   NbaGameIdRoute: typeof NbaGameIdRoute
@@ -933,6 +946,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ListsIdPeopleRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/epl/game/$id': {
+      id: '/epl/game/$id'
+      path: '/epl/game/$id'
+      fullPath: '/epl/game/$id'
+      preLoaderRoute: typeof EplGameIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/communities/$id_/tools': {
       id: '/communities/$id_/tools'
       path: '/communities/$id/tools'
@@ -992,6 +1012,7 @@ const rootRouteChildren: RootRouteChildren = {
   ListsIndexRoute: ListsIndexRoute,
   NbaIndexRoute: NbaIndexRoute,
   CommunitiesIdToolsRoute: CommunitiesIdToolsRoute,
+  EplGameIdRoute: EplGameIdRoute,
   ListsIdPeopleRoute: ListsIdPeopleRoute,
   MlbGameIdRoute: MlbGameIdRoute,
   NbaGameIdRoute: NbaGameIdRoute,

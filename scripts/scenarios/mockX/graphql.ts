@@ -26,6 +26,7 @@ import type {
   EngineRadarQuery,
   EngineSpace,
   EngineSpacePerson,
+  EngineStatLine,
   EngineTrend,
   EngineUser,
   EngineViewer,
@@ -920,6 +921,82 @@ function encodeMlbGame(g: EngineGame, liveOnly: boolean): Json {
   };
 }
 
+/** X's soccer clock for a minute: "67:30" is the 68th, "00:00" none. */
+const clockText = (minute: number | null) => (minute === null ? "00:00" : `${minute - 1}:30`);
+
+/** An EPL match as X's soccer calls send it: names "Last, First", statuses in lower case. */
+function encodeSoccerGame(g: EngineGame): Json {
+  const status =
+    g.status === null ? undefined : g.halftime === true ? "halftime" : g.status.toLowerCase();
+  const reversed = (name: string) => {
+    const at = name.lastIndexOf(" ");
+    return at < 0 ? name : `${name.slice(at + 1)}, ${name.slice(0, at)}`;
+  };
+  const side = (team: EngineGameTeam) => ({
+    team: {
+      rest_id: team.teamId,
+      team_information: { abbreviation: team.abbreviation, short_name: team.name },
+    },
+    goals: team.points,
+  });
+  const stats = (line: EngineStatLine | null) =>
+    Object.entries(line ?? {}).map(([key, value]) => ({ key, value }));
+  const soccer = g.soccer;
+  return {
+    rest_id: g.gameId,
+    summary: {
+      status,
+      scheduled_ms: g.startsAt === null ? null : String(Date.parse(g.startsAt)),
+      venue_name: g.venue?.name,
+      away: side(g.away),
+      home: side(g.home),
+    },
+    live: {
+      status,
+      away_goals: g.away.points,
+      home_goals: g.home.points,
+      period: g.period,
+      period_type: g.periodType,
+      ...when(g.soccerClock !== undefined, () => ({
+        match_clock: clockText(g.soccerClock?.minute ?? null),
+        stoppage_time_played: clockText(g.soccerClock?.stoppage ?? null),
+      })),
+    },
+    ...(soccer === undefined
+      ? {}
+      : {
+          match_statistics: {
+            teams: (["home", "away"] as const).map((qualifier) => ({
+              qualifier,
+              statistics: stats(soccer[qualifier].stats),
+              players: soccer[qualifier].players.map((p) => ({
+                player: { rest_id: p.playerId },
+                name: reversed(p.name),
+                starter: p.starter,
+                statistics: stats(p.stats),
+              })),
+            })),
+          },
+          lineups: Object.fromEntries(
+            (["home", "away"] as const).map((at) => {
+              const { manager, players } = soccer[at];
+              return [
+                at,
+                {
+                  manager_name: manager === null ? undefined : reversed(manager),
+                  players: players.map((p) => ({
+                    player: { rest_id: p.playerId },
+                    jersey_number: p.jersey === null ? undefined : Number(p.jersey),
+                    type: p.position ?? undefined,
+                  })),
+                },
+              ];
+            }),
+          ),
+        }),
+  };
+}
+
 const encodeSeason = (season: EngineNbaSeasonStats | null) =>
   season === null ? null : { team_stats: season.team, opponent_stats: season.opponent };
 
@@ -985,6 +1062,7 @@ const encodeOdds = (odds: EngineGameOdds | null) => {
     : {
         away_team_odds: side(odds.away),
         home_team_odds: side(odds.home),
+        ...when(odds.draw != null, () => ({ draw_odds: side(odds.draw ?? null) })),
         ...when(odds.url !== null, () => ({ url: odds.url })),
       };
 };
@@ -2259,6 +2337,33 @@ export function encodeBody(
           mlb_schedule: { games: (batch.games ?? []).map((game) => encodeMlbGame(game, false)) },
         },
       };
+    case "SoccerGame":
+      return {
+        data: {
+          soccer_game: batch.games?.[0] === undefined ? {} : encodeSoccerGame(batch.games[0]),
+        },
+      };
+    case "SoccerGameOdds":
+      return {
+        data: { soccer_game: { betting_odds: encodeOdds(batch.games?.[0]?.odds ?? null) } },
+      };
+    case "SoccerSchedule":
+      return {
+        data: { soccer_games_schedule: { games: (batch.games ?? []).map(encodeSoccerGame) } },
+      };
+    case "SoccerMatchweeks": {
+      const weeks = [...new Set((batch.games ?? []).map((g) => g.matchweek))];
+      return {
+        data: {
+          soccer_matchweeks: {
+            matchweeks: weeks.map((index) => ({
+              index,
+              games: (batch.games ?? []).filter((g) => g.matchweek === index).map(encodeSoccerGame),
+            })),
+          },
+        },
+      };
+    }
     case "MLBGameOdds":
       return {
         data: { mlb_game: { betting_odds_v2: encodeOdds(batch.games?.[0]?.odds ?? null) } },

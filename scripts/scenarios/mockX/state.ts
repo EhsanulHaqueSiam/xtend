@@ -1230,6 +1230,8 @@ export function createMockState(options: MockOptions = {}) {
       case "NBASchedule":
       case "NHLSchedule":
       case "MLBSchedule":
+      case "SoccerMatchweeks":
+      case "SoccerSchedule":
       case "NBAStandings":
       case "NBALeaders":
         return fixture(op, null) ?? null;
@@ -1242,6 +1244,8 @@ export function createMockState(options: MockOptions = {}) {
       case "MLBGameHydrate":
       case "MLBLiveGame":
       case "MLBGameOdds":
+      case "SoccerGame":
+      case "SoccerGameOdds":
         return fixture(op, s(variables, "rest_id") ?? "") ?? null;
       case "NBAMatchup": {
         const matchup = fixture(

@@ -808,6 +808,30 @@ export type EngineMlbDecision = {
   | { readonly kind: "save"; readonly saves: number | null }
 );
 
+/** A soccer player in X's Stats tab, in X's lineup order; `stats` by X's keys (`goals_scored`). */
+export interface EngineSoccerPlayer {
+  readonly playerId: string;
+  readonly name: string;
+  readonly jersey: string | null;
+  /** X's lineup position: "goalkeeper", "defender", "midfielder" or "forward". */
+  readonly position: string | null;
+  readonly starter: boolean;
+  readonly stats: EngineStatLine;
+}
+
+/** One side of X's soccer Stats tab: the team's match statistics, its players and manager. */
+export interface EngineSoccerSide {
+  readonly stats: EngineStatLine | null;
+  readonly players: ReadonlyArray<EngineSoccerPlayer>;
+  readonly manager: string | null;
+}
+
+/** X's soccer clock: the minute it shows, and the stoppage minutes past the half's end. */
+export interface EngineSoccerClock {
+  readonly minute: number;
+  readonly stoppage: number | null;
+}
+
 /** One market in X's odds card: the line and its price as X words them ("-5.5", "-110"). */
 export interface EngineOddsMarket {
   readonly title: string | null;
@@ -825,6 +849,8 @@ export interface EngineOddsSide {
 export interface EngineGameOdds {
   readonly away: EngineOddsSide | null;
   readonly home: EngineOddsSide | null;
+  /** Soccer's third row. */
+  readonly draw?: EngineOddsSide | null;
   readonly url: string | null;
 }
 
@@ -837,7 +863,7 @@ export interface EngineGameOdds {
 export interface EngineGame {
   readonly gameId: string;
   /** Earlier batches and NBA batches omit this. */
-  readonly league?: "nhl" | "mlb";
+  readonly league?: "nhl" | "mlb" | "epl";
   /** X's status: "COMPLETED", "IN_PROGRESS", or one before tip-off. */
   readonly status: string | null;
   readonly startsAt: string | null;
@@ -857,6 +883,11 @@ export interface EngineGame {
   readonly mlbBoxScore?: Readonly<Record<"away" | "home", EngineMlbBoxSide>>;
   readonly mlbSituation?: EngineMlbSituation;
   readonly mlbDecisions?: ReadonlyArray<EngineMlbDecision>;
+  readonly soccer?: Readonly<Record<"away" | "home", EngineSoccerSide>>;
+  /** Null once X's clock reads "00:00"; absent when the response has no clock. */
+  readonly soccerClock?: EngineSoccerClock | null;
+  /** The soccer matchweek X lists the game in, which its score strip shows. */
+  readonly matchweek?: number;
   /** Where X says it is played: the arena, then its city. */
   readonly venue: { readonly name: string | null; readonly city: string | null } | null;
   /** The networks X lists under Watch, in X's order. */

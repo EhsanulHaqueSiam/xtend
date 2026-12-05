@@ -11,7 +11,7 @@ import type {
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { phase } from "./Sports";
+import { phase, sidesOf } from "./Sports";
 
 /**
  * X's game page beyond its posts, drawn from what X's game calls sent: the Stats tab (line score,
@@ -296,24 +296,31 @@ export function StatComparison({
   readonly section: string;
 }) {
   if (rows.length === 0) return null;
+  const [first, second] = sidesOf(game);
   return (
     <section data-x={section} className="border-b border-border pb-3">
       <h3 className={heading}>{title}</h3>
       <div className="flex justify-between px-4 pb-1 text-[13px] font-bold">
-        <span>{abbr(game, "away")}</span>
-        <span>{abbr(game, "home")}</span>
+        <span>{abbr(game, first)}</span>
+        <span>{abbr(game, second)}</span>
       </div>
       <ul>
         {rows.map((r) => (
           <li key={r.label} className="px-4 py-2 text-[15px]">
             <div className="grid grid-cols-[1fr_2fr_1fr] items-center gap-2">
-              <span className="font-mono tabular-nums">{r.away}</span>
+              <span className="font-mono tabular-nums">{r[first]}</span>
               <span className="text-center text-[13px] text-[#71767b]">{r.label}</span>
-              <span className="text-right font-mono tabular-nums">{r.home}</span>
+              <span className="text-right font-mono tabular-nums">{r[second]}</span>
             </div>
             <div className="mt-1.5 flex h-1 gap-1 overflow-hidden rounded-full">
-              <span className="rounded-full bg-foreground" style={{ flexGrow: r.share }} />
-              <span className="rounded-full bg-[#536471]" style={{ flexGrow: 1 - r.share }} />
+              {/* `share` is the away side's; the first side's bar leads. */}
+              {[first, second].map((at, i) => (
+                <span
+                  key={at}
+                  className={cn("rounded-full", i === 0 ? "bg-foreground" : "bg-[#536471]")}
+                  style={{ flexGrow: at === "away" ? r.share : 1 - r.share }}
+                />
+              ))}
             </div>
           </li>
         ))}
@@ -707,7 +714,7 @@ function Market({ market }: { readonly market: EngineOddsMarket | null }) {
   );
 }
 
-/** X's Odds tab: its sportsbook's spread, total and moneyline for each side, then X's notice. */
+/** X's Odds tab: its sportsbook's spread, total and moneyline per side (and soccer's draw). */
 export function GameOdds({ game }: { readonly game: EngineGame }) {
   const odds = game.odds;
   if (odds === null) return null;
@@ -735,13 +742,20 @@ export function GameOdds({ game }: { readonly game: EngineGame }) {
           </tr>
         </thead>
         <tbody>
-          {SIDES.map((at) => (
-            <tr key={at}>
+          {[
+            ...sidesOf(game).map((at) => ({
+              row: at,
+              label: game[at].name ?? abbr(game, at),
+              side: odds[at],
+            })),
+            ...(odds.draw == null ? [] : [{ row: "draw", label: "Draw", side: odds.draw }]),
+          ].map(({ row, label, side }) => (
+            <tr key={row}>
               <th scope="row" className="py-1.5 text-left text-[15px] font-bold">
-                {game[at].name ?? abbr(game, at)}
+                {label}
               </th>
-              {MARKETS.map(([label, key]) => (
-                <Market key={label} market={odds[at]?.[key] ?? null} />
+              {MARKETS.map(([market, key]) => (
+                <Market key={market} market={side?.[key] ?? null} />
               ))}
             </tr>
           ))}
