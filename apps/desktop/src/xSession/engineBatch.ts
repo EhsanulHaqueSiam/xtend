@@ -28,6 +28,7 @@ import type {
   EnginePoll,
   EnginePost,
   EnginePrompt,
+  EngineReplyMore,
   EngineRadarCount,
   EngineRadarQuery,
   EngineReportCase,
@@ -1340,6 +1341,8 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
   // X's Articles page lists Drafts and Published apart.
   if (op === "ArticleEntitiesSlice") return `articles:${s("lifecycle") ?? "Draft"}`;
   if (op === "HomeTimeline") return s("tag") === undefined ? null : `tag:${s("tag")}`;
+  // Following sorted Popular is its own list (X's sort menu); Recent is X's chronological one.
+  if (op === "HomeLatestTimeline") return variables.enableRanking === true ? "popular" : null;
   // A search inside a Community, one list per order and query; Top is X's default, by likes.
   if (op === "CommunityTweetSearchModuleQuery")
     return s("communityId") === undefined || s("query") === undefined
@@ -1376,6 +1379,7 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
         ? id
         : `${id}:${mode}`;
   }
+  if (op === "ModeratedTimeline") return s("rootTweetId") ?? null;
   if (op === "UserByScreenName") return s("screen_name")?.toLowerCase() ?? null;
   // A post's reposters and likers (X's Post activity).
   if (op === "Retweeters" || op === "Favoriters") return s("tweetId") ?? null;
@@ -1703,6 +1707,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   const communityAdmin = new Map<string, EngineCommunityAdmin>();
   const games = new Map<string, EngineGame>();
   let prompt: EnginePrompt | undefined;
+  const replyMore: Array<EngineReplyMore> = [];
   let top: string | null = null;
   let bottom: string | null = null;
   const explore = op === "ExplorePage" || op === "GenericTimelineById";
@@ -1806,6 +1811,15 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
       if (game !== undefined) games.set(game.gameId, game);
     } else if (type === "TimelineMessagePrompt") {
       prompt ??= readPrompt(node);
+    } else if (
+      op === "TweetDetail" &&
+      (node.cursorType === "ShowMoreThreads" || node.cursorType === "ShowMoreThreadsPrompt")
+    ) {
+      // X's prompt draws its line beside a plain "Show": the line is what names the button.
+      const treatment = record(node.displayTreatment);
+      const label = asString(treatment.labelText) ?? asString(treatment.actionText);
+      const cursor = asString(node.value);
+      if (label !== undefined && cursor !== undefined) replyMore.push({ cursor, label });
     } else if (node.cursorType === "Top" || node.cursorType === "Bottom") {
       const value = asString(node.value) ?? null;
       if (node.cursorType === "Top") top ??= value;
@@ -1914,6 +1928,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
         : {}),
     ...(gifSlice === null ? {} : { gifs: arr(gifSlice.items).flatMap(readGif) }),
     ...(prompt === undefined ? {} : { prompt }),
+    ...(replyMore.length === 0 ? {} : { replyMore }),
     ...readAnalytics(op, data),
     ...readAccountAnalytics(op, variables, data),
     ...readStoryAndLeague(op, data),
@@ -2486,9 +2501,9 @@ export function renderProfileSave(url: string, body: unknown): EngineBatch | nul
   };
 }
 
-/** A batch that only names the signed-in account, as X's nav shows it. */
-export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
-  op: "ViewerFromNav",
+/** A batch for X's call `op` that carries nothing a list draws. */
+const bare = (op: string): EngineBatch => ({
+  op,
   key: null,
   cursor: null,
   top: null,
@@ -2505,8 +2520,27 @@ export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
   communities: [],
   homeTabs: null,
   exploreTabs: null,
+  viewer: null,
+});
+
+/** A batch that only names the signed-in account, as X's nav shows it. */
+export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
+  ...bare("ViewerFromNav"),
   viewer,
 });
+
+/** X answered `op` with 429: its `x-rate-limit-reset` (epoch seconds), else X's 15-minute window. */
+export const rateLimitBatch = (
+  op: string,
+  headers: Readonly<Record<string, unknown>>,
+  now = Date.now(),
+): EngineBatch => {
+  const reset = Number(
+    Object.entries(headers).find(([name]) => name.toLowerCase() === "x-rate-limit-reset")?.[1],
+  );
+  const until = reset * 1000 > now ? reset * 1000 : now + 15 * 60_000;
+  return { ...bare(op), rateLimitedUntil: new Date(until).toISOString() };
+};
 
 /** Whether a batch carries anything a screen draws; X's many housekeeping calls carry nothing. */
 export const hasEngineContent = (b: EngineBatch) =>

@@ -5,6 +5,7 @@ import { MoreHorizontal, Search } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Menu, MenuItem } from "../components/ui/menu";
+import { SearchSuggest } from "../components/xnative/SearchSuggest";
 import { useOpenPost } from "../components/xnative/Timeline";
 import { useXPress } from "../components/xnative/useXPress";
 import { XColumn, XTabs } from "../components/xnative/XColumn";
@@ -226,23 +227,25 @@ function ExploreScreen() {
       refresh={{ surfaces: surface === null ? [] : [surface], load: reload }}
       header={
         <>
-          <form
-            className="no-drag mx-4 mt-1.5 mb-1 flex h-[42px] items-center gap-3 rounded-full border border-transparent bg-[#202327] px-4 focus-within:border-[#1d9bf0] focus-within:bg-black"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (q.trim() !== "")
-                void navigate({ to: "/search", search: { q: q.trim(), f: "top" } });
-            }}
-          >
-            <Search className="size-4 shrink-0 text-[#71767b]" />
-            <input
-              aria-label="Search X"
-              placeholder="Search"
-              className="min-w-0 flex-1 bg-transparent text-[15px] outline-hidden placeholder:text-[#71767b]"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
-          </form>
+          <SearchSuggest query={q}>
+            <form
+              className="no-drag mx-4 mt-1.5 mb-1 flex h-[42px] items-center gap-3 rounded-full border border-transparent bg-[#202327] px-4 focus-within:border-[#1d9bf0] focus-within:bg-black"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (q.trim() !== "")
+                  void navigate({ to: "/search", search: { q: q.trim(), f: "top" } });
+              }}
+            >
+              <Search className="size-4 shrink-0 text-[#71767b]" />
+              <input
+                aria-label="Search X"
+                placeholder="Search"
+                className="min-w-0 flex-1 bg-transparent text-[15px] outline-hidden placeholder:text-[#71767b]"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+              />
+            </form>
+          </SearchSuggest>
           {current === undefined ? null : (
             <XTabs
               label="Explore"

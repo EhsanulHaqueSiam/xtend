@@ -27,6 +27,7 @@ import {
   REPLY_OPTIONS,
   splitBlocks,
   ThreadEditor,
+  type ComposeGif,
 } from "../components/compose/ThreadEditor";
 import { AudiencePicker } from "../components/compose/AudiencePicker";
 import { HeaderTabs, PageHeader } from "../components/PageHeader";
@@ -61,7 +62,7 @@ import { savedPostAtom } from "../state/library";
 import { recentPostsAtom } from "../state/observations";
 import { queueAtom, scheduleAtom, unscheduleAtom } from "../state/plan";
 import { settingsAtom, usePostLimit, useSessionLane } from "../state/settings";
-import { xUrlAtom } from "../state/x";
+import { xGifIdle, xUrlAtom } from "../state/x";
 import { Select } from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
 
@@ -428,6 +429,8 @@ export function ComposeEditor({
   const [editor, setEditor] = useState<Editor>(initial);
   // The first post's audience, set in X's own composer on the click, so never saved or queued.
   const [audience, setAudience] = useState<PostCommunity | null>(null);
+  // The first post's GIF from X's own search, which only X's composer can post: click only too.
+  const [gif, setGif] = useState<ComposeGif | null>(null);
   const sessionPostNow = useAtomSet(sessionPostNowAtom, { mode: "promiseExit" });
   // Free first: on the desktop with the lane on, every clicked post goes through the session,
   // its poll and who-can-reply set in X's own composer.
@@ -500,6 +503,7 @@ export function ComposeEditor({
   const open = (d: Draft) => {
     setSelected(d);
     setEditor(fromDraft(d));
+    setGif(null);
     lastSaved.current = JSON.stringify(fromDraft(d));
     setActive(0);
     setConfirm(null);
@@ -630,7 +634,8 @@ export function ComposeEditor({
     if (busy !== null) return;
     setBusy(what);
     try {
-      const saved = await save().then((d) => d ?? selected, reportFailure);
+      // A post of only a GIF still needs its row.
+      const saved = await save(gif !== null).then((d) => d ?? selected, reportFailure);
       if (saved === null) return;
       if (what === "schedule" && (scheduleAt === null || scheduleAt.getTime() <= Date.now())) {
         setNotice("Failed: that time has passed");
@@ -643,10 +648,15 @@ export function ComposeEditor({
       );
       const status = (newest !== undefined && newest.updatedAt > saved.updatedAt ? newest : saved)
         .status;
-      if (what === "post" && audience !== null && status === "queued") {
-        setNotice("Failed: queued in another window; unschedule it to post it to a Community");
+      const clickOnly = audience !== null || gif !== null;
+      if (what === "post" && clickOnly && status === "queued") {
+        setNotice(
+          `Failed: queued in another window; unschedule it to post it ${audience !== null ? "to a Community" : "with a GIF"}`,
+        );
         return;
       }
+      // X's composer opens in the engine's page: X's GIF search must be left first.
+      if (what === "post" && gif !== null) await xGifIdle();
       const exit =
         what === "queue"
           ? await queue(saved.id)
@@ -654,8 +664,12 @@ export function ComposeEditor({
             ? await schedule({ id: saved.id, at: scheduleAt!.toISOString() })
             : what === "unschedule"
               ? await unschedule(saved.id)
-              : audience !== null
-                ? await sessionPostNow({ id: saved.id, community: audience })
+              : clickOnly
+                ? await sessionPostNow({
+                    id: saved.id,
+                    community: audience ?? undefined,
+                    gif: gif === null ? undefined : { query: gif.query, id: gif.gif.id },
+                  })
                 : await postNow(saved.id);
       setConfirm(null);
       refreshContext();
@@ -664,6 +678,7 @@ export function ComposeEditor({
         return;
       }
       const next = exit.value;
+      if (next.status === "posted") setGif(null);
       setSelected(next);
       onSection(tabOf(next.status));
       refresh();
@@ -692,6 +707,7 @@ export function ComposeEditor({
   const media = editor.media;
   const hasMedia = media.length > 0;
   const hasMediaAt = (i: number) => media.some((m) => m.blockIndex === i);
+  const blank = isBlank(editor) && gif === null;
   // Bold and italic only X's composer applies, so such a post goes through the session.
   const styledAt = (i: number) => (blocks[i]?.styles?.length ?? 0) > 0;
   const quoteUrl = editor.quoteUrl.trim() === "" ? null : editor.quoteUrl.trim();
@@ -731,11 +747,12 @@ export function ComposeEditor({
   const toPost = blocks.length - skipped;
   // What the publisher would refuse (Publisher.refusal), caught before a thread stops halfway.
   const emptyAt = blocks.findIndex(
-    (b, i) => postText(b.text, i, quoteUrl).trim() === "" && !hasMediaAt(i),
+    (b, i) =>
+      postText(b.text, i, quoteUrl).trim() === "" && !hasMediaAt(i) && (i > 0 || gif === null),
   );
   const longAt = blocks.findIndex((b, i) => charCount(postText(b.text, i, quoteUrl)) > limit);
   const blocker =
-    isBlank(editor) || quoteBad
+    blank || quoteBad
       ? null
       : emptyAt !== -1
         ? `Post ${emptyAt + 1} is empty`
@@ -745,18 +762,15 @@ export function ComposeEditor({
             ? "A poll option is empty"
             : editor.poll !== null && hasMediaAt(0)
               ? "A poll cannot share the first post with media"
-              : null;
+              : gif !== null && editor.poll !== null
+                ? "A poll cannot share the first post with a GIF"
+                : null;
   // What sending costs, post by post.
   const sendUsd = rates === null ? null : total;
   const scheduledUsd = rates === null ? sendUsd : scheduledTotal;
   // Nothing sends until its price is known.
   const canSend =
-    !isBlank(editor) &&
-    !locked &&
-    sendUsd !== null &&
-    !quoteBad &&
-    blocker === null &&
-    busy === null;
+    !blank && !locked && sendUsd !== null && !quoteBad && blocker === null && busy === null;
   // Fields stay put while the service owns the draft or a post is going out.
   const frozen = locked || busy === "post";
   // With session actions off, media goes through the API at its price; formatting cannot.
@@ -882,7 +896,7 @@ export function ComposeEditor({
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={!canSend || audience !== null}
+                    disabled={!canSend || audience !== null || gif !== null}
                     aria-label={slot === null ? "Schedule" : `Schedule, ${slot}`}
                   >
                     <CalendarClock />
@@ -943,7 +957,7 @@ export function ComposeEditor({
               <Button
                 size="sm"
                 variant={queued ? "outline" : "default"}
-                disabled={!canSend || queued || audience !== null}
+                disabled={!canSend || queued || audience !== null || gif !== null}
                 onClick={() => act("queue")}
               >
                 <TextMorph duration={250}>{queued ? "Queued" : "Queue"}</TextMorph>
@@ -1042,8 +1056,16 @@ export function ComposeEditor({
                     )}
                   </div>
                 ) : null}
+                {gif === null ? null : (
+                  <p className="mb-3 text-xs text-muted-foreground">
+                    A GIF goes on your click: Post now, through your session, free.
+                  </p>
+                )}
                 <ThreadEditor
                   formatting={laneText}
+                  gif={gif}
+                  // X's GIF search is the engine's, and only X's composer posts what it picks.
+                  onGif={laneText && !queued ? setGif : undefined}
                   blocks={blocks}
                   media={media}
                   previews={previews}

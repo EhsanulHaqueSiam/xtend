@@ -9,8 +9,9 @@ import type { FakeService } from "../../../test/fakeService";
 // Inside the desktop app (macOS) with session actions on: the box posts free through the session.
 // Everything that reads isElectron loads after the bridge exists.
 const bridge = installFakeBridge();
-const { draft, settings } = await import("../../../test/fixtures");
-const { render } = await import("../../../test/render");
+const { draft, quoting, rates, settings } = await import("../../../test/fixtures");
+const { fakeTimers, render } = await import("../../../test/render");
+const { usd } = await import("../../state/costs");
 const { EngineSync } = await import("./EngineSync");
 const { HomeComposer } = await import("./HomeComposer");
 const { markXReady, registerXWebview } = await import("../../state/x");
@@ -67,6 +68,7 @@ const setup = ({
   const log: Array<string> = [];
   const creates: Array<DraftPatch> = [];
   const service: FakeService = {
+    "costs.quote": quoting(),
     "compose.draftDelete": ({ id }) => Effect.sync(() => void log.push(`delete ${id}`)),
     "settings.get": () => Effect.succeed({ ...settings, sessionPostingEnabled: true }),
     "compose.draftCreate": (patch) =>
@@ -240,8 +242,8 @@ it("freezes the box while Post sends, so nothing added or handed off meanwhile i
     "Media",
     "Poll",
     "Emoji",
-    "Schedule in Compose",
-    "Make a thread in Compose",
+    "Schedule",
+    "Add another post",
     "Remove a.png",
     "Everyone can reply",
   ])
@@ -250,6 +252,69 @@ it("freezes the box while Post sends, so nothing added or handed off meanwhile i
   release();
   await expect.poll(() => log).toEqual(["media h1 image a.png", "post h1 sessionOnly=true"]);
   await expect.element(screen.getByLabelText("Post text")).toBeEnabled();
+});
+
+it("builds a thread in Home and sends all remaining posts in one session-only request", async () => {
+  const { log, creates, service } = setup();
+  await using screen = await render(<HomeComposer />, { service });
+  const add = screen.getByRole("button", { name: "Add another post" });
+  await expect.element(add).toBeDisabled();
+  await userEvent.fill(screen.getByLabelText("Post text"), "First post");
+  await userEvent.click(add);
+  const second = screen.getByLabelText("Post 2 text");
+  await expect.element(second).toHaveFocus();
+  const send = screen.getByRole("button", { name: "Post all", exact: true });
+  await expect.element(send).toBeDisabled();
+  await userEvent.fill(second, " Second post ");
+  await userEvent.click(add);
+  await userEvent.fill(screen.getByLabelText("Post 3 text"), "Discard this post");
+  await userEvent.click(screen.getByRole("button", { name: "Remove post 3" }));
+  await userEvent.click(send);
+  await expect.poll(() => log).toEqual(["post h1 sessionOnly=true"]);
+  expect(creates).toEqual([
+    { blocks: [{ text: "First post" }, { text: "Second post" }], quoteUrl: null },
+  ]);
+  await expect.element(second).not.toBeInTheDocument();
+});
+
+it("shows the full API price before scheduling a thread in the account's time zone", async () => {
+  const { log, creates, service } = setup();
+  await using screen = await render(<HomeComposer />, {
+    service: {
+      ...service,
+      "settings.get": () => Effect.succeed({ ...settings, timeZone: "Asia/Dhaka" }),
+      "plan.schedule": ({ id, at }) =>
+        Effect.sync(() => {
+          log.push(`schedule ${id} ${at}`);
+          return draft(id, "queued", { scheduledAt: at });
+        }),
+    },
+  });
+  using _time = fakeTimers({ now: new Date("2026-12-01T00:00:00Z"), shouldAdvanceTime: true });
+  await userEvent.fill(screen.getByLabelText("Post text"), "First post");
+  await userEvent.click(screen.getByRole("button", { name: "Add another post" }));
+  await userEvent.fill(screen.getByLabelText("Post 2 text"), "https://example.com Second post");
+  await userEvent.click(screen.getByRole("button", { name: "Schedule", exact: true }));
+  const date = page.getByLabelText("Date", { exact: true });
+  const time = page.getByLabelText("Time", { exact: true });
+  const confirm = page.getByRole("button", { name: /Confirm.*\$/ });
+  await expect.element(page.getByText("Asia/Dhaka")).toBeVisible();
+  await expect.element(confirm).toHaveTextContent(`Confirm${usd(rates.post + rates.postWithLink)}`);
+  await userEvent.fill(date, "2026-11-30");
+  await userEvent.fill(time, "09:30");
+  await expect.element(confirm).toBeDisabled();
+  expect(log).toEqual([]);
+  expect(creates).toEqual([]);
+  await userEvent.fill(date, "2026-12-02");
+  await expect.element(page.getByText("Will send on Dec 2, 2026, 9:30 AM")).toBeVisible();
+  await userEvent.click(confirm);
+  await expect.poll(() => log).toEqual(["schedule h1 2026-12-02T03:30:00.000Z"]);
+  expect(creates[0]?.blocks).toEqual([
+    { text: "First post" },
+    { text: "https://example.com Second post" },
+  ]);
+  await expect.element(screen.getByLabelText("Post text")).toHaveValue("");
+  expect(screen.router?.state.location.pathname).toBe("/");
 });
 
 it("frees picked files when the box goes away with them", async () => {

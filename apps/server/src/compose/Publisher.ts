@@ -1,10 +1,12 @@
 import {
+  ARTICLE_MEDIA_BLOCKED,
   articleBlocker,
   charCount,
   ComposeError,
   type DesktopUnavailableError,
   type Draft,
   type DraftMedia,
+  hasArticleMedia,
   hasLink,
   MEDIA_UPLOAD_MAX_BYTES,
   mediaCostUsd,
@@ -193,8 +195,9 @@ const make = Effect.gen(function* () {
         yield* Effect.sleep(Duration.seconds(draft.threadDelaySeconds));
       const previous = ids[i - 1] ?? (i === 0 ? (draft.replyToPostId ?? undefined) : undefined);
       const text = blockText(draft, i);
-      const files = draft.media.filter((m) => m.blockIndex === i);
-      const media = files.map((m) => m.path);
+      const attached = draft.media.filter((m) => m.blockIndex === i);
+      const media = attached.map((m) => m.path);
+      const alts = attached.map((m) => m.alt.trim());
       const replySettings = draft.blocks[i]?.replySettings ?? draft.replySettings;
       const unsure = <E extends ComposeError | XApiError | DesktopUnavailableError>(e: E) =>
         Effect.fail(mayHavePosted(e) ? new Unconfirmed({ post: i + 1, detail: e.message }) : e);
@@ -219,6 +222,7 @@ const make = Effect.gen(function* () {
               .post({
                 text,
                 mediaPaths: media,
+                ...(alts.some((alt) => alt !== "") ? { alts } : {}),
                 replySettings,
                 ...poll,
                 ...picked,
@@ -238,10 +242,10 @@ const make = Effect.gen(function* () {
                   ...(previous === undefined ? {} : { replyToPostId: previous }),
                   ...(replySettings === "everyone" ? {} : { replySettings }),
                   // Uploads run before the post goes out, so their failures stay retryable.
-                  ...(files.length === 0
+                  ...(attached.length === 0
                     ? {}
                     : {
-                        mediaIds: (yield* upload(files, purpose, XClient.postCostUsd(text))).map(
+                        mediaIds: (yield* upload(attached, purpose, XClient.postCostUsd(text))).map(
                           (u) => u.mediaId,
                         ),
                       }),
@@ -267,6 +271,11 @@ const make = Effect.gen(function* () {
     // Already published by an attempt that failed afterwards; publishing again would pay twice.
     if (draft.postIds.length > 0) return [...draft.postIds];
     const cover = draft.media.find((m) => m.blockIndex === 0 && m.kind === "image");
+    if (hasArticleMedia(draft.body))
+      return yield* new ComposeError({
+        operation: "articlePublish",
+        detail: ARTICLE_MEDIA_BLOCKED,
+      });
     // A click tries X's own editor first, free, when it can carry the article: X's paste keeps
     // only text blocks. Otherwise, or when the session refused before pressing anything, a click
     // that was priced for the API (Plan's Post now, the editor's API way out) takes the API.
@@ -436,11 +445,13 @@ const make = Effect.gen(function* () {
         operation: "post",
         detail: "Draft is already posting or posted",
       });
+    // Read here, not in the forked publish: only the caller's fiber knows it was a click in the app.
+    const clicked = options.clicked === true && !(yield* SessionPosting.Unattended);
     // The publish lives in the service's scope, not the caller's: closing the tab or dropping the
     // socket mid-thread must not stop it halfway. Anything that still stops it (a defect, a store
     // error, shutdown) leaves it failed with the ids so far, so a retry resumes instead of the
     // draft sitting in `posting` until a restart.
-    const fiber = yield* publish(id, options).pipe(
+    const fiber = yield* publish(id, { ...options, clicked }).pipe(
       Effect.onError((cause) =>
         drafts
           .setOutcome(id, {

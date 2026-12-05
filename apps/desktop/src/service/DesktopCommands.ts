@@ -58,10 +58,8 @@ export interface DesktopCommandsOptions {
   readonly serviceToken: string;
   /** Loads a URL in the session view; only x.com hosts are honoured. */
   readonly navigate: (url: string) => void;
-  /** Resolves with the id of the next post the session creates (from the CreateTweet response). */
-  readonly nextCreatedPost: () => Promise<string>;
-  /** X's create requests and answers, for an edit to tell its own apart (see `editCreates`). */
-  readonly editCreates: EditCreates;
+  /** X's create requests and answers, for a post or an edit to tell its own apart. */
+  readonly creates: CreateRequests;
   readonly log: (message: string, detail?: unknown) => void;
 }
 
@@ -95,8 +93,7 @@ export function attachDesktopCommands(
     contents,
     cdp: (method, params) => contents.debugger.sendCommand(method, params),
     navigate: options.navigate,
-    nextCreatedPost: options.nextCreatedPost,
-    editCreates: options.editCreates,
+    creates: options.creates,
     sessionPostingEnabled: async () => {
       if (client === undefined) throw new Error("service not connected");
       const settings = await Effect.runPromise(client[WS_METHODS.settingsGet]({}));
@@ -216,9 +213,8 @@ interface CommandRunnerDeps {
   readonly contents: Pick<Electron.WebContents, "loadURL">;
   readonly cdp: Cdp;
   readonly navigate: (url: string) => void;
-  readonly nextCreatedPost: () => Promise<string>;
-  /** Fed by the capture; without it an edit cannot tell its answer and ends unconfirmed. */
-  readonly editCreates?: EditCreates;
+  /** Fed by the capture: a post or an edit takes only X's answer to its own request. */
+  readonly creates: CreateRequests;
   /** The service's setting, asked again before every post. */
   readonly sessionPostingEnabled: () => Promise<boolean>;
 }
@@ -254,7 +250,7 @@ export function commandRunner(deps: CommandRunnerDeps) {
           deps.contents,
           deps.cdp,
           command,
-          deps.nextCreatedPost,
+          deps.creates,
           deadline,
         );
         return { type: "sessionPost", postId };
@@ -276,7 +272,7 @@ export function commandRunner(deps: CommandRunnerDeps) {
           deps.contents,
           deps.cdp,
           command,
-          deps.editCreates ?? editCreates(),
+          deps.creates,
           by,
           deps.sessionPostingEnabled,
         );
@@ -507,6 +503,10 @@ const pick = async (cdp: Cdp, nodeId: number, value: string) =>
   (await callOn(cdp, nodeId, PICK, value)) === true;
 
 const TEXTBOX = 'div[data-testid="tweetTextarea_0"]';
+// X's composer as a page of its own; a reply opens on X's intent, which may keep its own path.
+const COMPOSER_ROUTE = /^\/(?:compose|intent)\/post$/;
+// X leaves its composer as soon as it has the post; a composer left open (a failed post) stays.
+const LEAVE_MS = 3_000;
 
 const missing = (what: string) =>
   new NotAttempted(`x.com's composer has no ${what}; nothing was posted`);
@@ -625,6 +625,53 @@ async function pickGif(
   ).catch(() => {
     throw new NotAttempted("x.com's GIF search stayed open; nothing was posted");
   });
+}
+
+/** The value of an input or textarea as the page holds it. */
+const VALUE = "function () { return this.value; }";
+
+/**
+ * Describes each attached image as X's own flow does: the image's "Edit", X's "ALT" tab, the alt
+ * typed into its Description, Save, and X's editor closed again. An empty alt is skipped.
+ */
+async function describeMedia(
+  cdp: Cdp,
+  alts: ReadonlyArray<string>,
+  deadline: number,
+  editing: (open: boolean) => void,
+): Promise<void> {
+  for (const [i, alt] of alts.entries()) {
+    if (alt === "") continue;
+    const soon = () => Math.min(Date.now() + CONTROL_TIMEOUT_MS, deadline);
+    // X draws each image's Edit once its file is in; the nth Edit is the nth file's.
+    const by = Math.min(Date.now() + COMPOSER_TIMEOUT_MS, deadline);
+    let edit: number | undefined;
+    for (;;) {
+      const edits: Array<number> = [];
+      for (const node of await query(cdp, X_COMPOSER.mediaEdit))
+        if ((await textOf(cdp, node)) === "Edit") edits.push(node);
+      edit = edits[i];
+      if (edit !== undefined) break;
+      if (Date.now() >= by) throw missing(`Edit on image ${i + 1}`);
+      await sleep(POLL_MS);
+    }
+    editing(true);
+    await click(cdp, edit);
+    const tab = await waitForText(cdp, X_COMPOSER.altTab, "ALT", soon()).catch(() => {
+      throw missing(`ALT tab for image ${i + 1}`);
+    });
+    await click(cdp, tab);
+    const box = await control(cdp, X_COMPOSER.altText, `description for image ${i + 1}`, deadline);
+    await click(cdp, box);
+    await cdp("Input.insertText", { text: alt });
+    if ((await callOn(cdp, box, VALUE)) !== alt)
+      throw new Error(`x.com's description for image ${i + 1} did not take its alt text`);
+    await click(cdp, await waitForText(cdp, X_COMPOSER.altSave, "Save", soon()));
+    await waitForGone(cdp, X_COMPOSER.altText, soon()).catch(() => {
+      throw new Error(`x.com's media editor stayed open on image ${i + 1}`);
+    });
+    editing(false);
+  }
 }
 
 // X's composer (Draft.js) reads ⌘ as the command key when its user agent says Mac, Ctrl elsewhere.
@@ -793,6 +840,8 @@ interface Touched {
   poll: boolean;
   media: boolean;
   text: boolean;
+  /** X's media editor open over the composer, mid-description. */
+  editor: boolean;
 }
 
 /**
@@ -811,6 +860,8 @@ async function takeBack(cdp: Cdp, touched: Touched, error: unknown): Promise<Not
     await click(cdp, await control(cdp, TEXTBOX, "text box"));
     await waitForGone(cdp, X_COMPOSER.replyPopover, soon());
   });
+  // Left open: its own close is unconfirmed, and a wrong press there could keep a description.
+  if (touched.editor) left.push("X's media editor");
   // So would X's GIF search, open over the composer, and X's audience card.
   await undo("X's GIF search", () => leaveGifSearch(cdp));
   await undo("an open audience card", async () => {
@@ -885,19 +936,23 @@ async function takeBack(cdp: Cdp, touched: Touched, error: unknown): Promise<Not
 }
 
 /**
- * Uses x.com's own composer as a user would: who can reply, the poll or the GIF, the text with
- * its bold and italic, the files, Post. The id comes from X's create response the capture sees.
- * Every step ends by `deadline`; the upload may take what is left. A failure before Post takes
- * back out what was put in.
+ * Uses x.com's own composer as a user would. The id is X's answer to the one create request that
+ * is this post (`creates`), never a late answer to an earlier one. Every step ends by `deadline`;
+ * a failure before Post takes back out what was put in.
  */
 export async function postThroughComposer(
   contents: Pick<Electron.WebContents, "loadURL">,
   cdp: Cdp,
   command: Extract<DesktopCommand, { type: "sessionPost" }>,
-  nextCreatedPost: () => Promise<string>,
+  creates: CreateRequests,
   deadline: number,
 ): Promise<string> {
   const step = (ms: number) => Math.min(Date.now() + ms, deadline);
+  // X's composer leaves by itself after a post (a thread's last one). Loaded before it has gone,
+  // X's navigation aborts the load or settles it early; typed then, a reply could land in Home's box.
+  const onComposer = async () => COMPOSER_ROUTE.test(await pathname(cdp).catch(() => ""));
+  const leaving = step(LEAVE_MS);
+  while (Date.now() < leaving && (await onComposer())) await sleep(POLL_MS);
   // Until the first keystroke a failure leaves nothing that could become a post.
   await until(
     contents.loadURL(
@@ -908,7 +963,19 @@ export async function postThroughComposer(
     deadline,
     "x.com's composer did not load",
   )
-    .then(() => waitForNode(cdp, TEXTBOX, step(COMPOSER_TIMEOUT_MS)))
+    // Settled early, the page may still be the last one, or swap documents under a lookup.
+    .then(async () => {
+      const by = step(COMPOSER_TIMEOUT_MS);
+      for (;;) {
+        const opened = await onComposer();
+        if (opened && (await query(cdp, TEXTBOX).catch(() => [])).length > 0) return;
+        if (Date.now() >= by)
+          throw opened
+            ? new Error(`composer element not ready: ${TEXTBOX}`)
+            : new NotAttempted("x.com did not open its composer; nothing was posted");
+        await sleep(POLL_MS);
+      }
+    })
     .catch((error: unknown) => {
       throw untouched(error);
     });
@@ -918,6 +985,7 @@ export async function postThroughComposer(
     poll: false,
     media: false,
     text: false,
+    editor: false,
   };
   const { replySettings, poll } = command;
   const reply =
@@ -946,9 +1014,8 @@ export async function postThroughComposer(
       );
       touched.media = true;
       await cdp("DOM.setFileInputFiles", { nodeId: input, files: command.mediaPaths });
+      await describeMedia(cdp, command.alts ?? [], deadline, (open) => (touched.editor = open));
     }
-    // Listening before Post; the button stays disabled while uploads run.
-    const created = nextCreatedPost();
     const post = 'button[data-testid="tweetButton"]';
     await waitForNode(cdp, post, deadline, enabled);
     // Checked again at the press: still closed, and X still names the user's setting.
@@ -958,13 +1025,30 @@ export async function postThroughComposer(
     if (reply !== null)
       await control(cdp, X_COMPOSER.replyButtonFor(reply.label), `"${reply.label}"`, deadline);
     // Found last: each lookup above drops the node ids Chromium handed out before it.
-    return { button: await waitForNode(cdp, post, deadline, enabled), created };
+    return waitForNode(cdp, post, deadline, enabled);
   };
-  const { button, created } = await ready().catch(async (error: unknown) => {
+  const button = await ready().catch(async (error: unknown) => {
     throw await takeBack(cdp, touched, error);
   });
-  await click(cdp, button);
-  return until(created, step(CREATED_TIMEOUT_MS), "x.com did not confirm the post");
+  // X's create requests from the press on; only the one that is this post counts.
+  const stop = creates.listen();
+  try {
+    await click(cdp, button);
+    const confirmBy = step(CREATED_TIMEOUT_MS);
+    const mine = postOf(command.text, command.replyToPostId);
+    for (;;) {
+      const outcome = creates.outcome(mine);
+      if (outcome === "uncertain")
+        throw new Error(
+          "x.com's answers could not be told apart as this post's; it may have gone through",
+        );
+      if (outcome !== null) return outcome.postId;
+      if (Date.now() >= confirmBy) throw new Error("x.com did not confirm the post");
+      await sleep(POLL_MS);
+    }
+  } finally {
+    stop();
+  }
 }
 
 /**
@@ -1118,12 +1202,30 @@ const asSent = (text: string) =>
 const field = (value: unknown, key: string) =>
   typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
 
+/** Whether a create request's variables carry `text` whole, as X's composer sends it. */
+const sends = (variables: object, text: string) => {
+  const typed = field(variables, "tweet_text");
+  return typeof typed === "string" && asSent(typed) === asSent(text);
+};
+/** The id a create request names under `key`, as X sends it absent or null when there is none. */
+const named = (variables: object, key: "edit_options" | "reply") =>
+  field(field(variables, key), key === "reply" ? "in_reply_to_tweet_id" : "previous_tweet_id") ??
+  undefined;
+/** The create request of an edit of `previous` to `text`. */
+export const editOf = (previous: string, text: string) => (variables: object) =>
+  named(variables, "edit_options") === previous && sends(variables, text);
+/** The create request of a new post of `text`, a reply to `replyTo` or to nothing. */
+export const postOf = (text: string, replyTo: string | undefined) => (variables: object) =>
+  named(variables, "edit_options") === undefined &&
+  named(variables, "reply") === replyTo &&
+  sends(variables, text);
+
 /**
- * X's create requests (CreateTweet, CreateNoteTweet) and their answers while an edit listens, by
- * DevTools request id: each request's body as it is read (null when the capture could not) and
- * X's answer to it.
+ * X's create requests (CreateTweet, CreateNoteTweet) and their answers while a post or an edit
+ * listens, by DevTools request id: each request's body as it is read (null when the capture could
+ * not) and X's answer to it.
  */
-export function editCreates() {
+export function createRequests() {
   let open: Map<string, { body?: string | null; postId?: string }> | null = null;
   return {
     /** Listens from now; the function it answers stops and forgets. */
@@ -1148,11 +1250,13 @@ export function editCreates() {
       if (entry !== undefined) entry.postId = postId;
     },
     /**
-     * The edit's new id once X answered the one request that is this edit: its edit target is
-     * `previous` and its whole text `text`. Uncertain when a body could not be read or two requests
-     * are this edit; null while a body is read or X has not answered.
+     * The new id once X answered the one request since `listen` that `isMine` (`editOf`,
+     * `postOf`). Uncertain when a body could not be read or two requests are mine; null while a
+     * body is read or X has not answered.
      */
-    outcome: (previous: string, text: string): { readonly postId: string } | "uncertain" | null => {
+    outcome: (
+      isMine: (variables: object) => boolean,
+    ): { readonly postId: string } | "uncertain" | null => {
       let mine = 0;
       let postId: string | undefined;
       for (const entry of open?.values() ?? []) {
@@ -1164,12 +1268,7 @@ export function editCreates() {
           variables = undefined;
         }
         if (typeof variables !== "object" || variables === null) return "uncertain";
-        const typed = field(variables, "tweet_text");
-        if (
-          field(field(variables, "edit_options"), "previous_tweet_id") === previous &&
-          typeof typed === "string" &&
-          asSent(typed) === asSent(text)
-        ) {
+        if (isMine(variables)) {
           mine++;
           postId = entry.postId;
         }
@@ -1179,7 +1278,7 @@ export function editCreates() {
     },
   };
 }
-type EditCreates = ReturnType<typeof editCreates>;
+type CreateRequests = ReturnType<typeof createRequests>;
 
 /**
  * Edits the user's own post as they would: X's "..." on its page, the Edit post row of the menu
@@ -1191,7 +1290,7 @@ export async function editThroughComposer(
   contents: Pick<Electron.WebContents, "loadURL">,
   raw: Cdp,
   command: Extract<DesktopCommand, { type: "sessionEditPost" }>,
-  creates: EditCreates,
+  creates: CreateRequests,
   deadline: number,
   allowed: () => Promise<boolean>,
 ): Promise<string> {
@@ -1296,7 +1395,7 @@ export async function editThroughComposer(
     const confirmBy = step(CREATED_TIMEOUT_MS);
     let confirmed = false;
     for (;;) {
-      const outcome = creates.outcome(id, command.text);
+      const outcome = creates.outcome(editOf(id, command.text));
       if (outcome === "uncertain")
         throw new Error(
           "x.com's answers could not be told apart as this edit's; it may have gone through",

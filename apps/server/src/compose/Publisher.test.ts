@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  ARTICLE_MEDIA_BLOCKED,
   type DesktopCommand,
   DesktopUnavailableError,
   type DraftPatch,
@@ -513,7 +514,17 @@ describe("Publisher", () => {
           (yield* publisher.post(divided.id, { ...postNow, clicked: true, sessionOnly: true }))
             .error,
         ).toContain("Insert menu");
-        expect(desktopCalls).toEqual([]);
+        // Images and GIFs go out from neither lane: X's paste drops them, the API uploads none.
+        const gif = yield* drafts.create({
+          kind: "article",
+          title: "T",
+          body: "a\n\n![](https://media.giphy.com/a.gif)",
+        });
+        expect((yield* publisher.post(gif.id, scheduled)).error).toContain(ARTICLE_MEDIA_BLOCKED);
+        expect((yield* publisher.post(gif.id, { ...postNow, clicked: true })).error).toContain(
+          ARTICLE_MEDIA_BLOCKED,
+        );
+        expect([desktopCalls, article.calls]).toEqual([[], 0]);
         // X's publish endpoint takes no reply setting.
         const replies = yield* drafts.create({
           kind: "article",
@@ -575,6 +586,14 @@ describe("Publisher", () => {
         yield* publisher.post(scheduled.id, { purpose: "plan.scheduler", retry: false });
         expect(calls.map((c) => c.text)).toEqual(["later"]);
 
+        // The CLI's or an agent's Post now is no click in the app: the API, never the session.
+        const scripted = yield* drafts.create({ blocks: [{ text: "from a script" }] });
+        yield* publisher
+          .post(scripted.id, { ...postNow, clicked: true })
+          .pipe(Effect.provideService(SessionPosting.Unattended, true));
+        expect(calls.map((c) => c.text)).toEqual(["later", "from a script"]);
+        expect(desktopCalls).toHaveLength(2);
+
         // X's own composer sets a poll and who can reply as part of the click, so both stay free.
         const poll = yield* drafts.create({
           blocks: [{ text: "which?" }],
@@ -598,7 +617,7 @@ describe("Publisher", () => {
           poll: { options: ["a", "b"], durationMinutes: 60 },
         });
         yield* publisher.post(later.id, { purpose: "plan.scheduler", retry: false });
-        expect(calls.map((c) => c.text)).toEqual(["later", "vote later"]);
+        expect(calls.map((c) => c.text)).toEqual(["later", "from a script", "vote later"]);
         expect(desktopCalls).toHaveLength(1);
       }).pipe(Effect.provide(layerTest)),
   );
@@ -677,20 +696,26 @@ describe("Publisher", () => {
         expect(calls).toEqual([]);
         expect(on.postIds).toEqual(["10", "20"]);
 
-        // A post may be only its image, and X's composer limits who replies to it.
+        // A post may be only its images, each with its alt text for X's composer, and X's composer
+        // limits who replies to it.
         const photo = yield* drafts.create({ blocks: [{ text: "" }], replySettings: "verified" });
-        yield* drafts.mediaInsert(photo.id, {
-          id: "p",
-          blockIndex: 0,
-          path: "/m/p.png",
-          kind: "image",
-          alt: "",
-        });
+        for (const [id, alt] of [
+          ["p", "A cat asleep on a desk"],
+          ["q", ""],
+        ] as const)
+          yield* drafts.mediaInsert(photo.id, {
+            id,
+            blockIndex: 0,
+            path: `/m/${id}.png`,
+            kind: "image",
+            alt,
+          });
         expect((yield* publisher.post(photo.id, click)).status).toBe("posted");
         expect(desktopCalls.at(-1)).toEqual({
           type: "sessionPost",
           text: "",
-          mediaPaths: ["/m/p.png"],
+          mediaPaths: ["/m/p.png", "/m/q.png"],
+          alts: ["A cat asleep on a desk", ""],
           replySettings: "verified",
         });
       }).pipe(Effect.provide(layerTest)),
