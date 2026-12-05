@@ -569,6 +569,17 @@ function runs<A>(items: ReadonlyArray<A>, key: (a: A) => string | null) {
 }
 
 function trendItem(t: EngineTrend): Json {
+  if (t.kind === "event") {
+    const eventId = new URL(t.url).pathname.split("/")[3];
+    return {
+      itemType: "TimelineEventSummary",
+      __typename: "TimelineEventSummary",
+      event: { rest_id: eventId },
+      title: t.name,
+      supporting_text: t.context,
+      url: { url: `twitter://events/timeline/${eventId}`, urlType: "DeepLink" },
+    };
+  }
   return {
     itemType: "TimelineTrend",
     __typename: "TimelineTrend",

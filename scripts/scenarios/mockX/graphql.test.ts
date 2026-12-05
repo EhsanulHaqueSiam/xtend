@@ -28,6 +28,7 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
   ["/i/bookmarks/800000000001"],
   ["/i/bookmarks/800000000002"],
   ["/explore"],
+  ["/explore/tabs/trending"],
   ["/you/lists"],
   ["/i/lists/600000000001"],
   ["/i/connect_people"],

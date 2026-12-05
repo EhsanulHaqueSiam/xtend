@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
+import { EXPLORE_EVENT } from "../../../apps/web/src/components/xnative/engineFixtures.ts";
 import { inspirationTimelineId, radarRange } from "../mockX/state.ts";
 import { type Engine, startEngine } from "./harness.ts";
 
@@ -442,6 +443,10 @@ test("A news row in Explore opens X's story natively, its Latest tab is X's own 
   await e.app.getByRole("tab", { name: "Latest", exact: true }).click();
   await expect.poll(enginePath).toBe(`/i/trending/${id}?timeline=story-latest`);
   await expect.poll(nativeIds).toEqual(posts("story-latest"));
+  await e.app.getByRole("link", { name: "Open on X", exact: true }).click();
+  await expect.poll(pane).toBe("panel");
+  await expect.poll(enginePath).toBe(`/i/trending/${id}?timeline=story-latest`);
+  await e.app.getByRole("button", { name: "Close X panel" }).click();
 
   // The league page: each tab is X's own page, its answer drawn as X's page has it.
   const standings = e.mock.state.batchFor("NBAStandings", {})!.standings!;
@@ -458,6 +463,26 @@ test("A news row in Explore opens X's story natively, its Latest tab is X's own 
   await expect
     .poll(() => e.app.locator('main [data-x="leaders"]').innerText())
     .toContain(leader.name);
+});
+
+test("Explore opens X's event pages and Global Trending beside it, then returns to its tab", async () => {
+  await go("/explore");
+  await e.app.getByRole("link", { name: new RegExp(EXPLORE_EVENT.name) }).click();
+  await expect.poll(pane).toBe("panel");
+  await expect.poll(enginePath).toBe(new URL(EXPLORE_EVENT.url).pathname);
+  await expect
+    .poll(() => e.engine<string>('document.querySelector("main h1")?.textContent'))
+    .toBe(EXPLORE_EVENT.name);
+  await e.app.getByRole("button", { name: "Close X panel" }).click();
+  await expect.poll(enginePath).toBe("/explore");
+
+  await e.app.getByRole("tab", { name: "Trending", exact: true }).click();
+  await expect.poll(enginePath).toBe("/explore/tabs/trending");
+  await e.app.getByRole("link", { name: "Global Trending", exact: true }).click();
+  await expect.poll(pane).toBe("panel");
+  await expect.poll(enginePath).toBe("/i/jf/global-trending/home");
+  await e.app.getByRole("button", { name: "Close X panel" }).click();
+  await expect.poll(enginePath).toBe("/explore/tabs/trending");
 });
 
 test("A profile renders X's header and posts; its ... rows come from X, its bell is X's, and About opens X's page", async () => {

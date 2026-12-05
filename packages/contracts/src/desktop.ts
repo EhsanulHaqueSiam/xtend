@@ -435,8 +435,10 @@ export interface EngineUser {
   readonly offersSubscriptions?: boolean;
 }
 
-/** A trend on Explore; `url` is the x.com page it opens (a search, or X's trend page). */
+/** A row on Explore; `url` is the x.com page it opens. */
 export interface EngineTrend {
+  /** X's event row (TimelineEventSummary): it opens X's event page and has no "..." menu. */
+  readonly kind?: "event";
   readonly name: string;
   /** "Trending in Bangladesh", "18 hours ago · News · 24K posts". */
   readonly context: string | null;

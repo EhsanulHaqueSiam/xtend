@@ -319,10 +319,15 @@ export function scrub(batches: ReadonlyArray<EngineBatch>): ReadonlyArray<Engine
   });
   const trend = (t: EngineTrend, n: number): EngineTrend => {
     const shownName = text(t.name);
+    const eventId = t.kind === "event" ? /\/i\/events\/(\d+)/.exec(t.url)?.[1] : undefined;
     return {
+      ...(eventId === undefined ? {} : { kind: "event" }),
       name: shownName,
       context: t.context === null ? null : text(t.context),
-      url: `https://x.com/search?q=${encodeURIComponent(shownName)}`,
+      url:
+        eventId === undefined
+          ? `https://x.com/search?q=${encodeURIComponent(shownName)}`
+          : `https://x.com/i/events/${id(eventId)}`,
       images: t.images.map((_, i) => placeholder(`trend-${n}-${i}`, 120, 120)),
       group: t.group,
     };
@@ -431,6 +436,14 @@ export const GONE_SPACE = "900000700007";
 export const ENDED_BROADCAST = "900000800001";
 /** The made-up news story the first Today's News row opens. */
 const STORY_ID = "900000600001";
+export const EXPLORE_EVENT = {
+  kind: "event",
+  name: "The night sky this week",
+  context: "Science",
+  url: "https://x.com/i/events/900000600002",
+  images: [],
+  group: null,
+} satisfies EngineTrend;
 /** One team's made-up standing, the rest of X's columns filled in from its record. */
 const standing = (
   n: string,
@@ -1062,6 +1075,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
       images: [],
       group: null,
     },
+    EXPLORE_EVENT,
   ];
   // Then Who to follow, and Posts For You: the start of the feed X pages in as it scrolls.
   const recommended = [forYou[1]!, following[0]!, following[1]!, forYou[3]!];
@@ -1073,7 +1087,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
     meta: meta(
       "explore",
       "Explore: For you with Today's News, trends, Who to follow and Posts For You",
-      ["/explore"],
+      ["/explore", "/explore?tab=explore-trending"],
     ),
     batches: [
       batch("ExplorePage", "explore-for-you", recommended, {
@@ -1083,6 +1097,18 @@ export function synth(): Readonly<Record<string, Fixture>> {
         people: whoToFollow.userIds,
         order: [...exploreModules.map((m) => m.id), ...recommended.map((p) => p.postId)],
         modules: exploreModules,
+      }),
+      batch("GenericTimelineById", "explore-trending", [], {
+        trends: Array.from({ length: 30 }, (_, index) => {
+          const name = `#${index + 1}: ${recommended[index % recommended.length]!.text.split(" ").slice(0, 4).join(" ")}`;
+          return {
+            name,
+            context: "Trending",
+            url: `https://x.com/search?q=${encodeURIComponent(name)}`,
+            images: [],
+            group: null,
+          };
+        }),
       }),
     ],
   };
