@@ -75,16 +75,23 @@ export const startEngine = (mockOptions?: Parameters<typeof startMockX>[0]) =>
     app.setDefaultTimeout(10_000);
     await app.waitForURL((u) => u.origin === service.url);
 
-    /** Runs `code` (an expression) in X's page in the webview; undefined while there is none. */
+    /**
+     * Runs `code` (an expression) in X's page in the webview; undefined while there is none. A
+     * script cut off by X's page loading anew, or run before mock X's helpers exist on it, runs once
+     * more after the load: a script that throws on a loaded page still fails.
+     */
     const engine = <A = unknown>(code: string): Promise<A | undefined> =>
-      electron.evaluate(
-        ({ webContents }, script) =>
-          webContents
-            .getAllWebContents()
-            .find((c) => c.getType() === "webview" && !c.isDestroyed())
-            ?.executeJavaScript(script),
-        code,
-      ) as Promise<A | undefined>;
+      electron.evaluate(({ webContents }, script) => {
+        const view = webContents
+          .getAllWebContents()
+          .find((c) => c.getType() === "webview" && !c.isDestroyed());
+        if (view === undefined) return undefined;
+        return view.executeJavaScript(script).catch(async (cause: unknown) => {
+          if (!view.isLoading()) throw cause;
+          await new Promise<void>((loaded) => view.once("did-stop-loading", () => loaded()));
+          return view.executeJavaScript(script);
+        });
+      }, code) as Promise<A | undefined>;
 
     return { app, electron, engine, mock, service };
   });

@@ -29,7 +29,7 @@ const BODY = [
 describe("article body", () => {
   it("reads and writes every block X's editor makes, back to the same blocks", () => {
     const blocks = parseArticle(
-      `${BODY}\n\n---\n\n\`\`\`ts\nconst a = 1;\n\`\`\`\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n$$\nx^2\n$$\n\nhttps://x.com/jon/status/123`,
+      `${BODY}\n\n---\n\n\`\`\`ts\nconst a = 1;\n\`\`\`\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n$$\nx^2\n$$\n\nhttps://x.com/jon/status/123\n\n![A [big] chart](media:2)\n\n![](https://media.giphy.com/a.gif)\n\n<https://e.com/a>\n\n\\![not](media:1)`,
     );
     expect(blocks.map((b) => b.kind)).toEqual([
       "heading",
@@ -45,8 +45,18 @@ describe("article body", () => {
       "markdown",
       "latex",
       "post",
+      "media",
+      "gif",
+      "link",
+      "body",
     ]);
     expect(blocks[7]).toEqual({ kind: "body", text: "# not a heading" });
+    expect(blocks.slice(13)).toEqual([
+      { kind: "media", set: 2, caption: "A [big] chart" },
+      { kind: "gif", url: "https://media.giphy.com/a.gif", caption: "" },
+      { kind: "link", url: "https://e.com/a" },
+      { kind: "body", text: "![not](media:1)" },
+    ]);
     expect(parseArticle(serializeArticle(blocks))).toEqual(blocks);
   });
 
@@ -108,6 +118,29 @@ describe("article body", () => {
       ["markdown", { markdown: "```py\nx\n```" }],
       ["post", { post_id: "123" }],
     ]);
+  });
+
+  it("sends a link preview as its link: a linked line to X's API and X's paste", () => {
+    expect(toContentState("<https://e.com/a>")).toEqual({
+      blocks: [
+        {
+          text: "https://e.com/a",
+          type: "unstyled",
+          inline_style_ranges: [],
+          entity_ranges: [{ key: 0, offset: 0, length: 15 }],
+        },
+      ],
+      entities: [
+        {
+          key: "0",
+          value: { type: "link", mutability: "mutable", data: { url: "https://e.com/a" } },
+        },
+      ],
+    });
+    expect(toPasteHtml("a\n\n<https://e.com/?q=1&b=2>")).toBe(
+      '<p>a</p><p><a href="https://e.com/?q=1&amp;b=2">https://e.com/?q=1&amp;b=2</a></p>',
+    );
+    expect(toPasteHtml("a\n\n![](media:1)")).toBeNull();
   });
 
   it("pastes text blocks as the HTML X's editor keeps, and refuses atomic ones", () => {

@@ -59,6 +59,14 @@ export function useSessionLane(): boolean {
   );
 }
 
+/** Whether videos and GIFs in Xtend's X lists play on their own; on until settings say otherwise. */
+export function useVideoAutoplay(): boolean {
+  return AsyncResult.getOrElse(
+    AsyncResult.map(useAtomValue(settingsAtom), (s) => s.videoAutoplay),
+    () => true,
+  );
+}
+
 /** The account's post limit: X's own word from the engine, else what the desktop last stored. */
 export function usePostLimit(): number {
   const fromX = useAtomValue(longPostsAtom);

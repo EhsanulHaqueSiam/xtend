@@ -276,13 +276,44 @@ function RichText({
 const field =
   "w-full resize-none rounded-xl border border-white/[0.12] bg-white/[0.04] p-3 font-mono text-[14px] leading-6 outline-hidden field-sizing-content focus:border-[#1d9bf0]";
 
+/** One file of a media set, as the editor can show it: `src` only for a file picked this session. */
+export interface MediaFile {
+  readonly id: string;
+  readonly kind: "image" | "video";
+  readonly name: string;
+  readonly src: string | null;
+}
+
+const LINK_URL = /^https?:\/\/[^\s.]+\.[^\s>]+$/;
+
+/** X's caption under a media block or GIF. */
+function Caption({
+  value,
+  onChange,
+}: {
+  readonly value: string;
+  readonly onChange: (v: string) => void;
+}) {
+  return (
+    <input
+      aria-label="Caption"
+      placeholder="Provide a caption (optional)"
+      className="h-7 bg-transparent text-[13px] text-[#71767b] outline-hidden placeholder:text-[#71767b] focus:text-foreground"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
 /** An atomic block of X's Insert menu: its source in a box, with X's "Delete block". */
 function Atomic({
   block,
+  mediaOf,
   onChange,
   onRemove,
 }: {
   readonly block: Exclude<ArticleBlock, TextBlock>;
+  readonly mediaOf: (set: number) => ReadonlyArray<MediaFile>;
   readonly onChange: (block: Exclude<ArticleBlock, TextBlock>) => void;
   readonly onRemove: () => void;
 }) {
@@ -303,6 +334,78 @@ function Atomic({
         {remove}
       </div>
     );
+  if (block.kind === "media" || block.kind === "gif") {
+    const files: ReadonlyArray<MediaFile> =
+      block.kind === "gif"
+        ? [{ id: block.url, kind: "image", name: "GIF", src: block.url }]
+        : mediaOf(block.set);
+    return (
+      <figure className="flex flex-col gap-1" data-kind={block.kind}>
+        <div
+          className={cn(
+            "relative grid gap-0.5 overflow-hidden rounded-2xl border border-white/[0.12] bg-white/[0.04]",
+            files.length > 1 && "grid-cols-2",
+          )}
+        >
+          {files.map((f) =>
+            f.src === null ? (
+              <p
+                key={f.id}
+                className="grid h-24 place-items-center px-3 font-mono text-[13px] text-[#71767b]"
+              >
+                {f.name}
+              </p>
+            ) : f.kind === "video" ? (
+              <video key={f.id} src={f.src} controls className="size-full object-cover" />
+            ) : (
+              <img key={f.id} src={f.src} alt="" className="size-full object-cover" />
+            ),
+          )}
+          {files.length === 0 ? (
+            <p className="grid h-24 place-items-center text-[13px] text-[#71767b]">
+              This media is no longer on the draft
+            </p>
+          ) : null}
+          {block.kind === "gif" ? (
+            <span className="absolute bottom-2 left-2 rounded bg-black/75 px-1 text-[13px] font-bold">
+              GIF
+            </span>
+          ) : null}
+          <span className="absolute top-2 right-2 rounded-full bg-black/60">{remove}</span>
+        </div>
+        <Caption value={block.caption} onChange={(caption) => onChange({ ...block, caption })} />
+      </figure>
+    );
+  }
+  if (block.kind === "link") {
+    const url = block.url.trim();
+    return (
+      <div className="flex flex-col gap-1.5" data-kind="link">
+        <div className="flex items-center gap-2">
+          <input
+            aria-label="Link to preview"
+            placeholder="Paste a link"
+            className="h-10 flex-1 rounded-xl border border-white/[0.12] bg-transparent px-3 text-[15px] outline-hidden focus:border-[#1d9bf0]"
+            value={block.url}
+            onChange={(e) => onChange({ kind: "link", url: e.target.value })}
+          />
+          {remove}
+        </div>
+        {url === "" ? null : LINK_URL.test(url) && URL.canParse(url) ? (
+          // shortcut: the card shows the link's site and address, not its page's title or image; fetch those once a lane can.
+          <div
+            aria-label="Link preview"
+            className="flex flex-col overflow-hidden rounded-2xl border border-white/[0.12] px-3 py-2"
+          >
+            <span className="text-[13px] text-[#71767b]">{new URL(url).hostname}</span>
+            <span className="truncate text-[15px]">{url}</span>
+          </div>
+        ) : (
+          <p className="text-[13px] text-error-foreground">Invalid link</p>
+        )}
+      </div>
+    );
+  }
   if (block.kind === "post") {
     const bad = block.url.trim() !== "" && embeddedPostId(block.url) === null;
     return (
@@ -363,10 +466,12 @@ export function ArticleBlocks({
   focus,
   onFocused,
   handlersFor,
+  mediaOf,
   onAtomic,
   onRemove,
 }: {
   readonly blocks: ReadonlyArray<ArticleBlock>;
+  readonly mediaOf: (set: number) => ReadonlyArray<MediaFile>;
   readonly focus: { readonly index: number; readonly at: number } | null;
   readonly onFocused: () => void;
   readonly handlersFor: (index: number) => TextHandlers;
@@ -398,6 +503,7 @@ export function ArticleBlocks({
             // oxlint-disable-next-line react/no-array-index-key -- as above.
             key={i}
             block={b}
+            mediaOf={mediaOf}
             onChange={(next) => onAtomic(i, next)}
             onRemove={() => onRemove(i)}
           />

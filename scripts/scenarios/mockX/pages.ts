@@ -13,7 +13,7 @@ import type {
 
 import { articlesPage } from "./articles.ts";
 import { chatPage } from "./chat.ts";
-import { grokHistoryPage, grokPage } from "./grok.ts";
+import { grokHistoryPage, grokLegacyPage, grokPage } from "./grok.ts";
 import { settingsPage } from "./settings.ts";
 import {
   type GraphqlRequest,
@@ -51,12 +51,18 @@ const shortDate = (iso: string) =>
 /** A row of tabs as X draws them: links, or Home's buttons that switch its timeline. */
 const tabs = (
   label: string,
-  items: ReadonlyArray<{ label: string; href?: string; tab?: string; on: boolean }>,
+  items: ReadonlyArray<{
+    label: string;
+    href?: string;
+    tab?: string;
+    on: boolean;
+    menu?: string | undefined;
+  }>,
 ) =>
   `<nav role="tablist" aria-label="${esc(label)}" class="tabs">${items
     .map(
       (t) =>
-        `<${t.href === undefined ? "div" : `a href="${esc(t.href)}"`} role="tab" aria-selected="${t.on}" ${t.tab === undefined ? "" : `data-home-tab="${esc(t.tab)}"`} tabindex="0"><span>${esc(t.label)}</span></${t.href === undefined ? "div" : "a"}>`,
+        `<${t.href === undefined ? "div" : `a href="${esc(t.href)}"`} role="tab" aria-selected="${t.on}" ${t.tab === undefined ? "" : `data-home-tab="${esc(t.tab)}"`} tabindex="0"><span>${esc(t.label)}</span>${t.menu ?? ""}</${t.href === undefined ? "div" : "a"}>`,
     )
     .join("")}</nav>`;
 
@@ -223,6 +229,15 @@ const COMMUNITY_TABS = [
  * A page's list body: its posts in X's order, with what the capture lists around them, or the
  * tiles of X's GIF search.
  */
+/** X's buttons under a thread's replies, each a cell of its own as X draws its cursors. */
+const replyButtons = (b: EngineBatch | null) =>
+  (b?.replyMore ?? [])
+    .map(
+      (m) =>
+        `<div data-testid="cellInnerDiv"><div role="button" tabindex="0" data-mock-show-replies="${esc(m.cursor)}"><span>${esc(m.label)}</span></div></div>`,
+    )
+    .join("");
+
 export const postsOf = (b: EngineBatch | null, state: MockState) =>
   b === null
     ? ""
@@ -246,13 +261,16 @@ const gifTile = (g: EngineGif) =>
 const editor = (state: MockState, placeholder: string, text = "") =>
   `<div data-testid="tweetTextarea_0RichTextInputContainer" style="${state.formats ? "min-height: 24px" : "max-height: 720px; overflow-y: auto"}"><div data-testid="tweetTextarea_0" contenteditable="true" role="textbox" aria-label="Post text" data-placeholder="${placeholder}">${esc(text)}</div></div>`;
 
-/** X's composer toolbar: its GIF button opens X's GIF search, then `post` (Post or Reply). */
+/**
+ * X's composer toolbar: its file input (client.ts draws each file in the composer's attachments),
+ * its GIF button that opens X's GIF search, then `post` (Post or Reply).
+ */
 // X's audience button ("Everyone"), as live only on /compose/post, never Home's composer; kept out
 // of the flow so the page keeps its height.
 const AUDIENCE =
   '<button aria-label="Choose audience" style="position: absolute; top: 0; right: 0"><span>Everyone</span></button>';
 const toolBar = (post: string, audience = false) =>
-  `<div data-testid="toolBar" style="position: relative">${audience ? AUDIENCE : ""}<button data-testid="gifSearchButton" aria-label="Add a GIF">GIF</button>${post}</div>`;
+  `<div data-testid="toolBar" style="position: relative">${audience ? AUDIENCE : ""}<input type="file" data-testid="fileInput" multiple accept="image/*,video/*" hidden><button data-testid="gifSearchButton" aria-label="Add a GIF">GIF</button>${post}</div>`;
 /** X's Who to follow among a timeline's posts: header, people with Follow, Show more. */
 const whoToFollow = (m: EngineModule, b: EngineBatch) =>
   `<aside aria-label="${esc(m.title)}"><h2>${esc(m.title)}</h2>${m.userIds
@@ -500,6 +518,9 @@ export function route(
   const lower = first.toLowerCase();
 
   if (lower === "i" && second === "radar" && fourth === undefined) return radarPage(state, third);
+  // X's reply intent (the desktop's way into a reply) opens the composer on the post it names.
+  if (lower === "intent" && second === "post")
+    return { title: "X", requests: [], redirect: `/compose/post${url.search}`, render: () => "" };
   // X's Spaces (bundle.AudioSpacePeek, AudioSpaceStart): /i/spaces/<id> opens its peek.
   if (lower === "i" && second === "spaces" && third !== undefined) {
     if (third === "start")
@@ -516,6 +537,21 @@ export function route(
   if (lower === "i" && second === "grok" && third === "history") {
     const page = grokHistoryPage(state.grok);
     return { title: page.title, requests: [], render: () => page.html };
+  }
+  // X's Imagine (bundle.Imagine), a route X opens as a dialog; its source rides in X's route state.
+  if (lower === "i" && second === "imagine" && third === undefined)
+    return {
+      title: "Imagine / X",
+      requests: [],
+      render: () => routeDialog("Imagine", state.imagine.page(q.get("source")), state.compact),
+    };
+  if (lower === "i" && second === "grok" && third === undefined && state.grok.legacy) {
+    const page = grokLegacyPage(state.grok, q.get("conversation"));
+    return {
+      title: page.title,
+      requests: [{ op: "GrokHistory", variables: {} }],
+      render: () => page.html,
+    };
   }
   if (lower === "i" && second === "grok" && (third === undefined || third === "c")) {
     const page = grokPage(state.grok, url.pathname, q.get("conversation"));
@@ -535,12 +571,16 @@ export function route(
     return { title: page.title, requests: [], render: () => page.html };
   }
   if (url.pathname === "/home") {
+    // Following's sort rides on its tab (client.ts): X keeps it, Recent until the user picks.
+    const popular = homeTab === "following:popular";
+    const open = popular ? "following" : homeTab;
     const feed =
-      homeTab === "following"
+      open === "following"
         ? r("HomeLatestTimeline", {
             count: 20,
             includePromotedContent: true,
             latestControlAvailable: true,
+            enableRanking: popular,
           })
         : homeTab.startsWith("tag:")
           ? r("HomeTimeline", { count: 20, tag: homeTab.slice(4) })
@@ -571,7 +611,15 @@ export function route(
       render: ([, b]) =>
         `${tabs(
           "Home timeline",
-          all.map((t) => ({ ...t, on: t.tab === homeTab })),
+          all.map((t) => ({
+            ...t,
+            on: t.tab === open,
+            // X's arrow after the open Following tab's name opens its sort menu.
+            menu:
+              t.tab === open && open === "following"
+                ? `<button aria-haspopup="menu" aria-expanded="false" aria-label="Sort Following" data-menu="following"></button>`
+                : undefined,
+          })),
         )}
         <div class="composer">${editor(state, "What's happening?")}${toolBar('<button data-testid="tweetButtonInline" disabled>Post</button>')}</div>
         <section data-list>${postsOf(b ?? null, state)}</section>`,
@@ -696,7 +744,7 @@ export function route(
       ],
       paged: tab.id === "for_you" ? 0 : undefined,
       render: ([b]) =>
-        `<div class="bar"><input aria-label="Search query" placeholder="Search"><a href="/settings/explore" aria-label="Settings">⚙</a></div>${tabs(
+        `<div class="bar"><input data-testid="SearchBox_Search_Input" aria-label="Search query" placeholder="Search"><a href="/settings/explore" aria-label="Settings">⚙</a></div>${tabs(
           "Explore",
           state.exploreTabs.map((t) => ({
             label: t.label,
@@ -733,7 +781,7 @@ export function route(
             href: `/search?q=${encodeURIComponent(query)}&src=typed_query${t.f === null ? "" : `&f=${t.f}`}`,
             on: t.product === tab.product,
           })),
-        )}<section data-list>${tab.product === "People" ? peopleOf(b ?? null) : postsOf(b ?? null, state)}</section>`,
+        )}<section data-list>${tab.product === "People" ? peopleOf(b ?? null) : tab.product === "Lists" ? (b?.lists ?? []).map(listRow).join("") : postsOf(b ?? null, state)}</section>`,
     };
   }
   if (lower === "i" && second === "connect_people") {
@@ -1650,7 +1698,7 @@ export function route(
       render: () =>
         routeDialog(
           "Edit profile",
-          `<button data-testid="Profile_Save_Button">Save</button><button aria-label="Add banner photo" data-pick="banner">📷</button><button aria-label="Add avatar photo" data-pick="avatar">📷</button>${field("Name", "displayName", u.name)}<label>Bio <textarea name="description">${esc(u.bio)}</textarea></label>${field("Location", "location", u.location ?? "")}${field("Website", "url", u.website?.url ?? "")}`,
+          `<button data-testid="Profile_Save_Button">Save</button><button aria-label="Add banner photo" data-pick="banner">📷</button><button aria-label="Add avatar photo" data-pick="avatar">📷</button><button aria-label="Edit with Imagine" data-mock-imagine="edit" data-photo="${esc(u.avatarUrl ?? "")}">✦</button>${state.imagine.picked === null ? "" : `<span hidden data-imagine-picked="${state.imagine.picked}"></span>`}${field("Name", "displayName", u.name)}<label>Bio <textarea name="description">${esc(u.bio)}</textarea></label>${field("Location", "location", u.location ?? "")}${field("Website", "url", u.website?.url ?? "")}`,
         ),
     };
   }
@@ -1665,7 +1713,7 @@ export function route(
         routeDialog(
           "",
           editing === undefined
-            ? `${editor(state, "What's happening?")}${toolBar('<button data-testid="tweetButton">Post</button>', true)}`
+            ? `${editor(state, "What's happening?")}<div data-testid="attachments"></div>${toolBar('<button data-testid="tweetButton">Post</button>', true)}`
             : `${editor(state, "What's happening?", editing.text)}${toolBar(`<button data-testid="tweetButton" data-edit="${editing.postId}">Update</button>`)}`,
         ),
     };
@@ -1749,6 +1797,15 @@ export function route(
               .join("")}</div>`,
         };
       }
+      if (fourth === "hidden")
+        return {
+          title: "Hidden replies / X",
+          requests: [
+            r("ModeratedTimeline", { rootTweetId: id, count: 20, includePromotedContent: false }),
+          ],
+          render: ([b]) =>
+            `${header("Hidden replies")}<section data-list>${postsOf(b ?? null, state)}</section>`,
+        };
       if (fourth === "quotes" || fourth === "retweets" || fourth === "likes") {
         const tab = fourth;
         return {
@@ -1799,8 +1856,11 @@ export function route(
             )
             .join(
               "",
-            )}</section><div data-testid="inline_reply_offscreen">${editor(state, "Post your reply")}<button data-testid="tweetButtonInline" disabled>Reply</button></div>`;
+            )}${replyButtons(b)}</section><div data-testid="inline_reply_offscreen">${editor(state, "Post your reply")}<button data-testid="tweetButtonInline" disabled>Reply</button></div>`;
         },
+        // No scroll paging: X's buttons fetch a thread's next replies (`data-mock-show-replies`).
+        paged: 0,
+        more: (b) => postsOf(b, state) + replyButtons(b),
       };
     }
     if (second === "communities") {

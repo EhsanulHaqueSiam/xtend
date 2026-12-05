@@ -30,6 +30,7 @@ const settings = {
   poolSharing: true,
   longPosts: null,
   hidePromoted: false,
+  videoAutoplay: true,
   voiceNotes: "",
   keywords: [],
   timeZone: "UTC",

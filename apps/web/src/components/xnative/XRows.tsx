@@ -2,12 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { EngineModule, EngineUser } from "@xtend/contracts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Virtuoso } from "react-virtuoso";
+import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 
 import { isElectron } from "../../env";
 import { engineAtom } from "../../state/engine";
 import { xScrollMore } from "../../state/x";
 import { Empty } from "../ui/layout";
+import { useForgetPlace, useKeepPlace } from "./keepPlace";
 import { useXScrollParent } from "./XColumn";
 import { FollowButton, SubscribeButton } from "./FollowButton";
 import { Affiliate, Avatar, Verified } from "./XPostView";
@@ -38,6 +39,7 @@ export function useMore(
   single = false,
 ) {
   const id = `${key}\n${length}`;
+  const limited = useAtomValue(engineAtom).rateLimitedUntil;
   const asked = useRef("");
   // The list as it was when the ask in flight went out; a page from X since ends it.
   const loading = useRef<string | null>(null);
@@ -54,6 +56,8 @@ export function useMore(
   const trailing = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ask = (atEnd = false) => {
     if (scroller === null || (single && loading.current === id)) return;
+    // X answers nothing but 429 until its limit lifts: asking sooner only extends it.
+    if (limited !== null && Date.parse(limited) > Date.now()) return;
     if (
       !atEnd &&
       (asked.current === id ||
@@ -182,7 +186,8 @@ export function XEmpty({
 
 /**
  * Any X list that is not posts (notifications, people, trends, Lists), virtualized against the
- * column's scroll. Reaching the end scrolls X's own page so X fetches the next one.
+ * column's scroll. Reaching the end scrolls X's own page so X fetches the next one. Back to it lands
+ * where it was left.
  */
 export function XRows<A>({
   waitKey,
@@ -212,15 +217,49 @@ export function XRows<A>({
 }) {
   const scroller = useXScrollParent();
   const more = useMore(paged ? scroller : null, waitKey, items.length, load, load !== undefined);
+  useForgetPlace(waitKey, items.length === 0);
   if (items.length === 0) return <XEmpty key={waitKey} empty={empty} onReopen={onReopen} />;
   if (scroller === null) return null;
   return (
+    <RowList
+      // One list per surface: a tab opened again restores its own place on mount.
+      key={waitKey}
+      waitKey={waitKey}
+      scroller={scroller}
+      items={items}
+      rowKey={rowKey}
+      row={row}
+      endReached={paged && load === undefined ? more : undefined}
+    />
+  );
+}
+
+function RowList<A>({
+  waitKey,
+  scroller,
+  items,
+  rowKey,
+  row,
+  endReached,
+}: {
+  readonly waitKey: string;
+  readonly scroller: HTMLElement;
+  readonly items: ReadonlyArray<A>;
+  readonly rowKey: (item: A) => string;
+  readonly row: (item: A, index: number) => ReactNode;
+  readonly endReached: (() => void) | undefined;
+}) {
+  const list = useRef<VirtuosoHandle>(null);
+  const place = useKeepPlace(list, waitKey);
+  return (
     <Virtuoso
+      ref={list}
       customScrollParent={scroller}
       data={items}
+      {...place}
       computeItemKey={(_, item) => rowKey(item)}
       increaseViewportBy={800}
-      {...(paged && load === undefined ? { endReached: more } : {})}
+      {...(endReached === undefined ? {} : { endReached })}
       itemContent={(index, item) => row(item, index)}
     />
   );

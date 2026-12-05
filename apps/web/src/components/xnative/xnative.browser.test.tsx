@@ -91,7 +91,7 @@ const batch = (op: string, posts: ReadonlyArray<EnginePost>) => ({
   viewer: null,
 });
 
-it("draws what the engine received: the post, its video playing muted until a click, and the post it quotes", async () => {
+it("draws what the engine received: the post, its video playing muted and opening in the viewer, and the post it quotes", async () => {
   const bridge = installFakeBridge();
   await using screen = await render(
     <div style={{ height: 800, display: "flex" }}>
@@ -125,11 +125,14 @@ it("draws what the engine received: the post, its video playing muted until a cl
   await expect.element(first.getByText("Day 30/ panels")).toBeVisible();
   const video = first.element().querySelector("video")!;
   expect(video.getAttribute("src")).toBe("https://video.twimg.com/high.mp4");
-  // As on X: it plays muted on its own while in view, and one click turns the sound on.
+  // As on X: it plays muted on its own while in view, with the player's controls (speed, picture
+  // in picture, sound) already there, and a click on it opens the viewer.
   expect(video.muted).toBe(true);
-  expect(video.controls).toBe(false);
-  await first.getByRole("button", { name: "Unmute" }).click();
-  expect(video.muted).toBe(false);
+  await userEvent.click(video);
+  const shown = page.getByRole("dialog", { name: "Media" }).getByLabelText("Video");
+  await expect.element(shown).toHaveAttribute("src", "https://video.twimg.com/high.mp4");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(shown).not.toBeInTheDocument();
   expect(video.controls).toBe(true);
   // The quoted post is inside the first, not a row of its own.
   expect(screen.getByRole("article").elements()).toHaveLength(1);
@@ -865,4 +868,27 @@ it("shows X's ads with X's Ad label, and leaves them out once Settings hides pro
       await expect.element(ad.getByText("Ad", { exact: true })).toBeVisible();
     }
   }
+});
+
+it("says when X rate-limits the account and when lists load more, and stops saying it once that passes", async () => {
+  const bridge = installFakeBridge();
+  await using screen = await render(
+    <div style={{ height: 800, display: "flex" }}>
+      <EngineSync />
+      <Timeline surface="following" header={null} empty="Loading" onReopen={() => {}} />
+    </div>,
+    { service: {} },
+  );
+  // Far off and long past, so the test reads no clock.
+  const until = new Date("2999-01-01T10:07:00.000Z");
+  bridge.emitEngine({ ...batch("HomeLatestTimeline", []), rateLimitedUntil: until.toISOString() });
+  const at = until.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent(`X is limiting this account's requests. Lists load more after ${at}.`);
+  bridge.emitEngine({
+    ...batch("HomeLatestTimeline", []),
+    rateLimitedUntil: "2000-01-01T00:00:00.000Z",
+  });
+  await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
 });

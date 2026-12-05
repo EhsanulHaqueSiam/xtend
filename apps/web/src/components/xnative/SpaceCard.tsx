@@ -6,7 +6,7 @@ import { cn } from "../../lib/utils";
 import { engineAtom } from "../../state/engine";
 import { forgetSpaceRead, spaceDockAtom, spacePhase } from "../../state/spaces";
 import { fmt } from "../analyze/ui";
-import { xAge } from "./format";
+import { XAge } from "./XAge";
 import { Avatar } from "./XPostView";
 
 /** X's purple for Spaces. */
@@ -43,13 +43,20 @@ export function SpaceCard({ post }: { readonly post: Pick<EnginePost, "spaceId">
         {phase === "live" ? (
           <span className="tracking-wide">LIVE</span>
         ) : phase === "scheduled" && space?.scheduledStart != null ? (
-          <span className="text-[#71767b]">Starts {xAge(space.scheduledStart)}</span>
+          <span className="text-[#71767b]">
+            Starts <XAge iso={space.scheduledStart} />
+          </span>
         ) : phase === null ? (
           <span className="text-[#71767b]">Space</span>
         ) : (
           <span className="text-[#71767b]">
             {phase === "recorded" ? "Recorded" : "Ended"}
-            {space?.endedAt == null ? "" : ` · ${xAge(space.endedAt)}`}
+            {space?.endedAt == null ? null : (
+              <>
+                {" "}
+                · <XAge iso={space.endedAt} />
+              </>
+            )}
           </span>
         )}
         {space?.community == null ? null : (
