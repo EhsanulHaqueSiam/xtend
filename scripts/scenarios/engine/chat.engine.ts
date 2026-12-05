@@ -160,6 +160,21 @@ const inX = (step: string) =>
     ${step}
     return true;
   })()`);
+// Mock X changes the URL before it mounts the next chat root. Let its Back render before clicking.
+const backInX = () =>
+  e.engine<boolean>(`new Promise((resolve) => {
+    const clickBack = () => {
+      const back = document.querySelector('[data-testid="xchatEmbedRoute"]')?.shadowRoot
+        ?.querySelector('[data-mock-info-dialog] [data-mock-info="back"]');
+      if (!back) return;
+      observer.disconnect();
+      back.click();
+      resolve(true);
+    };
+    const observer = new MutationObserver(clickBack);
+    observer.observe(document, { childList: true, subtree: true });
+    clickBack();
+  })`);
 const openConversation = async (name: string, list = "/chat") => {
   await go(list);
   await rows().filter({ hasText: name }).click();
@@ -301,7 +316,7 @@ test("Block Messages asks X's own confirm, drawn by Xtend; calls and pages Xtend
   await info.getByRole("button", { name: "Voice" }).click();
   await expect.poll(() => pane()).toBe("main");
   expect(presses(e)).not.toContain("chat:info:call");
-  await inX(`root.querySelector('[data-mock-info-dialog] [data-mock-info="back"]').click();`);
+  expect(await backInX()).toBe(true);
   await expect.poll(() => pane()).not.toBe("main");
   await expect.poll(enginePath).toBe(link(c.id));
 
@@ -309,7 +324,7 @@ test("Block Messages asks X's own confirm, drawn by Xtend; calls and pages Xtend
   await e.app.getByRole("button", { name: "More", exact: true }).first().click();
   await info.getByRole("button", { name: /Block Screenshots/ }).click();
   await expect.poll(() => pane()).toBe("main");
-  await inX(`root.querySelector('[data-mock-info-dialog] [data-mock-info="back"]').click();`);
+  expect(await backInX()).toBe(true);
   await expect.poll(() => pane()).not.toBe("main");
   await info.getByRole("button", { name: /Block Screenshots/ }).waitFor();
 });
