@@ -1,5 +1,7 @@
 import {
   hasLink,
+  MEDIA_PART_BYTES,
+  type MediaKind,
   type RateCard,
   XApiError,
   XFollower,
@@ -49,6 +51,10 @@ export const RATE_CARD: RateCard = {
   // X bills liking_users per user returned; XExtra caps the page at 20 users.
   likersPage: 0.2,
   repostersPage: 0.001,
+  // treg meters X's upload routes at $0.015 a request; status and alt text are X's media rows.
+  mediaUpload: 0.015,
+  mediaStatus: 0.005,
+  mediaAlt: 0.005,
 };
 
 export const postCostUsd = (text: string) =>
@@ -183,10 +189,27 @@ export interface CacheProbes {
 export interface CreatePostInput {
   readonly text: string;
   readonly replyToPostId?: string;
+  /** From `uploadMedia`, within X's 24 hours. */
+  readonly mediaIds?: ReadonlyArray<string>;
   readonly replySettings?: "following" | "mentionedUsers" | "subscribers" | "verified";
   readonly poll?: { readonly options: ReadonlyArray<string>; readonly durationMinutes: number };
   readonly purpose: string;
 }
+
+export interface UploadMediaInput {
+  readonly bytes: Uint8Array;
+  readonly kind: MediaKind;
+  /** File extension without the dot; picks X's media type and category. */
+  readonly ext: string;
+  /** Set on an image only; X's metadata route takes alt text for images and GIFs. */
+  readonly alt?: string;
+  readonly purpose: string;
+}
+
+/** X's media type for a video upload, by file extension. */
+const VIDEO_TYPES: Record<string, string> = { mp4: "video/mp4", mov: "video/quicktime" };
+/** Checks on a video X is still processing before the upload gives up. */
+const MEDIA_CHECKS = 20;
 
 /**
  * Typed X reads and writes. Reads come from scraper providers (cheap, no key);
@@ -232,6 +255,14 @@ export class XClient extends Context.Service<
     readonly createPost: (
       input: CreatePostInput,
     ) => Effect.Effect<{ readonly postId: string; readonly costUsd: number }, XApiError>;
+    /**
+     * Uploads one file through X's media routes, priced from RATE_CARD per request: an image in
+     * one request (X takes up to 5 MB), a video in parts, waiting while X processes it. `category`
+     * is X's media category, which an Article cover repeats.
+     */
+    readonly uploadMedia: (
+      input: UploadMediaInput,
+    ) => Effect.Effect<{ readonly mediaId: string; readonly category: string }, XApiError>;
     readonly deletePost: (postId: string, purpose: string) => Effect.Effect<void, XApiError>;
     readonly like: (postId: string, purpose: string) => Effect.Effect<void, XApiError>;
     readonly repost: (postId: string, purpose: string) => Effect.Effect<void, XApiError>;
@@ -404,6 +435,9 @@ export const make = Effect.gen(function* () {
           ? {}
           : { reply: { in_reply_to_tweet_id: input.replyToPostId } }),
         ...(input.replySettings === undefined ? {} : { reply_settings: input.replySettings }),
+        ...(input.mediaIds === undefined || input.mediaIds.length === 0
+          ? {}
+          : { media: { media_ids: input.mediaIds } }),
         ...(input.poll === undefined
           ? {}
           : {
@@ -414,6 +448,76 @@ export const make = Effect.gen(function* () {
       expectedCostUsd: postCostUsd(input.text),
     });
     return { postId: str(obj(obj(response.body).data).id), costUsd: response.costUsd };
+  });
+
+  const uploadMedia = Effect.fn("XClient.uploadMedia")(function* (input: UploadMediaInput) {
+    const { bytes, purpose } = input;
+    const ext = input.ext.toLowerCase();
+    const category =
+      input.kind === "video" ? "tweet_video" : ext === "gif" ? "tweet_gif" : "tweet_image";
+    const base64 = (part: Uint8Array) =>
+      Buffer.from(part.buffer, part.byteOffset, part.byteLength).toString("base64");
+    const data = (response: Treg.TregResponse) => obj(obj(response.body).data);
+    const upload = (path: string, body?: unknown) =>
+      own(path, { method: "POST", body, purpose, expectedCostUsd: RATE_CARD.mediaUpload });
+    const refused = (reason: "provider" | "decode", detail: string) =>
+      new XApiError({ endpoint: `${ENDPOINTS.own}/2/media/upload`, reason, status: null, detail });
+
+    if (input.kind === "image") {
+      const mediaId = str(
+        data(yield* upload("2/media/upload", { media: base64(bytes), media_category: category }))
+          .id,
+      );
+      if (mediaId === "") return yield* refused("decode", "X returned no media id");
+      if (input.alt !== undefined && input.alt.trim() !== "")
+        yield* own("2/media/metadata", {
+          method: "POST",
+          body: { id: mediaId, metadata: { alt_text: { text: input.alt.slice(0, 1000) } } },
+          purpose,
+          expectedCostUsd: RATE_CARD.mediaAlt,
+        });
+      return { mediaId, category };
+    }
+
+    const mediaId = str(
+      data(
+        yield* upload("2/media/upload/initialize", {
+          media_type: VIDEO_TYPES[ext] ?? "video/mp4",
+          media_category: category,
+          total_bytes: bytes.byteLength,
+        }),
+      ).id,
+    );
+    if (mediaId === "") return yield* refused("decode", "X returned no media id");
+    for (let at = 0, part = 0; at < bytes.byteLength; at += MEDIA_PART_BYTES, part++)
+      yield* upload(`2/media/upload/${mediaId}/append`, {
+        media: base64(bytes.subarray(at, at + MEDIA_PART_BYTES)),
+        segment_index: part,
+      });
+    let info = obj(data(yield* upload(`2/media/upload/${mediaId}/finalize`)).processing_info);
+    // No processing_info means X has the file ready.
+    for (let check = 0; str(info.state) !== "" && str(info.state) !== "succeeded"; check++) {
+      if (str(info.state) === "failed")
+        return yield* refused(
+          "provider",
+          `X could not process the video: ${str(obj(info.error).message) || "no reason given"}`,
+        );
+      if (check === MEDIA_CHECKS)
+        return yield* refused("provider", "X was still processing the video");
+      yield* Effect.sleep(
+        Duration.seconds(Math.min(Math.max(num(info.check_after_secs) ?? 5, 1), 60)),
+      );
+      info = obj(
+        data(
+          yield* own("2/media/upload", {
+            query: { media_id: mediaId, command: "STATUS" },
+            purpose,
+            expectedCostUsd: RATE_CARD.mediaStatus,
+          }),
+        ).processing_info,
+      );
+    }
+    return { mediaId, category };
   });
 
   const deletePost = Effect.fn("XClient.deletePost")(function* (postId: string, purpose: string) {
@@ -567,6 +671,7 @@ export const make = Effect.gen(function* () {
     trending,
     me,
     createPost,
+    uploadMedia,
     deletePost,
     like,
     repost,

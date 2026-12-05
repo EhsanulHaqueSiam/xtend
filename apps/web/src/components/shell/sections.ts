@@ -118,7 +118,11 @@ export const SECTIONS = {
       label: "Sent",
       about: "Replies you made, and the ones worth a follow-up. Free.",
     },
-    { id: "dms", label: "DMs", about: "Your direct messages, read through the X API, paid." },
+    {
+      id: "dms",
+      label: "DMs",
+      about: "Your chats from X's Chat beside, free; one page of DM history through X's API, paid.",
+    },
   ],
   "/leads": [
     {
@@ -236,7 +240,8 @@ export const SECTIONS = {
     {
       id: "x",
       label: "X session",
-      about: "What goes through your own X session, Clean X, and what you share with the pool.",
+      about:
+        "What goes through your own X session, Clean X, video autoplay, and what you share with the pool.",
     },
     { id: "service", label: "Service", about: "Where the service runs and how to reach it." },
     {
@@ -304,7 +309,7 @@ const X_PAGES: {
     targets: "/home",
     inbox: "/notifications",
     sent: "/notifications",
-    dms: "/messages",
+    dms: "/i/chat",
   },
   "/library": {
     search: "/explore",

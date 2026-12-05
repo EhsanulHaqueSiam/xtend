@@ -4,6 +4,9 @@ import { xtendRoute, xtendSpace } from "./RichText";
 
 it("opens every x.com page Xtend draws in its own screen, on the tab the link names, and everything else outside", () => {
   expect(xtendRoute("https://x.com/maker_one/status/123?s=20")).toBe("/post/123?h=maker_one");
+  expect(xtendRoute("https://x.com/maker_one/status/123/hidden")).toBe(
+    "/post/123/hidden?h=maker_one",
+  );
   expect(xtendRoute("https://x.com/maker_one/article/124")).toBe("/article/124?h=maker_one");
   expect(xtendRoute("https://twitter.com/maker_two")).toBe("/u/maker_two");
   expect(xtendRoute("https://x.com/search?q=%23buildinpublic")).toBe("/search?q=%23buildinpublic");

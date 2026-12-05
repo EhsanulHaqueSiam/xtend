@@ -13,16 +13,38 @@ import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { RATE_CARD } from "../x/XClient.ts";
+import * as Methods from "./methods.ts";
 
 /**
  * A hand-rolled MCP server: initialize, tools/list and tools/call over stdio.
  * Each tool is one rpc on the running service, so an agent gets the same
- * behaviour, costs and budget as a click in the app.
+ * behaviour, costs and budget as a click in the app. `methods` and `call`
+ * reach every rpc; the rest are shortcuts for the common ones.
  */
 const text = { type: "string" } as const;
 
 // No tool edits a post: X's Edit post goes only through the session, which never acts for an agent.
 export const MCP_TOOLS = [
+  {
+    name: "methods",
+    description:
+      "Every Xtend service method with what it costs. Give `method` for its payload as JSON Schema, or `prefix` (compose., plan., analyze., scores., library., engage., leads., automate.) to narrow the list.",
+    inputSchema: { type: "object", properties: { prefix: text, method: text } },
+  },
+  {
+    name: "call",
+    description:
+      "Run one Xtend service method, exactly as the app's click would. Paid methods are refused until `confirm` is true: tell the user the price first. Likes, replies, DMs and posts go through the paid X API; the x.com session acts only for the user's own click in the app.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        method: text,
+        payload: { type: "object" },
+        confirm: { type: "boolean" },
+      },
+      required: ["method"],
+    },
+  },
   {
     name: "draft_post",
     description: "Save a post as a draft in Compose. Returns the draft.",
@@ -76,8 +98,37 @@ const ToolCall = Schema.Struct({
 });
 const decodeToolCall = Schema.decodeUnknownResult(ToolCall);
 
-const runTool = (name: string, args: Record<string, unknown>, call: Call): Promise<unknown> => {
+const Payload = Schema.Record(Schema.String, Schema.Unknown);
+const CallArgs = Schema.Struct({
+  method: Schema.String,
+  payload: Schema.optional(Payload),
+  confirm: Schema.optional(Schema.Boolean),
+});
+const decodeCallArgs = Schema.decodeUnknownSync(CallArgs);
+const MethodsArgs = Schema.Struct({
+  prefix: Schema.optional(Schema.String),
+  method: Schema.optional(Schema.String),
+});
+const decodeMethodsArgs = Schema.decodeUnknownSync(MethodsArgs);
+
+const runTool = async (
+  name: string,
+  args: Record<string, unknown>,
+  call: Call,
+): Promise<unknown> => {
   switch (name) {
+    case "methods": {
+      const { prefix, method } = decodeMethodsArgs(args);
+      if (method === undefined) return Methods.listMethods(prefix);
+      if (!Methods.isMethod(method)) throw new Error(`unknown method ${method}`);
+      return Methods.describeMethod(method);
+    }
+    case "call": {
+      const { method, payload = {}, confirm = false } = decodeCallArgs(args);
+      const refused = Methods.refusal(method, payload, confirm);
+      if (refused !== null) throw new Error(refused);
+      return call(method, payload);
+    }
     case "draft_post":
       return call(Compose_METHODS.draftCreate, { blocks: [{ text: args["text"] }] });
     case "queue_post":

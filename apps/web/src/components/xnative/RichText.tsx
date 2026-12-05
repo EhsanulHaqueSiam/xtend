@@ -135,8 +135,8 @@ export function xtendRoute(href: string): string | null {
 }
 
 /**
- * A post by `h`, on its activity tab or analytics when the link names one. Anything else under it
- * (a photo, a video, its edits) opens the post itself.
+ * A post by `h`, on its activity tab, analytics or hidden replies when the link names one.
+ * Anything else under it (a photo, a video, its edits) opens the post itself.
  */
 function postRoute(id: string, h: string, [page, sub, more]: ReadonlyArray<string>) {
   // X's older Quotes page.
@@ -148,6 +148,7 @@ function postRoute(id: string, h: string, [page, sub, more]: ReadonlyArray<strin
         : undefined;
   if (tab !== undefined) return `/post/${id}/activity?h=${h}&tab=${tab}`;
   if (page === "analytics" && sub === undefined) return `/post/${id}/analytics?h=${h}`;
+  if (page === "hidden" && sub === undefined) return `/post/${id}/hidden?h=${h}`;
   return `/post/${id}?h=${h}`;
 }
 
