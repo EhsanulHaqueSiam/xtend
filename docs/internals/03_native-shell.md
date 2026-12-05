@@ -65,7 +65,8 @@ Traps that shaped this:
 
 Video plays from X's mp4 in Xtend's player, so fullscreen and picture in picture are the
 browser's own.
-Chat is read from X's page itself, not its traffic: X's messages are end-to-end encrypted, X's
+Chat's sidebar count comes from the session view's `ViewerBadgeCounts` responses for the active
+account. Chat messages and conversations are read from X's page itself: X's messages are end-to-end encrypted, X's
 chat calls its own host (`api.x.com/graphql`, which the capture never reads) and draws from a
 store in its page. Its embed draws into open shadow roots on X's host divs
 (`[data-testid^="xchatEmbed"]`), and `state/chat.ts` reads those by X's test ids while the Chat

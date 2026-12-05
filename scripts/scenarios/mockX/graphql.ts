@@ -1196,6 +1196,19 @@ export function encodeBody(
   switch (batch.op) {
     case "Viewer":
       return batch.viewer === null ? { data: {} } : viewerBody(batch.viewer);
+    case "ViewerBadgeCounts":
+      return {
+        data: {
+          viewer_v2: {
+            user_results: {
+              result: {
+                __typename: "User",
+                badge_counts: { xchat_unread_count: batch.chatUnread, dm_unread_count: 0 },
+              },
+            },
+          },
+        },
+      };
     case "HomeTimeline":
     case "HomeLatestTimeline":
       return { data: { home: { home_timeline_urt: timeline() } } };

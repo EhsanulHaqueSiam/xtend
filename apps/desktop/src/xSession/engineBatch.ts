@@ -1843,6 +1843,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   if (gifSlice !== null) bottom = asString(record(gifSlice.slice_info).next_cursor) ?? null;
   const folders = readFolderChange(op, variables, data);
   const claims = readClaims(op, data);
+  const chatUnread = op === "ViewerBadgeCounts" ? readChatUnread(data) : undefined;
   const articles = walkTweets(body, readArticle);
   const space = readSpace(op, data);
   const asked = asString(variables.id);
@@ -1919,6 +1920,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     ...readStoryAndLeague(op, data),
     ...(folders === undefined ? {} : { bookmarkFolders: folders }),
     ...(claims === undefined ? {} : { claims }),
+    ...(chatUnread === undefined ? {} : { chatUnread }),
     ...readRadar(op, data),
     ...readXArticles(op, data),
     ...(listDeleted === undefined ? {} : { listDeleted }),
@@ -1934,6 +1936,13 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
 }
 
 const DAY_MS = 86_400_000;
+
+function readChatUnread(data: Json) {
+  const counts = record(result(record(data.viewer_v2).user_results).badge_counts);
+  const valid = (n: unknown): n is number =>
+    typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  return [counts.xchat_unread_count, counts.dm_unread_count].find(valid);
+}
 /** Milliseconds from a number, or from an ISO time or X's `{ iso8601_time }`; NaN for neither. */
 const msOf = (value: unknown) =>
   typeof value === "number"
@@ -2537,6 +2546,7 @@ export const hasEngineContent = (b: EngineBatch) =>
   b.leaders !== undefined ||
   b.bookmarkFolders !== undefined ||
   b.claims !== undefined ||
+  b.chatUnread !== undefined ||
   // A folder, or Bookmarks, X answered with no posts: the screen says it is empty.
   (b.key !== null && (b.op === "BookmarkFolderTimeline" || b.op === "Bookmarks")) ||
   // X's Radar: an empty list or a query X found no posts for still reaches its screen.

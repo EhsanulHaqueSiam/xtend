@@ -712,6 +712,7 @@ export function createMockState(options: MockOptions = {}) {
   // Bookmark folders, which X keeps to Premium: the fixtures' account has X's claim for them, and
   // a test can take it away. Each folder's posts newest first, with what X's dialogs did since.
   const articles = createMockArticles();
+  const chat = createMockChat(options.chatLocked === true, people);
   let premium =
     options.premium ?? fixture("GetUserClaims", null)?.claims?.includes(FOLDERS_CLAIM) === true;
   const listed = fixture("BookmarkFoldersSlice", null)?.bookmarkFolders;
@@ -738,6 +739,8 @@ export function createMockState(options: MockOptions = {}) {
     switch (op) {
       case "Viewer":
         return fixture("Viewer", null)!;
+      case "ViewerBadgeCounts":
+        return page(op, null, [], { chatUnread: chat.unreadCount });
       case "PinnedTimelines": {
         const homeTabs = pinnedTabs();
         // Mock X names every tab, so its answer is a whole one.
@@ -1630,7 +1633,7 @@ export function createMockState(options: MockOptions = {}) {
     /** X's settings values, by X's field names (settings.ts). */
     settings: mockSettings(),
     /** X's Chat: conversations, requests, the pages X opened, and its passcode lock. */
-    chat: createMockChat(options.chatLocked === true, people),
+    chat,
     /** X's Grok: its conversations, X's pick of model, Private, and its free limit. */
     grok: createMockGrok(options.grokLimited === true, options.compact === true),
     /** X's Radar: whether the account has Premium, X's query limit, and its queries. */

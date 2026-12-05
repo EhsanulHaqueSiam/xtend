@@ -475,6 +475,7 @@ export interface EngineState {
   readonly inspiration: Inspiration | null;
   /** The signed-in account (the composer's avatar), once X's page has loaded. */
   readonly viewer: EngineViewer | null;
+  readonly chatUnread: number;
   /** X's Post Analytics per post id, as X last counted them (see `EngineBatch.analytics`). */
   readonly analytics: ReadonlyMap<string, Readonly<Record<string, number>>>;
   /** How many people the viewer follows follow each user, by user id (see `EngineBatch.knownFollowers`). */
@@ -633,6 +634,7 @@ export const emptyEngine: EngineState = {
   exploreTabs: [],
   inspiration: null,
   viewer: null,
+  chatUnread: 0,
   analytics: new Map(),
   knownFollowers: new Map(),
   accountAnalytics: { access: null, answers: new Map(), shown: {}, picking: {} },
@@ -927,6 +929,13 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
               batch.viewer.userId ??
               (state.viewer?.handle === batch.viewer.handle ? state.viewer.userId : null),
           },
+    chatUnread:
+      batch.chatUnread ??
+      (batch.viewer !== null &&
+      state.viewer !== null &&
+      batch.viewer.handle.toLowerCase() !== state.viewer.handle.toLowerCase()
+        ? 0
+        : state.chatUnread),
     analytics:
       batch.analytics === undefined || batch.key === null
         ? state.analytics
@@ -1935,6 +1944,7 @@ export const engineAtom = Atom.make(emptyEngine).pipe(Atom.keepAlive);
 
 /** The account X's page is signed in as, once it has said; a screen re-renders only when it changes. */
 export const viewerHandleAtom = Atom.make((get) => get(engineAtom).viewer?.handle ?? null);
+export const chatUnreadAtom = Atom.make((get) => get(engineAtom).chatUnread);
 
 /**
  * Whether X lets the account bold and italicize: X's claim for it (`FORMAT_CLAIM`) or X's composer

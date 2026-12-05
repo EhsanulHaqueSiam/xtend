@@ -112,6 +112,16 @@ const batch = (
   ...extra,
 });
 
+it("keeps the last Chat badge count until X sends another, including zero", () => {
+  const viewer = { userId: "1", handle: "ann", name: "Ann", avatarUrl: null };
+  const signedIn = mergeBatch(emptyEngine, batch("Viewer", [], { viewer }));
+  const unread = mergeBatch(signedIn, batch("ViewerBadgeCounts", [], { chatUnread: 3 }));
+  expect(mergeBatch(unread, batch("HomeTimeline", [])).chatUnread).toBe(3);
+  expect(mergeBatch(unread, batch("ViewerBadgeCounts", [], { chatUnread: 0 })).chatUnread).toBe(0);
+  const other = { userId: "2", handle: "bea", name: "Bea", avatarUrl: null };
+  expect(mergeBatch(unread, batch("Viewer", [], { viewer: other })).chatUnread).toBe(0);
+});
+
 it("keeps X's order, leaves quoted posts out of the list, and holds newer posts behind the pill", () => {
   let state = mergeBatch(
     emptyEngine,

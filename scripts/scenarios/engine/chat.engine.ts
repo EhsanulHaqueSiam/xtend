@@ -22,7 +22,9 @@ const link = (id: string) => `/i/chat/${id.replace(":", "-")}`;
 
 test("Chat lists X's inbox from X's page and opens a conversation only for the user's click", async () => {
   const { conversations } = e.mock.state.chat;
-  await e.app.getByRole("button", { name: "Chat", exact: true }).click();
+  const chat = e.app.getByRole("button", { name: "Chat", exact: true });
+  await expect.poll(() => chat.getAttribute("aria-description")).toBe("1 unread");
+  await chat.click();
   await expect.poll(enginePath).toBe("/i/chat");
   await expect.poll(() => rows().count()).toBe(conversations.length);
   expect(await rows().allTextContents()).toEqual(
@@ -41,6 +43,7 @@ test("Chat lists X's inbox from X's page and opens a conversation only for the u
   await e.app.getByText("Photo").waitFor();
   await e.app.getByText("👍 2").waitFor();
   expect(e.mock.state.chat.opened).toEqual([link(first!.id)]);
+  await expect.poll(() => chat.getAttribute("aria-description")).toBeNull();
 
   // Back on the inbox, X leaves the conversation for its inbox.
   await e.app.getByRole("tab", { name: "All" }).click();

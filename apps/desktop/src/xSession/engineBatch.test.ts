@@ -2388,6 +2388,24 @@ describe("renderEngineBatch media and the viewer", () => {
 });
 
 describe("renderEngineBatch entry order, badges and labels", () => {
+  it("reads the Chat count, including zero, with a fallback for legacy DMs", () => {
+    const badges = (badge_counts: Record<string, unknown>, op = "ViewerBadgeCounts") =>
+      renderEngineBatch(
+        op,
+        {},
+        {
+          data: { viewer_v2: { user_results: { result: { __typename: "User", badge_counts } } } },
+        },
+      );
+    expect(badges({ xchat_unread_count: 4, dm_unread_count: 7 }).chatUnread).toBe(4);
+    const cleared = badges({ xchat_unread_count: 0, dm_unread_count: 7 });
+    expect(cleared.chatUnread).toBe(0);
+    expect(hasEngineContent(cleared)).toBe(true);
+    expect(badges({ dm_unread_count: 7 }).chatUnread).toBe(7);
+    expect(hasEngineContent(badges({ xchat_unread_count: -1, dm_unread_count: "7" }))).toBe(false);
+    expect(badges({ xchat_unread_count: 4 }, "Viewer").chatUnread).toBeUndefined();
+  });
+
   it("lists X's entries in order, a pinned one first and a repost as its original", () => {
     const pinned = tweet("1");
     const quoting = tweet(
