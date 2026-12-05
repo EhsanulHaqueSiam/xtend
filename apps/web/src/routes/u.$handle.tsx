@@ -5,7 +5,7 @@ import { BellPlus, BellRing, CalendarDays, Link2, MapPin, MoreHorizontal } from 
 import { useCallback, useEffect, useState } from "react";
 
 import { fmt } from "../components/analyze/ui";
-import { RichText } from "../components/xnative/RichText";
+import { RichText, useOpenLink } from "../components/xnative/RichText";
 import { TeamSchedule } from "../components/xnative/Sports";
 import { Timeline } from "../components/xnative/Timeline";
 import { XTabs, XTitle } from "../components/xnative/XColumn";
@@ -201,6 +201,7 @@ function ProfileScreen() {
   const { handle } = Route.useParams();
   const tab = Route.useSearch().tab ?? "posts";
   const navigate = useNavigate();
+  const openLink = useOpenLink();
   const router = useRouter();
   const engine = useAtomValue(engineAtom);
   const current = TABS.find((t) => t.id === tab)!;
@@ -359,7 +360,7 @@ function ProfileScreen() {
                     className="flex items-center gap-1 text-[#1d9bf0] hover:underline"
                     onClick={(e) => {
                       e.preventDefault();
-                      window.desktopBridge?.openExternal(user.website!.url);
+                      openLink(user.website!.url);
                     }}
                   >
                     <Link2 className="size-[18px] text-[#71767b]" />
