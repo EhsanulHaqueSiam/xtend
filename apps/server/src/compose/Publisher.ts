@@ -1,9 +1,11 @@
 import {
+  ARTICLE_MEDIA_BLOCKED,
   articleBlocker,
   charCount,
   ComposeError,
   type DesktopUnavailableError,
   type Draft,
+  hasArticleMedia,
   hasLink,
   type PickedGif,
   type PostCommunity,
@@ -213,6 +215,11 @@ const make = Effect.gen(function* () {
     // Already published by an attempt that failed afterwards; publishing again would pay twice.
     if (draft.postIds.length > 0) return [...draft.postIds];
     const cover = draft.media.find((m) => m.blockIndex === 0 && m.kind === "image");
+    if (hasArticleMedia(draft.body))
+      return yield* new ComposeError({
+        operation: "articlePublish",
+        detail: ARTICLE_MEDIA_BLOCKED,
+      });
     // A click tries X's own editor first, free, when it can carry the article: X's paste keeps
     // only text blocks. Otherwise, or when the session refused before pressing anything, a click
     // that was priced for the API (Plan's Post now, the editor's API way out) takes the API.
