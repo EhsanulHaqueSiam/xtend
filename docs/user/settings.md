@@ -66,7 +66,7 @@ what. Off stops sending; Library's Trends reads the pool for free either way.
 ## Service
 
 Shows whether this is the desktop or a browser, the service's name and version, how this
-window reached it (child of the app, launchd, remote) and the data directory.
+window reached it (child of the app, the OS service, remote) and the data directory.
 
 **Updates** (desktop): **Stable** gets tagged releases, **Nightly** gets every change as soon as
 it builds. The app checks every hour and downloads in the background; when the sidebar shows
