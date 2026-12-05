@@ -25,7 +25,7 @@ If the app cannot reach its service, the page it shows instead says the same: ru
 
 A folder under `~/.xtend/triage/<time>/` with two files:
 
-- `context.md`: the Xtend, Node and OS versions; whether the app, launchd or a shell runs the
+- `context.md`: the Xtend, Node and OS versions; whether the app, the OS service or a shell runs the
   service and whether it answers; where the database, trace file and logs are; the checks
   `xtend doctor` runs; a summary of the last hour of the trace file (which operations ran, how
   long they took, which failed); and the service's memory and CPU.

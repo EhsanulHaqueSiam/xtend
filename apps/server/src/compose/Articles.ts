@@ -42,10 +42,12 @@ export class Articles extends Context.Service<
     /**
      * Creates X's draft (once; retries reuse `draft.articleId`) and publishes it. Returns the
      * article's post id. X's own errors pass through, so a publish that may be live is told apart.
+     * `cover` is an image already uploaded with `XClient.uploadMedia`.
      */
     readonly publish: (
       draft: Draft,
       purpose: string,
+      cover?: { readonly mediaId: string; readonly category: string },
     ) => Effect.Effect<
       { readonly articleId: string; readonly postId: string },
       ComposeError | XApiError
@@ -75,7 +77,11 @@ const make = Effect.gen(function* () {
       : new ComposeError({ operation, detail: cause.message.slice(0, 300) });
 
   const publish = Effect.fn("Articles.publish")(
-    function* (draft: Draft, purpose: string) {
+    function* (
+      draft: Draft,
+      purpose: string,
+      cover?: { readonly mediaId: string; readonly category: string },
+    ) {
       const articleId =
         draft.articleId ??
         str(
@@ -85,7 +91,15 @@ const make = Effect.gen(function* () {
                 .call({
                   endpoint: ARTICLE.createDraft,
                   method: "POST",
-                  body: { title: draft.title, content_state: toContentState(draft.body) },
+                  body: {
+                    title: draft.title,
+                    content_state: toContentState(draft.body),
+                    ...(cover === undefined
+                      ? {}
+                      : {
+                          cover_media: { media_category: cover.category, media_id: cover.mediaId },
+                        }),
+                  },
                   purpose,
                   expectedCostUsd: ARTICLE.usd,
                 })

@@ -64,7 +64,7 @@ import { toastAtom } from "../ui/toast";
 import { DROP_VERBS, linkDragAtom, useDropPost } from "./drops";
 import { ABOUT, isSectionRoute, SECTIONS } from "./sections";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { engineReplayAtom } from "../../state/engine";
+import { chatUnreadAtom, engineReplayAtom } from "../../state/engine";
 
 const or = <A, B>(result: AsyncResult.AsyncResult<A, unknown>, fallback: B): A | B =>
   AsyncResult.getOrElse(result, () => fallback);
@@ -342,6 +342,7 @@ function XRows({ compact }: { readonly compact: boolean }) {
   const pathname = useLocation({ select: (l) => l.pathname });
   const url = useAtomValue(xUrlAtom);
   const unread = useAtomValue(xUnreadAtom);
+  const chatUnread = useAtomValue(chatUnreadAtom);
   const handle = useAtomValue(ownHandleAtom);
   let path = "";
   try {
@@ -355,7 +356,7 @@ function XRows({ compact }: { readonly compact: boolean }) {
     { label: "Home", path: "/home" },
     { label: "Explore", path: "/explore" },
     { label: "Notifications", path: "/notifications", count: unread },
-    { label: "Chat", path: "/i/chat" },
+    { label: "Chat", path: "/i/chat", count: chatUnread },
     { label: "Bookmarks", path: "/i/bookmarks" },
     { label: "Grok", path: "/i/grok" },
     { label: "Lists", path: "/i/lists" },
@@ -374,7 +375,9 @@ function XRows({ compact }: { readonly compact: boolean }) {
             <TooltipTrigger
               render={
                 <button
-                  aria-label={compact ? page.label : undefined}
+                  // The count stays out of the row's name, so "Chat" names it with or without one.
+                  aria-label={compact || page.count !== undefined ? page.label : undefined}
+                  aria-description={page.count ? `${page.count} unread` : undefined}
                   type="button"
                   data-active={
                     page.label === "Profile"

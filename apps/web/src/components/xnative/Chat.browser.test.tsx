@@ -9,6 +9,7 @@ import { installFakeBridge } from "../../../test/fakeBridge";
 import { settings } from "../../../test/fixtures";
 import { fakeTimers, render } from "../../../test/render";
 import type { XWebview } from "../../state/x";
+import { CONFIRM, INFO, infoDialog, pinField, VANISHING } from "../../../test/xChat";
 import { Toasts } from "../ui/toast";
 
 // The screen reads the bridge at module load (env.ts), so it is imported after the bridge exists.
@@ -30,22 +31,28 @@ const CONVERSATION = `<div data-testid="dm-conversation-panel"><span data-testid
 </div></div>`;
 // X's search in place of its inbox, listing its matches by their conversation's link.
 const SEARCH = `<div data-testid="dm-inbox-panel"><div data-testid="dm-search-bar"><input data-testid="dm-search-input" value="Ann"><button data-testid="dm-search-close"></button></div><div role="listbox"><a id="dm-search-conversation-option-r1" role="option" href="/i/chat/11-22"><div class="size-14"><img src="https://pbs.twimg.com/profile_images/1/a.jpg"></div><div><span>Ann</span></div><span>@ann</span></a></div></div>`;
-const PIN = `<h1 data-testid="pin-title">Enter your passcode</h1><div data-testid="pin-code-input-container"><input><input><input><input></div>`;
 
-/** X's page in this document: X's chat host and its open shadow root drawing `markup`. */
+/**
+ * X's page, a document of its own as the session view's is (X's dialogs and Xtend's never
+ * share one): X's chat host and its open shadow root drawing `markup`.
+ */
+const xPage = document.createElement("iframe");
+xPage.hidden = true;
+document.body.append(xPage);
+const xWindow = xPage.contentWindow! as Window & typeof globalThis;
 let root: ShadowRoot | null = null;
 const drawX = (markup: string) => {
   if (root === null) {
-    const host = document.createElement("div");
+    const host = xWindow.document.createElement("div");
     host.dataset.testid = "xchatEmbedRoute";
-    document.body.append(host);
+    xWindow.document.body.append(host);
     root = host.attachShadow({ mode: "open" });
   }
   root.innerHTML = markup;
 };
 
 /**
- * The engine: reads and X's search run in X's page, here this document; every other step (X's
+ * The engine: reads and X's search run in X's page, here its frame; every other step (X's
  * router) is only recorded, as the URL it would move X's page to.
  */
 const moves: Array<string> = [];
@@ -65,9 +72,7 @@ registerXWebview({
     // Every script on X's chat runs here, and presses too (`__xtendPress` marks each one).
     if (code.includes("xchatEmbed") || code.includes("__xtendPress"))
       return Promise.resolve(
-        new Function(
-          `return ${code.replaceAll("location.pathname", JSON.stringify(moves.at(-1) ?? "/home"))}`,
-        )(),
+        xWindow.eval(code.replaceAll("location.pathname", JSON.stringify(moves.at(-1) ?? "/home"))),
       );
     const to = /history\.pushState\(null, "", "([^"]+)"\)/.exec(code)?.[1];
     if (to !== undefined) moves.push(to);
@@ -122,13 +127,134 @@ it("draws X's inbox from X's page, opens a conversation only for the user's clic
   await expect.poll(() => olderScrolls).toBe(2);
 });
 
-it("shows X's passcode screen over the main area until X opens its chats", async () => {
-  drawX(PIN);
-  await using screen = await render(ui(), { router: "/chat", service: {} });
-  await expect.element(screen.getByTestId("over")).toHaveTextContent("true");
+const sessionOn = {
+  "settings.get": () => Effect.succeed({ ...settings, sessionPostingEnabled: true }),
+};
+
+it("draws X's passcode screen itself, each key going straight into X's own field, until X opens its chats", async () => {
+  drawX("");
+  const x = pinField(root!);
+  await using screen = await render(ui(), { router: "/chat", service: sessionOn });
+  await expect.element(screen.getByRole("heading", { name: "Enter Passcode" })).toBeVisible();
+  expect(screen.getByTestId("over").element().textContent).toBe("false");
+  const field = screen.getByRole("textbox", { name: /Enter Passcode/ });
+  (field.element() as HTMLInputElement).focus();
+  await userEvent.keyboard("4826");
+  await expect.poll(() => x.pin()).toBe("4826");
+  // Xtend's field never keeps a digit: X's dots say how many it holds.
+  await expect.element(field).toHaveValue("");
+  await expect.element(field).toHaveAccessibleName("Enter Passcode, 4 of 4 digits");
+  await userEvent.keyboard("{Backspace}");
+  await expect.poll(() => x.pin()).toBe("482");
+  // X takes the passcode and opens its chats.
   drawX(INBOX);
-  await expect.element(screen.getByTestId("over")).toHaveTextContent("false");
   await expect.element(screen.getByRole("button", { name: /Ann/ })).toBeVisible();
+});
+
+it("draws X's conversation info itself, presses X's own rows, list and confirm there, and shows X's own for a call", async () => {
+  drawX(INBOX);
+  await using screen = await render(
+    <>
+      {ui()}
+      <Toasts />
+    </>,
+    { router: "/chat", service: sessionOn },
+  );
+  await userEvent.click(screen.getByRole("button", { name: /Ann/ }));
+  await expect.poll(() => moves.at(-1)).toBe("/i/chat/11-22");
+  drawX(
+    CONVERSATION.replace(
+      "</span>",
+      '</span><button data-testid="dm-conversation-more-button" aria-label="More"></button>',
+    ),
+  );
+  // X's info, as X's own controls change it.
+  const presses: Array<string> = [];
+  const dialog = (markup: string) => {
+    root!.querySelector('[role="dialog"][aria-labelledby="info-title"]')?.remove();
+    if (markup !== "")
+      root!.append(xWindow.document.createRange().createContextualFragment(markup));
+  };
+  // X's page outlives this test: its controls do so only for it.
+  using x = { done: new AbortController(), [Symbol.dispose]: () => x.done.abort() };
+  root!.addEventListener(
+    "click",
+    (event) => {
+      const el = (event.target as Element).closest("button, a");
+      if (el === null) return;
+      const name =
+        el.getAttribute("aria-label") ??
+        el.querySelector('[data-slot="xds-list-label"]')?.textContent ??
+        el.textContent;
+      presses.push(name ?? "");
+      // X's info is its own path over the conversation's, gone with it.
+      if (el.matches('[data-testid="dm-conversation-more-button"]')) {
+        moves.push("/i/chat/11-22/info");
+        dialog(infoDialog(INFO));
+      }
+      if (name === "Disappearing Messages") dialog(infoDialog(VANISHING));
+      if (name === "1 day") dialog(infoDialog(INFO.replace(">Off<", ">1 day<")));
+      if (name === "Back") {
+        moves.push("/i/chat/11-22");
+        dialog("");
+      }
+      // X's More opens its list of the rest, and closes it pressed again.
+      if (name === "More" && el.closest('[role="dialog"]') && root!.querySelector("[data-list]"))
+        root!.querySelector("[data-list]")!.remove();
+      else if (name === "More" && el.closest('[role="dialog"]'))
+        root!.append(
+          xWindow.document
+            .createRange()
+            .createContextualFragment(
+              '<div role="dialog" data-list><button class="text-red-500"><svg data-icon="icon-no"></svg><span>Block Messages</span></button></div>',
+            ),
+        );
+      if (name === "Block Messages") {
+        root!.querySelector("[data-list]")?.remove();
+        root!.append(xWindow.document.createRange().createContextualFragment(CONFIRM));
+      }
+      if (name === "Confirm") el.closest('[role="dialog"]')!.remove();
+    },
+    { signal: x.done.signal },
+  );
+  await expect.element(screen.getByText("Yes, after work")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "More", exact: true }).first());
+  const info = page.getByRole("dialog");
+  await expect.element(info.getByText("@ann")).toBeVisible();
+  await userEvent.click(info.getByRole("button", { name: /Disappearing Messages/ }));
+  await expect
+    .element(info.getByRole("button", { name: "1 hour" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await userEvent.click(info.getByRole("button", { name: "1 day" }));
+  await expect
+    .element(info.getByRole("button", { name: /Disappearing Messages.*1 day/ }))
+    .toBeVisible();
+
+  // X's More lists the rest; Block Messages asks X's own confirm, answered here.
+  await userEvent.click(info.getByRole("button", { name: "More", exact: true }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Block Messages" }));
+  await expect
+    .element(
+      page.getByText("They will no longer be able to send you message requests or messages."),
+    )
+    .toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Confirm" }));
+  await expect.poll(() => presses.at(-1)).toBe("Confirm");
+
+  // A call is X's own: its info shows over the main area, and nothing is pressed for it.
+  await userEvent.click(info.getByRole("button", { name: "Voice" }));
+  await expect.element(screen.getByTestId("over")).toHaveTextContent("true");
+  await expect.element(info).not.toBeInTheDocument();
+  expect(presses).not.toContain("Voice");
+  // The user closes it in X: back to the conversation.
+  moves.push("/i/chat/11-22");
+  dialog("");
+  await expect.element(screen.getByTestId("over")).toHaveTextContent("false");
+  expect(presses.filter((p) => !["More", "Block Messages"].includes(p))).toEqual([
+    "Disappearing Messages",
+    "1 day",
+    "Confirm",
+  ]);
 });
 
 it("opens no conversation the route brings back (a reload, Back or Forward), only the one clicked", async () => {

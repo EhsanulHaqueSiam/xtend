@@ -1,6 +1,7 @@
 import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   ARTICLE_LIMITS,
+  ARTICLE_MEDIA_BLOCKED,
   ARTICLE_TITLE_RECOMMENDED,
   type ArticleAssistMode,
   type ArticleBlock,
@@ -12,6 +13,7 @@ import {
   isTextBlock,
   joinInline,
   MEDIA_MAX_BYTES,
+  mediaCostUsd,
   parseArticle,
   readInline,
   type ReplySettings,
@@ -27,6 +29,8 @@ import {
   ChevronDown,
   Code,
   Expand,
+  Image,
+  ImagePlay,
   Info,
   Italic,
   Link2,
@@ -63,7 +67,7 @@ import {
   publishArticleAtom,
   updateDraftAtom,
 } from "../../state/compose";
-import { useQuoteLabel } from "../../state/costs";
+import { useQuoteLabel, useRates } from "../../state/costs";
 import { queueAtom, scheduleAtom, unscheduleAtom } from "../../state/plan";
 import { settingsAtom, useSessionLane } from "../../state/settings";
 import { failText } from "../compose/AssistPanel";
@@ -73,8 +77,15 @@ import { Menu, MenuItem } from "../ui/menu";
 import { Popover } from "../ui/popover";
 import { XLink } from "../ui/x-link";
 import { ArticleBody } from "../xnative/ArticleBody";
+import { GifPicker } from "../xnative/GifPicker";
 import { XColumn } from "../xnative/XColumn";
-import { ArticleBlocks, selectionIn, type TextHandlers, type TextKind } from "./ArticleBlocks";
+import {
+  ArticleBlocks,
+  type MediaFile,
+  selectionIn,
+  type TextHandlers,
+  type TextKind,
+} from "./ArticleBlocks";
 
 /** X's Who can reply? in its Publish dialog, in X's words, by Xtend's setting. */
 const REPLIES: ReadonlyArray<readonly [ReplySettings, string]> = [
@@ -84,9 +95,10 @@ const REPLIES: ReadonlyArray<readonly [ReplySettings, string]> = [
   ["mentionedUsers", "Only accounts you mention"],
 ];
 
-/** X's Insert menu, in X's order, less what X's own pickers do (Media, GIFs, Link preview). */
+/** X's Insert menu after Media and GIF, which open pickers, in X's order. */
 const INSERTS: ReadonlyArray<readonly [string, () => ArticleBlock, typeof Code]> = [
   ["Posts", () => ({ kind: "post", url: "" }), MessageSquareQuote],
+  ["Link preview", () => ({ kind: "link", url: "" }), Link2],
   ["Markdown", () => ({ kind: "markdown", text: "" }), Code],
   ["Divider", () => ({ kind: "divider" }), Minus],
   ["Code", () => ({ kind: "code", lang: "", text: "" }), Code],
@@ -291,6 +303,7 @@ function Editor({
   const unschedule = useAtomSet(unscheduleAtom, { mode: "promiseExit" });
   const assist = useAtomSet(assistArticleAtom, { mode: "promiseExit" });
   const quote = AsyncResult.getOrElse(useAtomValue(composeQuoteAtom), () => null);
+  const rates = useRates();
   const context = AsyncResult.getOrElse(useAtomValue(composeContextAtom), () => null);
   const settings = AsyncResult.getOrElse(useAtomValue(settingsAtom), () => null);
   const sessionLane = useSessionLane();
@@ -309,6 +322,9 @@ function Editor({
   );
   const [media, setMedia] = useState<ReadonlyArray<DraftMedia>>(initial?.media ?? []);
   const [preview, setPreview] = useState<string | null>(null);
+  // Files picked this session, by media id: the web app cannot read the service's files back.
+  const [previews, setPreviews] = useState<Readonly<Record<string, string>>>({});
+  const [gifOpen, setGifOpen] = useState(false);
   const [focus, setFocus] = useState<{ readonly index: number; readonly at: number } | null>(null);
   const [active, setActive] = useState(0);
   const [selected, setSelected] = useState<Selected | null>(null);
@@ -515,6 +531,68 @@ function Editor({
     setPreview(URL.createObjectURL(file));
     refresh();
   };
+  /** X's Media: one photo set (up to 4) or a video, stored as the draft's next media set. */
+  const addMedia = async (files: ReadonlyArray<File>) => {
+    const big = files.find((f) => f.size > MEDIA_MAX_BYTES);
+    if (big !== undefined)
+      return setNotice(`Failed: ${big.name} is over ${MEDIA_MAX_BYTES / 1024 / 1024} MB`);
+    const d = await save(true).catch(report);
+    if (d === null) return;
+    const set = Math.max(0, ...d.media.map((m) => m.blockIndex)) + 1;
+    let known = new Set(d.media.map((m) => m.id));
+    for (const file of files) {
+      const exit = await mediaAdd({
+        draftId: d.id,
+        blockIndex: set,
+        kind: file.type.startsWith("video/") ? "video" : "image",
+        name: file.name,
+        base64: await toBase64(file),
+      });
+      if (Exit.isFailure(exit)) {
+        setNotice(`Failed: ${failText(exit.cause)}`);
+        break;
+      }
+      const added = exit.value.media.find((m) => !known.has(m.id));
+      if (added !== undefined)
+        setPreviews((p) => ({ ...p, [added.id]: URL.createObjectURL(file) }));
+      known = new Set(exit.value.media.map((m) => m.id));
+      setMedia(exit.value.media);
+    }
+    if (known.size > d.media.length) insert({ kind: "media", set, caption: "" });
+    refresh();
+  };
+  const pickMedia = () => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    input.accept = "image/*,video/*";
+    input.addEventListener("change", () => void addMedia([...(input.files ?? [])]));
+    input.click();
+  };
+  const mediaOf = (set: number): ReadonlyArray<MediaFile> =>
+    media
+      .filter((m) => m.blockIndex === set)
+      .toSorted((a, b) => a.position - b.position)
+      .map((m) => ({
+        id: m.id,
+        kind: m.kind,
+        name: m.path.split("/").pop() ?? m.path,
+        src: previews[m.id] ?? null,
+      }));
+  /** Takes a block out; a media set's files go with it. */
+  const removeBlock = async (i: number) => {
+    const b = blocks[i];
+    setBlocks((bs) =>
+      bs.length === 1 ? [{ kind: "body", text: "" }] : bs.filter((_, j) => j !== i),
+    );
+    if (b?.kind !== "media" || draft === null) return;
+    for (const m of media.filter((x) => x.blockIndex === b.set)) {
+      const exit = await mediaRemove({ draftId: draft.id, id: m.id });
+      if (Exit.isFailure(exit)) return setNotice(`Failed: ${failText(exit.cause)}`);
+      setMedia(exit.value.media);
+    }
+    refresh();
+  };
   const dropCover = async () => {
     if (draft === null || cover === undefined) return;
     const exit = await mediaRemove({ draftId: draft.id, id: cover.id });
@@ -621,16 +699,26 @@ function Editor({
   };
 
   const blocker = articleBlocker(title, body);
-  const atomic = blocks.some((b) => !isTextBlock(b));
-  const apiUsd = quote === null ? null : quote.articleUsd * 2;
+  // A link preview goes out as its link, which X's paste and its API both take.
+  const atomic = blocks.some((b) => !isTextBlock(b) && b.kind !== "link");
+  const inlineMedia = blocks.some((b) => b.kind === "media" || b.kind === "gif");
+  const mediaCount =
+    media.filter((m) => m.blockIndex > 0).length + blocks.filter((b) => b.kind === "gif").length;
+  // X's draft and publish requests, and the cover's upload.
+  const apiUsd =
+    quote === null || rates === null
+      ? null
+      : quote.articleUsd * 2 + (cover === undefined ? 0 : mediaCostUsd(rates, cover));
   // Why X's own editor cannot take it now; then the X API at its price is the way out instead.
   const laneBlock = !isElectron
     ? "Publish now needs X's editor, which runs in the desktop app"
     : !sessionLane
       ? "Session actions are off in Settings, X session"
-      : atomic
-        ? "Code, Markdown, LaTeX, dividers and posts go out through the X API: X's editor takes them only from its own Insert menu"
-        : null;
+      : inlineMedia
+        ? ARTICLE_MEDIA_BLOCKED
+        : atomic
+          ? "Code, Markdown, LaTeX, dividers and posts go out through the X API: X's editor takes them only from its own Insert menu"
+          : null;
   const upsell = access === false ? "X shows Articles only with Premium: Upgrade to unlock" : null;
   // Why each way out cannot run now; null when it can. Publish now goes through X's own editor.
   const ways: ReadonlyArray<Way> = [
@@ -641,7 +729,7 @@ function Editor({
       cost: <Cost label="free" />,
       blocked: upsell ?? laneBlock ?? blocker,
     },
-    ...(laneBlock === null || upsell !== null
+    ...(laneBlock === null || upsell !== null || inlineMedia
       ? []
       : [
           {
@@ -649,7 +737,7 @@ function Editor({
             label: "Publish now through the X API",
             detail: "No caption, everyone can reply · X API",
             cost: apiUsd === null ? <Cost label="…" /> : <Cost usd={apiUsd} />,
-            blocked: blocker ?? apiBlock(cover, replySettings, apiUsd),
+            blocked: blocker ?? apiBlock(inlineMedia, replySettings, apiUsd),
           },
         ]),
     {
@@ -660,14 +748,14 @@ function Editor({
           ? "Next free slot · X API"
           : `Next slot, ${fmtWhen(context.nextSlot)} · X API`,
       cost: apiUsd === null ? <Cost label="…" /> : <Cost usd={apiUsd} />,
-      blocked: blocker ?? apiBlock(cover, replySettings, apiUsd),
+      blocked: blocker ?? apiBlock(inlineMedia, replySettings, apiUsd),
     },
     {
       id: "schedule",
       label: "Schedule",
       detail: "Pick a time · X API",
       cost: apiUsd === null ? <Cost label="…" /> : <Cost usd={apiUsd} />,
-      blocked: blocker ?? apiBlock(cover, replySettings, apiUsd),
+      blocked: blocker ?? apiBlock(inlineMedia, replySettings, apiUsd),
     },
   ];
   const titleCount = charCount(title);
@@ -751,6 +839,10 @@ function Editor({
           words={words}
           restyle={restyle}
           insert={insert}
+          mediaFull={mediaCount >= ARTICLE_LIMITS.media}
+          onMedia={pickMedia}
+          // X's GIF search is the engine's, in the desktop with session actions on.
+          onGif={isElectron && sessionLane ? () => setGifOpen(true) : undefined}
           linkOpen={linkOpen}
           setLinkOpen={setLinkOpen}
         />
@@ -819,19 +911,22 @@ function Editor({
         <p className="px-4 text-[15px] text-[#71767b]">@{settings.handle}</p>
       )}
       {showPreview ? (
-        <ArticleBody blocks={toReaderBlocks(body)} />
+        <ArticleBody
+          blocks={toReaderBlocks(body, (set) =>
+            mediaOf(set).flatMap((f) =>
+              f.src === null || f.kind === "video" ? [] : [{ url: f.src, width: 0, height: 0 }],
+            ),
+          )}
+        />
       ) : (
         <ArticleBlocks
           blocks={blocks}
           focus={focus}
           onFocused={focused}
           handlersFor={handlersFor}
+          mediaOf={mediaOf}
           onAtomic={(i, b) => setBlock(i, b)}
-          onRemove={(i) =>
-            setBlocks((bs) =>
-              bs.length === 1 ? [{ kind: "body", text: "" }] : bs.filter((_, j) => j !== i),
-            )
-          }
+          onRemove={(i) => void removeBlock(i)}
         />
       )}
     </div>
@@ -950,6 +1045,9 @@ function Editor({
                 >
                   {words.toLocaleString("en")} words
                 </Check>
+                <Check label="Media" tone={mediaCount > ARTICLE_LIMITS.media ? "bad" : undefined}>
+                  {mediaCount} of {ARTICLE_LIMITS.media}
+                </Check>
                 <Check label="Cover">
                   {cover === undefined ? "none · 5:2 recommended" : "set"}
                 </Check>
@@ -1048,6 +1146,15 @@ function Editor({
       }
     >
       {editor}
+      {gifOpen ? (
+        <GifPicker
+          onClose={() => setGifOpen(false)}
+          onPick={(gif) => {
+            insert({ kind: "gif", url: gif.url, caption: "" });
+            setGifOpen(false);
+          }}
+        />
+      ) : null}
       {selected === null || locked || showPreview ? null : (
         <Bubble
           at={selected}
@@ -1082,9 +1189,9 @@ const sameOutcome = (o: Outcome, d: Draft | null) => {
   );
 };
 
-const apiBlock = (cover: DraftMedia | undefined, replies: ReplySettings, usd: number | null) =>
-  cover !== undefined
-    ? "A cover goes out only with Publish now: the X API lane cannot upload media yet"
+const apiBlock = (inlineMedia: boolean, replies: ReplySettings, usd: number | null) =>
+  inlineMedia
+    ? ARTICLE_MEDIA_BLOCKED
     : replies !== "everyone"
       ? "Through the X API everyone can reply: Publish now sets who can reply"
       : usd === null
@@ -1122,6 +1229,9 @@ function Toolbar({
   words,
   restyle,
   insert,
+  mediaFull,
+  onMedia,
+  onGif,
   linkOpen,
   setLinkOpen,
 }: {
@@ -1129,6 +1239,11 @@ function Toolbar({
   readonly words: number;
   readonly restyle: (kind: TextKind) => void;
   readonly insert: (block: ArticleBlock) => void;
+  /** At X's media limit for an Article. */
+  readonly mediaFull: boolean;
+  readonly onMedia: () => void;
+  /** X's GIF search; undefined where Xtend cannot open it. */
+  readonly onGif: (() => void) | undefined;
   readonly linkOpen: boolean;
   readonly setLinkOpen: (open: boolean) => void;
 }) {
@@ -1253,6 +1368,16 @@ function Toolbar({
           </button>
         }
       >
+        <MenuItem disabled={mediaFull} onClick={onMedia}>
+          <Image className="size-4" />
+          Media
+        </MenuItem>
+        {onGif === undefined ? null : (
+          <MenuItem disabled={mediaFull} onClick={onGif}>
+            <ImagePlay className="size-4" />
+            GIF
+          </MenuItem>
+        )}
         {INSERTS.map(([label, make, Icon]) => (
           <MenuItem key={label} onClick={() => insert(make())}>
             <Icon className="size-4" />
