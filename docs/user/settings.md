@@ -55,6 +55,12 @@ Desktop only, where your X session lives.
   preference of this window. The switches and their defaults are in
   [x.com inside Xtend](./x-view.md#clean-x).
 
+### Autoplay
+
+On the X session page. **Autoplay videos**, on by default: videos and GIFs in Xtend's X screens
+play muted while in view, one at a time. Off, they wait for your click. x.com's own pages follow
+X's Autoplay setting.
+
 ### Pool
 
 On the X session page. **Share what you see with the pool**, on by default. It sends public posts you scroll past to

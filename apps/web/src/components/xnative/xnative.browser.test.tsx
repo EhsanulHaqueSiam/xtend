@@ -125,11 +125,9 @@ it("draws what the engine received: the post, its video playing muted until a cl
   await expect.element(first.getByText("Day 30/ panels")).toBeVisible();
   const video = first.element().querySelector("video")!;
   expect(video.getAttribute("src")).toBe("https://video.twimg.com/high.mp4");
-  // As on X: it plays muted on its own while in view, and one click turns the sound on.
+  // As on X: it plays muted on its own while in view, with the player's controls (speed, picture
+  // in picture) already there.
   expect(video.muted).toBe(true);
-  expect(video.controls).toBe(false);
-  await first.getByRole("button", { name: "Unmute" }).click();
-  expect(video.muted).toBe(false);
   expect(video.controls).toBe(true);
   // The quoted post is inside the first, not a row of its own.
   expect(screen.getByRole("article").elements()).toHaveLength(1);
