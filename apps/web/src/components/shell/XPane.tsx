@@ -35,8 +35,11 @@ import { xPageBarAtom } from "../../state/xSettings";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
-/** Where the pane sits: over the main area on X's own pages, docked right beside a tool, or parked. */
-export type XPaneMode = "main" | "panel" | "hidden";
+/**
+ * Where the pane sits: over the main area on X's own pages, docked right beside a tool, over
+ * the tool's right side in a narrow window, or parked.
+ */
+export type XPaneMode = "main" | "panel" | "sheet" | "hidden";
 
 const stringField = (event: Event, field: "url" | "title"): string | null => {
   const value: unknown = Reflect.get(event, field);
@@ -305,18 +308,27 @@ export function XPane({
         // Over a native screen too while X's own dialog is up, sticky header included.
         mode === "main" && "z-30 col-start-2",
         mode === "panel" && "relative col-start-3 border-l border-border",
+        mode === "sheet" && "relative z-30 col-start-2 justify-self-end border-l border-border",
         // Parked under the app, never off screen, invisible or at opacity 0: Chromium skips
         // drawing those and gives X's page a frame a second, so its scroll events, redraws and
         // next pages lag the engine's steps. 1% under the opaque app is drawn and never seen.
         mode === "hidden" && "pointer-events-none fixed top-0 left-0 -z-10 h-full opacity-[0.01]",
       )}
-      style={mode === "hidden" ? { width } : mode === "main" ? { marginRight: inset } : undefined}
+      style={
+        mode === "hidden" || mode === "sheet"
+          ? { width }
+          : mode === "main"
+            ? { marginRight: inset }
+            : undefined
+      }
     >
       {mode === "panel" ? (
         <>
           <ResizeHandle />
           <PanelBar />
         </>
+      ) : mode === "sheet" ? (
+        <PanelBar />
       ) : mode === "main" ? (
         <XPageBar />
       ) : null}

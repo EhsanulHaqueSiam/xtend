@@ -191,6 +191,7 @@ moves between them with CSS only, never in the DOM, because moving a webview rel
 | ----------------- | ------------------------------------------------------------------------- |
 | `/x` (and `/`)    | over the main area; the route renders nothing                             |
 | a tool, panel on  | the right column, `xPanelWidthAtom` wide (360-760, dragged from its edge) |
+| the same, < 900px | a 360px sheet over the main area's right side, over a dimmed tool         |
 | a tool, panel off | parked under the app at the panel's width, session and scroll intact      |
 
 Parked means under the app, at 1% opacity and click-through, never off screen, `invisible` or
@@ -198,6 +199,11 @@ at opacity 0: Chromium draws no frames for a frame outside the viewport, and ski
 fully transparent or fully covered one, which then gets one frame a second. X's scroll events,
 its redraw of a virtualized list, its infinite scroll and video all wait on frames, so an
 engine step that scrolls X's page would outrun what X draws.
+
+Below 900px (rail, the tool's 496 minimum and the panel's 360) a docked panel would squeeze the
+tool, so the panel is a sheet: the webview sits over the tool in the same element, and the dimmed
+tool, Esc or ⌘\ closes it. It opens only for the user: narrowing into it closes the panel, a section
+change moves X without opening it, and a route sent from X closes it so its screen shows.
 
 `⌘\` toggles the panel; from `/x` it returns to the last tool with the panel open. The panel
 bar shows the path and has back, forward, reload, full size (`/x`), open in browser and close.
