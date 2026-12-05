@@ -1558,8 +1558,11 @@ export function route(
         }),
         r("NBALiveGame", { rest_id: id }),
         ...posts,
+        // X asks for a game's odds until it is final.
+        ...(state.game(id)?.status === "COMPLETED" ? [] : [r("NBAGameOdds", { rest_id: id })]),
       ],
-      render: ([, hydrate, schedule, , b]) => {
+      render: ([, hydrate, schedule, , ...rest]) => {
+        const b = posts.length === 0 ? undefined : rest[0];
         const g = hydrate?.games?.[0];
         if (g === undefined)
           return `${header("Game")}<div class="empty"><h3>Hmm...this page doesn't exist.</h3></div>`;

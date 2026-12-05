@@ -2886,6 +2886,12 @@ describe("renderEngineBatch for X's sports pages", () => {
         clock: null,
         halftime: false,
         lastPlay: null,
+        lineScore: null,
+        boxScore: null,
+        venue: null,
+        broadcasts: null,
+        watchUrl: null,
+        odds: null,
       },
       expect.objectContaining({ gameId: "32", status: "SCHEDULED" }),
     ]);
@@ -2939,7 +2945,35 @@ describe("renderEngineBatch for X's sports pages", () => {
         quarter: 3,
         scheduled_ms: "1793584800000",
         status: "IN_PROGRESS",
+        venue: { name: "Bay Arena", city: "Harbor City" },
       },
+      line_score: {
+        periods: [
+          { period: 2, period_type: "QUARTER", away_points: 25, home_points: 31 },
+          { period: 1, period_type: "QUARTER", away_points: 30, home_points: 28 },
+        ],
+      },
+      boxscore: {
+        away: {
+          players: [
+            {
+              name: "Ana Ruiz",
+              jersey_number: "7",
+              position: "G",
+              starter: true,
+              played: true,
+              player: { id: "UGxheWVyOjE=", rest_id: "1001" },
+              stats: { minutes: "31:04", points: 22, plus_minus: -4, extra: { nested: 1 } },
+            },
+            { name: "Bo Lind", starter: false, played: false, player: { rest_id: "1002" } },
+            { name: "No Id", played: true },
+          ],
+          team_stats: { points: 82, field_goals_made: 30, field_goals_att: 70 },
+        },
+        home: { players: [] },
+      },
+      broadcasts: [{ network: "Net One" }, { network: "Net Two" }, { network: "Net One" }],
+      watch_link: { game_page_url: "https://watch.example/41" },
     };
     const hydrate = renderEngineBatch(
       "NBAGameHydrate",
@@ -2959,8 +2993,80 @@ describe("renderEngineBatch for X's sports pages", () => {
         clock: "00:00",
         halftime: false,
         lastPlay: { kind: "REBOUND", description: "Raptors offensive rebound" },
+        lineScore: [
+          { period: 2, periodType: "QUARTER", away: 25, home: 31 },
+          { period: 1, periodType: "QUARTER", away: 30, home: 28 },
+        ],
+        boxScore: {
+          away: {
+            players: [
+              {
+                playerId: "1001",
+                name: "Ana Ruiz",
+                position: "G",
+                jersey: "7",
+                starter: true,
+                played: true,
+                stats: { minutes: "31:04", points: 22, plus_minus: -4 },
+              },
+              {
+                playerId: "1002",
+                name: "Bo Lind",
+                position: null,
+                jersey: null,
+                starter: false,
+                played: false,
+                stats: null,
+              },
+            ],
+            team: { points: 82, field_goals_made: 30, field_goals_att: 70 },
+          },
+          home: { players: [], team: null },
+        },
+        venue: { name: "Bay Arena", city: "Harbor City" },
+        broadcasts: ["Net One", "Net Two"],
+        watchUrl: "https://watch.example/41",
+        odds: null,
       },
     ]);
+    // X's odds call answers with the odds alone, for the game its request names.
+    const market = (title: string, sub_title: string) => ({ title, sub_title });
+    const odds = renderEngineBatch(
+      "NBAGameOdds",
+      { rest_id: "41" },
+      {
+        data: {
+          nba_game: {
+            betting_odds_v2: {
+              away_team_odds: {
+                spread: market("-5.5", "-110"),
+                total: market("O 232.5", "-118"),
+                money_line: market("-235", ""),
+              },
+              home_team_odds: { spread: market("+5.5", "-118") },
+              url: "https://sportsbook.example/event/41",
+            },
+          },
+        },
+      },
+    );
+    expect([odds.key, odds.games?.length, odds.games?.[0]?.odds]).toEqual([
+      "41",
+      1,
+      {
+        away: {
+          spread: { title: "-5.5", subTitle: "-110" },
+          total: { title: "O 232.5", subTitle: "-118" },
+          moneyLine: { title: "-235", subTitle: null },
+        },
+        home: { spread: { title: "+5.5", subTitle: "-118" }, total: null, moneyLine: null },
+        url: "https://sportsbook.example/event/41",
+      },
+    ]);
+    expect(odds.games?.[0]).toEqual(expect.objectContaining({ status: null, lineScore: null }));
+    // No market to show: no odds, and nothing else said of the game.
+    const none = renderEngineBatch("NBAGameOdds", { rest_id: "41" }, { data: { nba_game: {} } });
+    expect(none.games?.[0]?.odds).toBe(null);
     // X's re-poll while live: the score alone, no new plays.
     const poll = renderEngineBatch(
       "NBALiveGame",
@@ -2978,6 +3084,9 @@ describe("renderEngineBatch for X's sports pages", () => {
       expect.objectContaining({
         away: { abbreviation: null, name: null, points: 84, timeouts: null, bonus: null },
         lastPlay: null,
+        lineScore: null,
+        boxScore: null,
+        broadcasts: null,
       }),
     ]);
     const day = renderEngineBatch(
