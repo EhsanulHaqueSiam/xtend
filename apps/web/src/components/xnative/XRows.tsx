@@ -250,7 +250,7 @@ function RowList<A>({
   readonly endReached: (() => void) | undefined;
 }) {
   const list = useRef<VirtuosoHandle>(null);
-  const place = useKeepPlace(list, waitKey);
+  const place = useKeepPlace(list, scroller, waitKey);
   return (
     <Virtuoso
       ref={list}
