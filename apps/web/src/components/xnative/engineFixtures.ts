@@ -802,7 +802,13 @@ export function synth(): Readonly<Record<string, Fixture>> {
     meta: meta("post", "A post page: the focal post with a photo and four replies", [
       `/post/${focal.postId}?h=${focal.author.handle}`,
     ]),
-    batches: [batch("TweetDetail", focal.postId, [focal, ...replies], { users: PEOPLE })],
+    batches: [
+      batch("TweetDetail", focal.postId, [focal, ...replies], {
+        users: PEOPLE.map((user) =>
+          user.userId === focal.author.userId ? { ...user, offersSubscriptions: true } : user,
+        ),
+      }),
+    ],
   };
 
   // An X Article: its post carries the card, X's reader page the body. Built apart from `say` so
@@ -886,7 +892,15 @@ export function synth(): Readonly<Record<string, Fixture>> {
     ],
   };
 
-  const profileUser = PEOPLE[0]!;
+  const profileUser: EngineUser = {
+    ...PEOPLE[0]!,
+    offersSubscriptions: true,
+    canMessage: true,
+    profileDetails: {
+      category: "Writer",
+      birthday: { month: 6, day: 12, year: 1994, visibility: "Public", yearVisibility: "Self" },
+    },
+  };
   const pinned = say(
     0,
     "Start here: everything I learned growing an account from zero to 48k.",
@@ -905,6 +919,17 @@ export function synth(): Readonly<Record<string, Fixture>> {
         users: [{ ...profileUser, pinnedPostId: pinned.postId }],
       }),
       batch("UserTweets", profileUser.userId, own, { users: PEOPLE }),
+      batch("FriendsFollowingList", profileUser.userId, [], {
+        top: null,
+        bottom: null,
+        knownFollowers: 5,
+        knownFollowerPreview: PEOPLE.slice(3, 6).map(({ userId, handle, name, avatarUrl }) => ({
+          userId,
+          handle,
+          name,
+          avatarUrl,
+        })),
+      }),
     ],
   };
 

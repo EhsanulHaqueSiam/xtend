@@ -40,7 +40,7 @@ import { useDropPost } from "../shell/drops";
 import { Menu, MenuItem } from "../ui/menu";
 import { useXPress } from "./useXPress";
 import { useExplainPost } from "./GrokExplain";
-import { FollowButton } from "./FollowButton";
+import { FollowButton, SubscribeButton } from "./FollowButton";
 import { HoverCard } from "./HoverCard";
 import { viewerAtom } from "./MediaViewer";
 import { ContextLine, LinkCard, Note, Poll } from "./PostParts";
@@ -912,6 +912,9 @@ export function XPostView({
           {author !== undefined && youFollow(engine, author) ? null : (
             <FollowButton user={author} size="sm" />
           )}
+          {!own && author?.offersSubscriptions === true && author.subscribed !== true ? (
+            <SubscribeButton user={author} />
+          ) : null}
           <span className="flex shrink-0 items-center gap-3">
             {grok}
             {menu}

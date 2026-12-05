@@ -5,6 +5,7 @@ import type {
   EngineXArticle,
   EngineRecord,
   EngineBatch,
+  EngineBirthday,
   EngineBookmarkFolder,
   EngineBroadcastRow,
   EngineCard,
@@ -601,6 +602,7 @@ function readUser(value: unknown): EngineUser | undefined {
   const pinned = arr(record(user.pinned_items).tweet_ids_str ?? legacy.pinned_tweet_ids_str);
   const privacy = record(user.privacy);
   const flag = (a: unknown, b: unknown) => (typeof a === "boolean" ? a : b === true);
+  const canMessage = record(user.dm_permissions).can_dm ?? legacy.can_dm;
   return {
     userId,
     handle: handle.toLowerCase(),
@@ -635,6 +637,27 @@ function readUser(value: unknown): EngineUser | undefined {
     ...(typeof user.super_follow_eligible === "boolean"
       ? { offersSubscriptions: user.super_follow_eligible }
       : {}),
+    ...(typeof user.super_following === "boolean" ? { subscribed: user.super_following } : {}),
+    ...(typeof canMessage === "boolean" ? { canMessage } : {}),
+  };
+}
+
+function readBirthday(value: unknown): EngineBirthday | null {
+  const birthdate = record(value);
+  const { day, month, year } = birthdate;
+  if (typeof month !== "number" || !Number.isInteger(month) || month < 1 || month > 12) return null;
+  const fullYear =
+    typeof year === "number" && Number.isInteger(year) && year >= 1000 && year <= 9999
+      ? year
+      : null;
+  const lastDay = new Date(Date.UTC(fullYear ?? 2000, month, 0)).getUTCDate();
+  if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > lastDay) return null;
+  return {
+    day,
+    month,
+    year: fullYear,
+    visibility: asString(birthdate.visibility) ?? null,
+    yearVisibility: asString(birthdate.year_visibility) ?? null,
   };
 }
 
@@ -1893,7 +1916,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
             const conversation = conversations.get(p.postId);
             return conversation === undefined ? p : { ...p, conversation };
           }),
-    users: readUsers(body),
+    users: readUsers(body, op === "UserByScreenName" ? result(data.user) : undefined),
     people,
     sections,
     order,
@@ -2405,7 +2428,7 @@ function readClaims(op: string, data: Json): ReadonlyArray<string> | undefined {
 }
 
 /** Everyone a response names, in either user shape, first sighting per id. */
-function readUsers(body: unknown): ReadonlyArray<EngineUser> {
+function readUsers(body: unknown, profile?: Json): ReadonlyArray<EngineUser> {
   const found = new Map<string, EngineUser>();
   const stack: Array<unknown> = [body];
   while (stack.length > 0) {
@@ -2421,7 +2444,20 @@ function readUsers(body: unknown): ReadonlyArray<EngineUser> {
       !found.has(node.rest_id)
     ) {
       const user = readUser(node);
-      if (user !== undefined) found.set(user.userId, user);
+      if (user === undefined) continue;
+      found.set(
+        user.userId,
+        node === profile
+          ? {
+              ...user,
+              profileDetails: {
+                category:
+                  asString(record(arr(record(node.professional).category)[0]).name)?.trim() || null,
+                birthday: readBirthday(record(node.legacy_extended_profile).birthdate),
+              },
+            }
+          : user,
+      );
     }
     const values = Object.values(node);
     for (let i = values.length - 1; i >= 0; i--) stack.push(values[i]);
@@ -2446,13 +2482,20 @@ export const isKnownFollowersUrl = (url: string) =>
  */
 export function renderKnownFollowers(url: string, body: unknown): EngineBatch | null {
   const userId = URL.canParse(url) ? new URL(url).searchParams.get("user_id") : null;
-  const count = record(body).total_count;
+  const response = record(body);
+  const count = response.total_count;
   if (userId === null || !X_ID.test(userId) || !Number.isSafeInteger(count) || Number(count) < 0)
     return null;
   return {
     ...renderEngineBatch("FriendsFollowingList", {}, {}),
     key: userId,
     knownFollowers: Number(count),
+    knownFollowerPreview: arr(response.users)
+      .slice(0, 3)
+      .flatMap((value) => {
+        const legacy = record(value);
+        return miniUser({ rest_id: legacy.id_str, legacy });
+      }),
   };
 }
 

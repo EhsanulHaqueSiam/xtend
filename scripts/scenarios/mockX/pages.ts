@@ -1615,10 +1615,15 @@ export function route(
           title: "Messages / X",
           requests: [],
           render: () =>
-            routeDialog(
-              "Send post",
-              `<input aria-label="Search people" placeholder="Search people"><button disabled>Send</button>`,
-            ),
+            q.has("recipient_id")
+              ? routeDialog(
+                  "New message",
+                  `<p>@${esc(state.user(q.get("recipient_id") ?? "")?.handle ?? "")}</p><textarea aria-label="Message"></textarea><button disabled>Send</button>`,
+                )
+              : routeDialog(
+                  "Send post",
+                  `<input aria-label="Search people" placeholder="Search people"><button disabled>Send</button>`,
+                ),
         }
       : {
           title: "Chat / X",
@@ -1933,10 +1938,10 @@ export function route(
         const buttons = own
           ? `<a href="/settings/profile" data-testid="editProfileButton">Edit profile</a>`
           : `<button data-testid="userActions" aria-label="More" aria-haspopup="menu" aria-expanded="false" data-menu="profile:${esc(live.handle)}">…</button>
-             <a href="/messages/compose?recipient_id=${live.userId}" data-testid="sendDMFromProfile" aria-label="Message">✉</a>
+             ${live.canMessage === true ? `<a href="/messages/compose?recipient_id=${live.userId}" data-testid="sendDMFromProfile" aria-label="Message">✉</a>` : ""}
              ${live.youFollow ? `<button aria-label="${bell ? "Turn off post notifications" : "Turn on post notifications"}" data-bell="${live.userId}">🔔</button>` : ""}
              <span>${followButton(live)}</span>
-             ${state.isCreator(live.userId) ? `<button aria-label="Subscribe to @${esc(live.handle)}" data-subscribe="${live.userId}">Subscribe</button>` : ""}`;
+             ${live.subscribed === true ? "<span>Subscribed</span>" : state.isCreator(live.userId) ? `<button aria-label="Subscribe to @${esc(live.handle)}" data-subscribe="${live.userId}">Subscribe</button>` : ""}`;
         return `${header(live.name)}<div data-testid="UserProfileHeader_Items">
           <img alt="" src="${esc(live.bannerUrl ?? "")}" class="banner-img">
           <div class="profile-row">${avatar(live.avatarUrl, live.handle)}<div class="profile-actions">${buttons}</div></div>
