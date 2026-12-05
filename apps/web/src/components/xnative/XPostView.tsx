@@ -47,7 +47,8 @@ import { ContextLine, LinkCard, Note, Poll } from "./PostParts";
 import { PostEditor } from "./PostEditor";
 import { RichText } from "./RichText";
 import { SpaceCard } from "./SpaceCard";
-import { avatar96, engagement, viewsPerHour, xAge, xStamp } from "./format";
+import { avatar96, engagement, viewsPerHour, xStamp } from "./format";
+import { useMinute, XAge } from "./XAge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 export const postUrl = (p: EnginePost) => `https://x.com/${p.author.handle}/status/${p.postId}`;
@@ -377,7 +378,7 @@ export function QuoteBox({
         ) : null}
         <Affiliate user={qAuthor} />
         <span className={cn("truncate", X_GRAY)}>
-          @{quoted.author.handle} · {xAge(quoted.createdAt)}
+          @{quoted.author.handle} · <XAge iso={quoted.createdAt} />
         </span>
       </div>
       <p className="line-clamp-6 px-3 pt-0.5 pb-3 text-[15px] leading-5 break-words whitespace-pre-wrap">
@@ -475,6 +476,7 @@ function Action({
 
 /** Xtend's line under a post: how it is doing, in mono, out of X's way. */
 function XtendLine({ post }: { readonly post: EnginePost }) {
+  useMinute();
   const er = engagement(post);
   const vph = viewsPerHour(post);
   if (er === null && vph === null) return null;
@@ -1010,7 +1012,7 @@ export function XPostView({
                 ·{" "}
                 <Tooltip>
                   <TooltipTrigger render={<time dateTime={post.createdAt} />}>
-                    {xAge(post.createdAt)}
+                    <XAge iso={post.createdAt} />
                   </TooltipTrigger>
                   <TooltipPopup>{xStamp(post.createdAt)}</TooltipPopup>
                 </Tooltip>

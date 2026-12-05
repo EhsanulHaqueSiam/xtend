@@ -1,15 +1,8 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import type { EngineModule, EnginePost } from "@xtend/contracts";
-import {
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-import { type StateSnapshot, Virtuoso, type VirtuosoHandle } from "react-virtuoso";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 
 import {
   type AnySurface,
@@ -20,6 +13,7 @@ import {
   updateEngine,
 } from "../../state/engine";
 import { loadNewPosts } from "../../state/x";
+import { useForgetPlace, useKeepPlace } from "./keepPlace";
 import { PostRail } from "./PostRail";
 import { useXScrollParent, XColumn } from "./XColumn";
 import { Avatar, postUrl, XPostView } from "./XPostView";
@@ -27,9 +21,6 @@ import { useMore, WhoToFollow, XEmpty } from "./XRows";
 
 const isPost = (item: EnginePost | EngineModule | undefined): item is EnginePost =>
   item !== undefined && "postId" in item;
-
-/** Where each list was left (scroll and measured heights), so Back lands on the same post. */
-const places = new Map<AnySurface, StateSnapshot>();
 
 const isEditable = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
@@ -101,20 +92,14 @@ function PostList({
 }) {
   const scroller = useXScrollParent();
   const more = useMore(scroller, surface, items.length);
-  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- saves where the list was left as it unmounts, before its handle detaches, even mid-scroll.
-  useLayoutEffect(
-    () => () => {
-      if (keepPlace) list.current?.getState((state) => places.set(surface, state));
-    },
-    [keepPlace, list, surface],
-  );
+  const place = useKeepPlace(list, surface, keepPlace);
   if (scroller === null) return null;
   return (
     <Virtuoso
       ref={list}
       customScrollParent={scroller}
       data={items}
-      {...(keepPlace && places.has(surface) ? { restoreStateFrom: places.get(surface)! } : {})}
+      {...place}
       computeItemKey={(_, item) => (isPost(item) ? item.postId : item.id)}
       increaseViewportBy={800}
       endReached={more}
@@ -182,13 +167,6 @@ export function Timeline({
   const shown = items[Math.min(selected, items.length - 1)];
   const current = isPost(shown) ? shown : undefined;
   const quoted = (id: string | null) => (id === null ? undefined : engine.posts.get(id));
-  const [, setMinute] = useState(0);
-  // Ages ("4m") move on while the list sits open; one re-render a minute is enough.
-  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- minute interval so post ages re-render.
-  useEffect(() => {
-    const timer = setInterval(() => setMinute((n) => n + 1), 60_000);
-    return () => clearInterval(timer);
-  }, []);
 
   // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- window keyboard listener for j/k/l/b and friends on the list.
   useEffect(() => {
@@ -233,11 +211,7 @@ export function Timeline({
     return () => window.removeEventListener("keydown", onKey);
   }, [current, open, items, selected]);
 
-  const emptied = items.length === 0;
-  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- forgets the place the list saved as it emptied, so a refreshed list starts at X's top.
-  useEffect(() => {
-    if (emptied) places.delete(surface);
-  }, [emptied, surface]);
+  useForgetPlace(surface, items.length === 0);
   const showNew = () => {
     setEngine(updateEngine((s) => showWaiting(s, surface)));
     setSelected(0);
