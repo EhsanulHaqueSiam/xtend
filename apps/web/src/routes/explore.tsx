@@ -274,6 +274,7 @@ function ExploreScreen() {
               <Search className="size-4 shrink-0 text-[#71767b]" />
               <input
                 aria-label="Search X"
+                data-shortcut="x-search"
                 placeholder="Search"
                 className="min-w-0 flex-1 bg-transparent text-[15px] outline-hidden placeholder:text-[#71767b]"
                 value={q}

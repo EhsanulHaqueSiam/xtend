@@ -79,6 +79,9 @@ export const connectionAtom = Atom.make((get): ConnectionState => {
 /** Whether the ⌘K palette is open. */
 export const paletteOpenAtom = Atom.make(false);
 
+/** Whether the keyboard shortcuts list (?) is open. */
+export const shortcutsOpenAtom = Atom.make(false);
+
 /** Drafts waiting in the queue; refetched whenever a draft changes status. */
 export const queuedDraftsAtom = clientRuntime.atom((get) =>
   Effect.gen(function* () {

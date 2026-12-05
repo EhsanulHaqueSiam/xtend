@@ -473,6 +473,7 @@ export function HomeComposer() {
         ) : null}
         <StyledArea
           ref={box}
+          data-shortcut="post"
           styles={styles}
           font="py-2 text-[20px] leading-6"
           aria-label="Post text"

@@ -777,6 +777,7 @@ function ChatScreen() {
           <button
             type="button"
             aria-label="New message"
+            data-shortcut="new-message"
             className={cn("no-drag", ROUND)}
             onClick={() => void startChat()}
           >

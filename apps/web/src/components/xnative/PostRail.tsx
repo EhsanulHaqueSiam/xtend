@@ -138,7 +138,7 @@ export function PostRail({
         </button>
       </RailPanel>
       <p className="px-1 font-mono text-[11.5px] leading-5 text-muted-foreground">
-        J/K move · Enter open · L like · S save · O open on X
+        J/K move · Enter open · R reply · L like · ? all keys
       </p>
     </>
   );
