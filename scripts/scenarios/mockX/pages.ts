@@ -518,6 +518,9 @@ export function route(
   const lower = first.toLowerCase();
 
   if (lower === "i" && second === "radar" && fourth === undefined) return radarPage(state, third);
+  // X's reply intent (the desktop's way into a reply) opens the composer on the post it names.
+  if (lower === "intent" && second === "post")
+    return { title: "X", requests: [], redirect: `/compose/post${url.search}`, render: () => "" };
   // X's Spaces (bundle.AudioSpacePeek, AudioSpaceStart): /i/spaces/<id> opens its peek.
   if (lower === "i" && second === "spaces" && third !== undefined) {
     if (third === "start")

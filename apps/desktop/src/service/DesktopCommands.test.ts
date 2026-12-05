@@ -60,6 +60,8 @@ it("types into the compose modal, not the inline composer behind it, and presses
       case "DOM.setFileInputFiles":
         log.push(`files ${params.nodeId} ${String(params.files)}`);
         return {};
+      case "Runtime.evaluate":
+        return { result: { value: loaded.length > 0 ? "/compose/post" : "/home" } };
       default:
         throw new Error(`unexpected ${method}`);
     }
@@ -157,6 +159,17 @@ const composer = (log: Array<string>, uploadedAt = 0) => ({
         return {};
       case "DOM.setFileInputFiles":
         return {};
+      // X's composer as a page of its own once loaded, Home again once it has the post.
+      case "Runtime.evaluate":
+        return {
+          result: {
+            value: log
+              .findLast((l) => l.startsWith("load ") || l === "press Post")
+              ?.startsWith("load ")
+              ? "/compose/post"
+              : "/home",
+          },
+        };
       default:
         throw new Error(`unexpected ${method}`);
     }
@@ -309,7 +322,8 @@ it("tells a composer that never drew its text box from one that failed after typ
 
   drawn = true;
   const unconfirmed = run(post("second")).catch((error: unknown) => error);
-  await vi.advanceTimersByTimeAsync(15_000);
+  // The first one's composer is still open: the second waits for it to leave, then takes it.
+  await vi.advanceTimersByTimeAsync(18_000);
   const error = await unconfirmed;
   expect(error).toMatchObject({ message: "x.com did not confirm the post" });
   expect(error).not.toHaveProperty("notAttempted");
@@ -602,4 +616,38 @@ it("refuses an edit untouched past the service's deadline for it, or when Settin
   await vi.runAllTimersAsync();
   await expect(slow).resolves.toMatchObject({ notAttempted: true });
   expect(log).toEqual([]);
+});
+
+it("loads X's composer once X's last one has gone, and types only once X's page is the composer", async () => {
+  vi.useFakeTimers({ now: T0 });
+  const log: Array<string> = [];
+  const page = composer(log);
+  // The thread's last post went out: X's composer leaves 2s later, and the load that follows
+  // settles while X's page still reads Home for another second.
+  const at = () => vi.getMockedSystemTime()!.getTime() - T0;
+  const cdp = (method: string, params?: Record<string, unknown>) => {
+    const now = at();
+    if (method === "Runtime.evaluate" && now < 3_000)
+      return Promise.resolve({ result: { value: now < 2_000 ? "/compose/post" : "/home" } });
+    if (method === "Input.insertText") log.push(now < 3_000 ? "typing on Home" : "typing");
+    return page.cdp(method, params);
+  };
+  const posting = postThroughComposer(
+    {
+      loadURL: async (url) =>
+        void log.push(`load ${url}${at() < 2_000 ? " over X's composer" : ""}`),
+    },
+    cdp,
+    { ...post("second"), replyToPostId: "41" },
+    async () => "42",
+    T0 + 60_000,
+  );
+  await vi.runAllTimersAsync();
+  await expect(posting).resolves.toBe("42");
+  expect(log).toEqual([
+    "load https://x.com/intent/post?in_reply_to=41",
+    "typing",
+    "type second",
+    "press Post",
+  ]);
 });

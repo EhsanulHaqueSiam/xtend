@@ -503,6 +503,10 @@ const pick = async (cdp: Cdp, nodeId: number, value: string) =>
   (await callOn(cdp, nodeId, PICK, value)) === true;
 
 const TEXTBOX = 'div[data-testid="tweetTextarea_0"]';
+// X's composer as a page of its own; a reply opens on X's intent, which may keep its own path.
+const COMPOSER_ROUTE = /^\/(?:compose|intent)\/post$/;
+// X leaves its composer as soon as it has the post; a composer left open (a failed post) stays.
+const LEAVE_MS = 3_000;
 
 const missing = (what: string) =>
   new NotAttempted(`x.com's composer has no ${what}; nothing was posted`);
@@ -944,6 +948,11 @@ export async function postThroughComposer(
   deadline: number,
 ): Promise<string> {
   const step = (ms: number) => Math.min(Date.now() + ms, deadline);
+  // X's composer leaves by itself after a post (a thread's last one). Loaded before it has gone,
+  // X's navigation aborts the load or settles it early; typed then, a reply could land in Home's box.
+  const onComposer = async () => COMPOSER_ROUTE.test(await pathname(cdp).catch(() => ""));
+  const leaving = step(LEAVE_MS);
+  while (Date.now() < leaving && (await onComposer())) await sleep(POLL_MS);
   // Until the first keystroke a failure leaves nothing that could become a post.
   await until(
     contents.loadURL(
@@ -954,7 +963,19 @@ export async function postThroughComposer(
     deadline,
     "x.com's composer did not load",
   )
-    .then(() => waitForNode(cdp, TEXTBOX, step(COMPOSER_TIMEOUT_MS)))
+    // Settled early, the page may still be the last one, or swap documents under a lookup.
+    .then(async () => {
+      const by = step(COMPOSER_TIMEOUT_MS);
+      for (;;) {
+        const opened = await onComposer();
+        if (opened && (await query(cdp, TEXTBOX).catch(() => [])).length > 0) return;
+        if (Date.now() >= by)
+          throw opened
+            ? new Error(`composer element not ready: ${TEXTBOX}`)
+            : new NotAttempted("x.com did not open its composer; nothing was posted");
+        await sleep(POLL_MS);
+      }
+    })
     .catch((error: unknown) => {
       throw untouched(error);
     });
