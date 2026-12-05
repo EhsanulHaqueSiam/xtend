@@ -8,11 +8,26 @@ import {
   watchChat,
   xChatEditText,
   xChatFirst,
-  xChatInfo,
+  xChatInfoMenu,
+  xChatInfoStep,
+  xChatPasscodeKey,
   xChatSearch,
   xChatSend,
 } from "./chat";
 import { markXReady, registerXWebview, xOverEnded, type XWebview } from "./x";
+import {
+  CONFIRM,
+  infoDialog,
+  INFO,
+  nickname,
+  pinField,
+  pinScreen,
+  safety,
+  SAFETY,
+  subPage,
+  VANISHING,
+  WELCOME,
+} from "../../test/xChat";
 
 // X's chat embed as it draws (abs.twimg.com/x-web/xchat/embed, pin-page-rweb): a row's link
 // holds its face, then name and time over the preview, then its muted and unread marks.
@@ -45,6 +60,10 @@ const CONVERSATION = `<div data-testid="dm-container"><div data-testid="dm-conve
     )}
   </div></div></div>`;
 const PIN = `<div><h1 data-testid="pin-title">Enter your passcode</h1><div data-testid="pin-code-input-container"><input><input><input><input></div></div>`;
+
+/** Draws `markup` at the end of X's chat root, as X adds a dialog to it. */
+const addTo = (root: ShadowRoot, markup: string) =>
+  root.append(document.createRange().createContextualFragment(markup));
 
 /** X's page in this document, for one test: the chat host's open shadow root drawing `markup`. */
 const drawX = (markup: string) => {
@@ -151,6 +170,160 @@ it("reads X's passcode screen as locked, with nothing else", () => {
     items: null,
     search: null,
   });
+});
+
+it("reads X's passcode screens in X's words, and how many digits X's field holds, never the digits", () => {
+  using _welcome = drawX(WELCOME);
+  expect(readChat(document, "/i/chat").passcode).toEqual({
+    title: "Welcome to the new X Chat",
+    subtitle: "",
+    notes: [
+      {
+        icon: "icon-dms-lock",
+        title: "End-to-End Encryption",
+        text: "Messages are end-to-end encrypted across all your devices.",
+      },
+      {
+        icon: "icon-passcode",
+        title: "Set Passcode",
+        text: "In order to secure your messages, you’ll need to set up a passcode.",
+      },
+    ],
+    digits: 0,
+    filled: 0,
+    error: null,
+    buttons: [{ id: "pin-onboarding-setup-now", label: "Create Passcode" }],
+  });
+
+  // Creating it, X shows each digit typed; entering it, a dot.
+  using _create = drawX(pinScreen("Create Passcode", "73", false));
+  const create = readChat(document, "/i/chat/pin/new");
+  expect(create.passcode).toMatchObject({ title: "Create Passcode", digits: 4, filled: 2 });
+  expect(JSON.stringify(create)).not.toMatch(/7|3/);
+  using _enter = drawX(
+    pinScreen(
+      "Enter Passcode",
+      "1",
+      true,
+      '<span role="alert" data-testid="pin-error">The passcode you entered was incorrect</span><div class="mt-6"><button data-testid="pin-forgot-pin">Forgot passcode</button></div>',
+    ),
+  );
+  expect(readChat(document, "/i/chat").passcode).toMatchObject({
+    subtitle: "A personal key that secures your messages.",
+    filled: 1,
+    error: "The passcode you entered was incorrect",
+    buttons: [{ id: "pin-forgot-pin", label: "Forgot passcode" }],
+  });
+});
+
+it("reads X's conversation info and the pages X opens from it, in X's own words", () => {
+  using x = drawX(CONVERSATION);
+  // X may draw its dialogs in its document as well as in its chat root.
+  const portal = document.createElement("div");
+  document.body.append(portal);
+  portal.innerHTML = infoDialog(INFO);
+  expect(readChat(document, "/i/chat/11-22/info").info).toEqual({
+    page: "info",
+    name: "Ann",
+    sub: "@ann",
+    avatars: ["https://pbs.twimg.com/profile_images/1/a.jpg"],
+    edit: "Edit nickname",
+    actions: [
+      { label: "Voice", icon: "icon-phone-stroke", disabled: false, menu: false, handle: null },
+      {
+        label: "Video",
+        icon: "icon-camera-video-stroke",
+        disabled: true,
+        menu: false,
+        handle: null,
+      },
+      {
+        label: "Profile",
+        icon: "icon-people2-stroke",
+        disabled: false,
+        menu: false,
+        handle: "ann",
+      },
+      { label: "More", icon: "icon-more", disabled: false, menu: true, handle: null },
+    ],
+    rows: [
+      {
+        label: "Disappearing Messages",
+        value: "Off",
+        icon: "icon-chat-bubble-temp",
+        disabled: false,
+      },
+      { label: "Safety Number", value: "Unverified", icon: "icon-lock-stroke", disabled: false },
+    ],
+  });
+  // The conversation under it reads on; a confirm over X's info is read with it.
+  portal.insertAdjacentHTML("beforeend", CONFIRM);
+  expect(readChat(document, "/i/chat/11-22/info")).toMatchObject({
+    title: "Ann",
+    confirm: {
+      title: "Block Messages",
+      description: "They will no longer be able to send you message requests or messages.",
+      buttons: ["Cancel", "Confirm"],
+    },
+  });
+  portal.remove();
+
+  const page = (markup: string) => {
+    x.root.querySelector('[role="dialog"]')?.remove();
+    addTo(x.root, infoDialog(markup));
+    return readChat(document, "/i/chat/11-22/info");
+  };
+  expect(page(VANISHING).info).toEqual({
+    page: "vanishing",
+    title: "Set disappearing messages",
+    note: "After messages in this chat get read, they will vanish after the selected time below.",
+    options: [
+      { label: "None", selected: false, disabled: false },
+      { label: "1 hour", selected: true, disabled: false },
+      { label: "1 day", selected: false, disabled: false },
+    ],
+  });
+  expect(page(SAFETY).info).toEqual({
+    page: "safety",
+    title: "Safety number",
+    numbers: [
+      ["12345", "67890", "11111", "22222"],
+      ["33333", "44444", "55555", "66666"],
+      ["77777", "88888", "99999", "00001"],
+    ],
+    note: "To verify end-to-end encryption with Ann, compare numbers above with their device.",
+    button: "Mark as verified",
+  });
+  // X's placeholder while it loads the number is no number.
+  expect(
+    page(safety('<div class="flex"><div class="skeleton"><span>00000</span></div></div>')).info,
+  ).toMatchObject({
+    page: "safety",
+    numbers: [],
+  });
+  expect(page(nickname("Annie")).info).toEqual({
+    page: "nickname",
+    title: "Nickname",
+    note: "Nicknames are end-to-end encrypted and visible only to you.",
+    label: "Nickname",
+    value: "Annie",
+    hint: "12",
+    save: "Save",
+    remove: "Remove nickname",
+  });
+  expect(
+    page(
+      subPage(
+        "Block Screenshots",
+        '<div class="w-9"></div>',
+        '<div><button role="switch"></button><input type="checkbox"></div>',
+      ),
+    ).info,
+  ).toEqual({ page: "other", title: "Block Screenshots" });
+  // No confirm is read without X's info: X's other dialogs show as X's own.
+  x.root.querySelector('[role="dialog"]')?.remove();
+  addTo(x.root, CONFIRM);
+  expect(readChat(document, "/i/chat/11-22")).toMatchObject({ info: null, confirm: null });
 });
 
 it("answers once X's chat redraws, from its own source in X's page, and stops when let go", async () => {
@@ -504,27 +677,90 @@ it("writes no message where X draws none it read, and shows X's page for the fir
   expect(shown).toEqual([true, false]);
 });
 
-it("lets X's page about a conversation go when the user moves on, and says they finished there only once X is back", async () => {
+it("types each key into X's own passcode field once X drew the one before, as fast as the user types", async () => {
+  using x = drawX("");
+  engineAt("/i/chat");
+  const field = pinField(x.root);
+  // Three keys at once: each waits for X to take the one before, so none lands on another.
+  const typed = ["1", "2", "3"].map((key) => xChatPasscodeKey(key));
+  await Promise.all(typed);
+  expect(field.pin()).toBe("123");
+  await xChatPasscodeKey("Backspace");
+  expect(field.pin()).toBe("12");
+  // Only a digit or Backspace is a key here.
+  expect(await xChatPasscodeKey("a")).toBeNull();
+  expect(field.pin()).toBe("12");
+});
+
+it("opens X's info only from X's own More, and presses rows, its More's rows and its confirm by X's words", async () => {
   using x = drawX(
     `<div data-testid="dm-container"><button data-testid="dm-conversation-more-button">More</button></div>`,
   );
   engineAt("/i/chat/11-22");
-  // X's More opens X's page about the conversation.
-  x.root
-    .querySelector("button")!
-    .addEventListener("click", () => Reflect.set(window, "__xPath", "/i/chat/11-22/info"));
-  const shown: Array<boolean> = [];
-  const left = xChatInfo("/i/chat/11-22", (s) => shown.push(s));
-  await vi.waitFor(() => expect(shown).toEqual([true]));
-  // The user goes to another screen while X's page is up.
-  xOverEnded();
-  expect(await left).toBe(false);
+  const presses: Array<string> = [];
+  x.root.addEventListener("click", (event) => {
+    const el = (event.target as Element).closest("button, a");
+    if (el === null) return;
+    presses.push(
+      el.getAttribute("aria-label") ??
+        el.querySelector('[data-slot="xds-list-label"]')?.textContent ??
+        el.textContent ??
+        "",
+    );
+    if (el.matches('[data-testid="dm-conversation-more-button"]')) {
+      Reflect.set(window, "__xPath", "/i/chat/11-22/info");
+      addTo(x.root, infoDialog(INFO));
+    }
+    // X's More opens its list of the rest; pressed again, it closes.
+    if (el.getAttribute("aria-label") === "More" && el.closest('[role="dialog"]')) {
+      const open = el.getAttribute("aria-expanded") === "true";
+      el.setAttribute("aria-expanded", String(!open));
+      if (open) x.root.querySelector("[data-list]")?.remove();
+      else
+        addTo(
+          x.root,
+          `<div role="dialog" data-list><button>${icon("icon-notifications-off")}<span>Mute</span></button><button class="text-red-500">${icon("icon-no")}<span>Block Messages</span></button></div>`,
+        );
+    }
+  });
+  // On another conversation than X shows, nothing opens.
+  expect(await xChatInfoStep("/i/chat/11-33", { kind: "open" })).toBeNull();
+  expect(await xChatInfoStep("/i/chat/11-22", { kind: "open" })).toBe("done");
+  expect(await xChatInfoMenu("/i/chat/11-22")).toEqual([
+    { label: "Mute", icon: "icon-notifications-off", destructive: false },
+    { label: "Block Messages", icon: "icon-no", destructive: true },
+  ]);
+  // Reading X's list pressed none of its rows, and closed it again.
+  expect([presses, x.root.querySelector("[data-list]")]).toEqual([["More", "More", "More"], null]);
+  expect(await xChatInfoStep("/i/chat/11-22", { kind: "row", label: "Safety Number" })).toBe(
+    "done",
+  );
+  expect(await xChatInfoStep("/i/chat/11-22", { kind: "menu", label: "Block Messages" })).toBe(
+    "done",
+  );
+  addTo(x.root, CONFIRM);
+  expect(await xChatInfoStep("/i/chat/11-22", { kind: "confirm", label: "Confirm" })).toBe("done");
+  // A disabled one (X's Video while it cannot call) and a row X does not draw press nothing.
+  expect(await xChatInfoStep("/i/chat/11-22", { kind: "action", label: "Video" })).toBeNull();
+  expect(await xChatInfoStep("/i/chat/11-22", { kind: "row", label: "Chat theme" })).toBeNull();
+  expect(presses.slice(3)).toEqual(["Safety Number", "More", "Block Messages", "Confirm"]);
+});
 
-  Reflect.set(window, "__xPath", "/i/chat/11-22");
-  const finished = xChatInfo("/i/chat/11-22", (s) => shown.push(s));
-  await vi.waitFor(() => expect(shown).toEqual([true, true]));
-  // X's Back, in X's page.
-  Reflect.set(window, "__xPath", "/i/chat/11-22");
-  expect(await finished).toBe(true);
-  expect(shown).toEqual([true, true, false]);
+it("types the nickname into X's own field and presses X's Save only once X turns it on", async () => {
+  using x = drawX(infoDialog(nickname("")));
+  engineAt("/i/chat/11-22/info");
+  const field = x.root.querySelector("input")!;
+  const save = x.root.querySelector<HTMLButtonElement>(".h-16 > button:last-child")!;
+  const saved: Array<string> = [];
+  save.addEventListener("click", () => saved.push(field.value));
+  // X keeps its Save off for a nickname too long.
+  save.disabled = true;
+  field.addEventListener("input", () => (save.disabled = field.value.length > 10));
+  using _timers = fakeTimers();
+  const long = xChatInfoStep("/i/chat/11-22", { kind: "save", text: "A nickname far too long" });
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect([await long, saved]).toEqual(["refused", []]);
+  const short = xChatInfoStep("/i/chat/11-22", { kind: "save", text: "Annie" });
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect([await short, saved]).toEqual(["done", ["Annie"]]);
 });

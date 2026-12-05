@@ -40,12 +40,15 @@ what X shows.
 X's Radar, a Premium feature on X: searches X watches for you. The section reads X's own Radar
 page through your X session in the desktop app, so it costs nothing here beyond X's Premium. It
 lists your queries as X does, with X's Posts count; open one for its posts by day and X's Top
-posts for it, which save and remix like any Library post. **New query** types into X's own form
+posts for it, which save and remix like any Library post. **Top** and **Latest** and the range
+(**1D**, **7D**, **30D**, as far back as your plan lets X look) press X's own buttons on the
+query's page. **Alerts** turns X's Radar Alerts on or off: X sends a notification every Monday
+on how the query's trend changed. The pencil renames the query through X's own title field.
+**New query** types into X's own form
 and submits it there. A query's delete presses X's own Delete, and X asks you to confirm in its
 dialog. Without Premium the section shows X's intro, and **Subscribe to Premium** opens X's
 page. On a plan X allows one query, the section shows that query as X does, and **Open on X**
-opens X's Radar page, where X lets you change it. Latest, the time range, renaming and alerts
-stay on X's Radar page.
+opens X's Radar page, where X lets you change it.
 
 ## Search
 

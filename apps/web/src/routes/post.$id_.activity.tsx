@@ -53,6 +53,7 @@ function PostActivityScreen() {
     return (
       <Timeline
         surface={searchSurface("Top", quotesQuery(id))}
+        keepPlace
         header={header}
         empty="Loading the quotes from X."
         onReopen={reload}

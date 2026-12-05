@@ -1,6 +1,7 @@
 // @effect-diagnostics globalFetch:off -- Response is only the fake treg's answer object; nothing is fetched.
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -207,6 +208,87 @@ describe("XClient", () => {
       expect(calls.map((c) => c.expectedCostUsd)).toEqual([0.015]);
     }).pipe(Effect.provide(recording(calls)));
   });
+
+  it.effect(
+    "uploads an image in one priced request with its alt text, and a video in parts, waiting while X processes it",
+    () => {
+      const calls: Array<Treg.TregCall> = [];
+      // X answers the finalize with the video still processing, then the check with it done.
+      const answers: Record<string, unknown> = {
+        "x/2/media/upload": { data: { id: "7" } },
+        "x/2/media/upload/initialize": { data: { id: "8" } },
+        "x/2/media/upload/8/finalize": {
+          data: { id: "8", processing_info: { state: "pending", check_after_secs: 3 } },
+        },
+        "GET x/2/media/upload": { data: { processing_info: { state: "succeeded" } } },
+      };
+      const treg = Layer.succeed(Treg.Treg)({
+        isCached: () => Effect.succeed(false),
+        call: (input) =>
+          Effect.sync(() => {
+            calls.push(input);
+            const key = input.method === undefined ? `GET ${input.endpoint}` : input.endpoint;
+            return { status: 200, cached: false, costUsd: 0, body: answers[key] ?? {} };
+          }),
+      });
+      return Effect.gen(function* () {
+        const x = yield* XClient.XClient;
+        const image = yield* x.uploadMedia({
+          bytes: new Uint8Array([1, 2, 3]),
+          kind: "image",
+          ext: "PNG",
+          alt: "our desk",
+          purpose: "plan.scheduler",
+        });
+        expect(image).toEqual({ mediaId: "7", category: "tweet_image" });
+        expect(calls).toMatchObject([
+          {
+            endpoint: "x/2/media/upload",
+            body: { media: "AQID", media_category: "tweet_image" },
+            expectedCostUsd: 0.015,
+          },
+          {
+            endpoint: "x/2/media/metadata",
+            body: { id: "7", metadata: { alt_text: { text: "our desk" } } },
+            expectedCostUsd: 0.005,
+          },
+        ]);
+        calls.length = 0;
+
+        const video = yield* x
+          .uploadMedia({
+            bytes: new Uint8Array(4 * 1024 * 1024 + 1),
+            kind: "video",
+            ext: "mp4",
+            purpose: "plan.scheduler",
+          })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("3 seconds");
+        expect(yield* Fiber.join(video)).toEqual({ mediaId: "8", category: "tweet_video" });
+        expect(
+          calls.map((c) => [
+            c.endpoint,
+            c.expectedCostUsd,
+            (c.body as { segment_index?: number })?.segment_index,
+          ]),
+        ).toEqual([
+          ["x/2/media/upload/initialize", 0.015, undefined],
+          ["x/2/media/upload/8/append", 0.015, 0],
+          ["x/2/media/upload/8/append", 0.015, 1],
+          ["x/2/media/upload/8/finalize", 0.015, undefined],
+          ["x/2/media/upload", 0.005, undefined],
+        ]);
+        expect(calls[0]?.body).toEqual({
+          media_type: "video/mp4",
+          media_category: "tweet_video",
+          total_bytes: 4 * 1024 * 1024 + 1,
+        });
+        expect(calls[4]?.query).toEqual({ media_id: "8", command: "STATUS" });
+      }).pipe(
+        Effect.provide(Layer.effect(XClient.XClient, XClient.make).pipe(Layer.provide(treg))),
+      );
+    },
+  );
 
   it.effect("bills a search to the screen that asked for it", () => {
     const calls: Array<Treg.TregCall> = [];

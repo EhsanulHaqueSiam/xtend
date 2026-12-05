@@ -10,6 +10,7 @@ import { HttpClient } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
 import { migrationEntries } from "../persistence/Migrations.ts";
+import type * as OsService from "../service/osService.ts";
 
 export interface Check {
   readonly name: string;
@@ -24,8 +25,8 @@ export interface DoctorInput {
   readonly version: string;
   /** PATH to look for the assist CLIs in; the login shell's, as the service sees it. */
   readonly pathEnv: string;
-  /** The launchd agent's state, or undefined off macOS. */
-  readonly launchd: { readonly installed: boolean; readonly loaded: boolean } | undefined;
+  /** What `xtend service install` set up, or undefined on an OS it has no supervisor for. */
+  readonly osService: Pick<OsService.Status, "supervisor" | "installed" | "loaded"> | undefined;
   readonly homeDir: string;
 }
 
@@ -166,13 +167,14 @@ export const runDoctor = Effect.fn("cli.doctor")(function* (input: DoctorInput) 
       : pass("assist cli", `claude ${claude ?? "not found"}, codex ${codex ?? "not found"}`),
   );
 
-  if (input.launchd !== undefined)
+  const os = input.osService;
+  if (os !== undefined)
     checks.push(
-      !input.launchd.installed
-        ? pass("launchd", "not installed; the desktop runs the service")
-        : input.launchd.loaded
-          ? pass("launchd", "installed and loaded")
-          : fail("launchd", "installed but not loaded; run `xtend service install` again"),
+      !os.installed
+        ? pass(os.supervisor, "not installed; the desktop runs the service")
+        : os.loaded
+          ? pass(os.supervisor, "installed and loaded")
+          : fail(os.supervisor, "installed but not loaded; run `xtend service install` again"),
     );
 
   return checks;

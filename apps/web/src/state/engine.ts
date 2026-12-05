@@ -1,5 +1,13 @@
 import type {
+  EngineAbout,
   EngineAccountAnalytics,
+  EngineActiveFollowers,
+  EngineActiveHour,
+  EngineAnalyticsPost,
+  EngineAudienceRow,
+  EngineMetrics,
+  EngineRealtime,
+  EngineVideoStats,
   EngineArticle,
   EngineBatch,
   EngineBookmarkFolder,
@@ -22,7 +30,9 @@ import type {
   EnginePost,
   EngineProfileSave,
   EnginePrompt,
+  EngineRadarConfig,
   EngineRadarCount,
+  EngineReplyMore,
   EngineXArticle,
   EngineRadarQuery,
   EngineSpace,
@@ -53,6 +63,7 @@ import * as Atom from "effect/reactivity/Atom";
 export type Surface =
   | "forYou"
   | "following"
+  | "following:popular"
   | "search"
   | "post"
   | "bookmarks"
@@ -85,7 +96,7 @@ export type ProfileTab =
   | "highlights"
   | "subs";
 /** @public X's search tabs, by the product name X's request carries. */
-export type SearchProduct = "Top" | "Latest" | "People" | "Media";
+export type SearchProduct = "Top" | "Latest" | "People" | "Media" | "Lists";
 
 /**
  * Pages keyed by what they show, so a page X serves again from its own cache (no fetch) still has
@@ -97,6 +108,7 @@ type KeyedSurface =
   | `explore:${string}`
   | `search:${SearchProduct}:${string}`
   | `post:${string}`
+  | `hidden:${string}`
   | `reposters:${string}`
   | `likers:${string}`
   | `listMembers:${string}`
@@ -106,6 +118,7 @@ type KeyedSurface =
   | `communityMedia:${string}`
   | `communityAbout:${string}`
   | `communitySearch:${string}`
+  | `history:${string}`
   | `inspiration:${string}`
   | `communitiesSearch:${string}`
   | `communityPostsSearch:${"Top" | "Latest"}:${string}`
@@ -124,15 +137,22 @@ export const searchSurface = (product: SearchProduct, query: string) =>
 /** X's reply orders for a thread, as TweetDetail's `rankingMode` names them; Relevance is X's default. */
 export const REPLY_SORTS = ["Relevance", "Recency", "Likes"] as const;
 export type ReplySort = (typeof REPLY_SORTS)[number];
+/** X's sorts of Home's Following, as its menu names them; each has its own list. */
+export const FOLLOWING_SORTS = ["Popular", "Recent"] as const;
+export type FollowingSort = (typeof FOLLOWING_SORTS)[number];
 /** @public A thread's list per reply order: X sends each order's replies afresh, in its own order. */
 export const postSurface = (postId: string, sort: ReplySort = "Relevance") =>
   sort === "Relevance" ? (`post:${postId}` as const) : (`post:${postId}:${sort}` as const);
+/** @public A post's replies its author hid, as X's Hidden replies page lists them. */
+export const hiddenSurface = (postId: string) => `hidden:${postId}` as const;
 /** @public Who reposted and who liked a post, as X's Post activity lists them. */
 export const postPeopleSurface = (kind: "reposters" | "likers", postId: string) =>
   `${kind}:${postId}` as const;
 /** @public A List's members and followers, as X's List members and followers pages list them. */
 export const listPeopleSurface = (kind: "listMembers" | "listFollowers", listId: string) =>
   `${kind}:${listId}` as const;
+/** @public Marks X's answer for a post's Edit History page, which names its latest version. */
+export const historySurface = (postId: string) => `history:${postId}` as const;
 /** A profile's people pages, as X names their paths (x.com/<handle>/followers_you_follow). */
 export type FollowersTab =
   | "verified_followers"
@@ -238,6 +258,7 @@ const SEARCH_PRODUCTS: ReadonlyArray<string> = [
   "Latest",
   "People",
   "Media",
+  "Lists",
 ] satisfies ReadonlyArray<SearchProduct>;
 const isProduct = (p: string): p is SearchProduct => SEARCH_PRODUCTS.includes(p);
 
@@ -247,8 +268,20 @@ const tabKey = <P extends "tag" | "community" | "communitySearch" | "list">(
   prefix: P,
 ) => (key?.startsWith(`${prefix}:`) === true ? (key as `${P}:${string}`) : undefined);
 
-/** A Radar query's posts on X's Top tab, X's default, as the capture keys them. */
-export const radarSurface = (query: string) => `radar:Top:${query}` as const;
+/** A Radar query's posts on X's tab (Top, Latest) from `since`, as the capture keys them. */
+export const radarSurface = (query: string, tab: string, since: string) =>
+  `radar:${tab}:${since}:${query}` as const;
+
+/**
+ * The first day (UTC, `YYYY-MM-DD`) X's Radar page searches for a range of `days` ending today:
+ * as X computes it, the local day's end less `days - 1` days, read in UTC.
+ */
+export const radarSince = (days: number, now = new Date()) => {
+  const from = new Date(now);
+  from.setHours(23, 59, 59, 999);
+  from.setDate(from.getDate() - (days - 1));
+  return from.toISOString().slice(0, 10);
+};
 
 /**
  * Which surfaces a response feeds, its own first; none for the many X calls no screen lists.
@@ -269,8 +302,9 @@ export function surfacesOf(batch: Pick<EngineBatch, "op" | "key">): ReadonlyArra
   // The capture keys a sorted thread `<id>:<rankingMode>`, which is that sort's own surface.
   if (op === "TweetDetail") return key === null ? ["post"] : [`post:${key}`, "post"];
   if (op === "HomeTimeline") return [tabKey(key, "tag") ?? "forYou"];
-  if (op === "HomeLatestTimeline") return ["following"];
+  if (op === "HomeLatestTimeline") return [key === "popular" ? "following:popular" : "following"];
   if (op === "Bookmarks") return ["bookmarks"];
+  if (key !== null && op === "ModeratedTimeline") return [hiddenSurface(key)];
   if (key !== null && op === "Retweeters") return [postPeopleSurface("reposters", key)];
   if (key !== null && op === "Favoriters") return [postPeopleSurface("likers", key)];
   // The capture keys a profile's people pages by the person's id.
@@ -278,6 +312,7 @@ export function surfacesOf(batch: Pick<EngineBatch, "op" | "key">): ReadonlyArra
   if (key !== null && followers !== undefined) return [followersSurface(followers, key)];
   // The signed-in account's likes, under X's History beside Bookmarks.
   if (op === "Likes") return ["likes"];
+  if (key !== null && op === "TweetEditHistory") return [historySurface(key)];
   if (op === "ListsManagementPageTimeline") return ["lists"];
   const hub = COMMUNITIES_OPS[op];
   if (hub !== undefined) return [hub];
@@ -343,6 +378,7 @@ type PerSurface<A> = Readonly<Record<Surface, ReadonlyArray<A>>> &
 const NONE: PerSurface<never> = {
   forYou: [],
   following: [],
+  "following:popular": [],
   search: [],
   post: [],
   bookmarks: [],
@@ -474,15 +510,25 @@ export interface EngineState {
   readonly articles: ReadonlyMap<string, EngineArticle>;
   /** Home's pinned tabs after For you and Following, as X named them. */
   readonly homeTabs: ReadonlyArray<EngineHomeTab>;
+  /** How X sorts Following now, as its latest Following answer said; null until X sent one. */
+  readonly followingSort: FollowingSort | null;
   readonly exploreTabs: ReadonlyArray<EngineExploreTab>;
   /** X's Inspiration filters as its latest answer had them: what X's page shows now. */
   readonly inspiration: Inspiration | null;
   /** The signed-in account (the composer's avatar), once X's page has loaded. */
   readonly viewer: EngineViewer | null;
+  readonly chatUnread: number;
+  /** Until when X rate-limits the account (an ISO time), from its last 429; null before any. */
+  readonly rateLimitedUntil: string | null;
   /** X's Post Analytics per post id, as X last counted them (see `EngineBatch.analytics`). */
   readonly analytics: ReadonlyMap<string, Readonly<Record<string, number>>>;
-  /** How many people the viewer follows follow each user, by user id (see `EngineBatch.knownFollowers`). */
-  readonly knownFollowers: ReadonlyMap<string, number>;
+  /** How many people the viewer follows follow each user, and the first few (see `EngineBatch.knownFollowers`). */
+  readonly knownFollowers: ReadonlyMap<
+    string,
+    { readonly count: number; readonly preview: NonNullable<EngineBatch["knownFollowerPreview"]> }
+  >;
+  /** X's About this account by lowercased handle; null where X has no such account. */
+  readonly abouts: ReadonlyMap<string, EngineAbout | null>;
   readonly accountAnalytics: AccountAnalytics;
   /** X's news stories by trend id (see `EngineBatch.story`). */
   readonly stories: ReadonlyMap<string, EngineStory>;
@@ -499,6 +545,8 @@ export interface EngineState {
   readonly cursors: Readonly<
     Partial<Record<AnySurface, { readonly top: string | null; readonly bottom: string | null }>>
   >;
+  /** X's buttons under each thread's replies, as its latest page of them left them (see `mergeInto`). */
+  readonly replyMore: Readonly<Partial<Record<AnySurface, ReadonlyArray<EngineReplyMore>>>>;
   /** What X's latest GetUserClaims says the account holds (`FOLDERS_CLAIM`, `FORMAT_CLAIM`); null until (if) it says. */
   readonly claims: ReadonlySet<string> | null;
   /** The user's bookmark folders in X's order; null until X listed them, which it does for Premium. */
@@ -507,19 +555,40 @@ export interface EngineState {
   readonly spaces: ReadonlyMap<string, EngineSpace>;
   /** Each Space recording's captions X fetched so far, in time order (see `mergeCaptions`). */
   readonly spaceCaptions: ReadonlyMap<string, ReadonlyArray<EngineSpaceCaption>>;
-  /** X's Space analytics: the user's Spaces once X listed them, and each Space's numbers. */
+  /**
+   * X's Space analytics: the user's Spaces once X listed them, its pages so far, whether X has
+   * more, and each Space's numbers.
+   */
   readonly spaceList: ReadonlyArray<EngineSpaceRow> | null;
+  readonly spaceMore: boolean;
   readonly spaceStats: ReadonlyMap<string, EngineSpaceStats>;
   /** Spaces X answered with no Space (see `EngineBatch.spaceUnavailable`), until X sends one. */
   readonly spacesUnavailable: ReadonlySet<string>;
   /**
-   * X's Live analytics: the user's latest broadcasts once X listed them (its first page), whether X
-   * has more, and each broadcast's numbers (null for one X no longer has).
+   * X's Live analytics: the user's broadcasts once X listed them (its pages so far), whether X
+   * has more, each broadcast's numbers (null for one X no longer has), and its hours per range
+   * by `<broadcastId>:<days>`.
    */
   readonly broadcastList: ReadonlyArray<EngineBroadcastRow> | null;
   readonly broadcastMore: boolean;
   readonly broadcastStats: ReadonlyMap<string, EngineBroadcastStats | null>;
+  readonly broadcastHours: ReadonlyMap<string, BroadcastHours>;
+  /** Each video's own page of X's analytics as X last sent it, and the posts X says carry it. */
+  readonly videoStats: ReadonlyMap<string, EngineVideoStats>;
+  readonly videoPosts: ReadonlyMap<string, ReadonlyArray<EngineAnalyticsPost>>;
+  /** Each post's page of X's account analytics, what X has sent of it (see `EngineBatch.postAnalytics`). */
+  readonly postStats: ReadonlyMap<string, PostStats>;
 }
+
+/** A post's page of X's account analytics: X's totals, who engaged, and the last hour by the minute. */
+interface PostStats {
+  readonly totals?: EngineMetrics;
+  readonly audience?: ReadonlyArray<EngineAudienceRow>;
+  readonly realtime?: EngineRealtime;
+}
+
+/** A broadcast's hours over the days X's range asked for. */
+export type BroadcastHours = Extract<EngineBatch["liveAnalytics"], { kind: "hours" }>;
 
 /** X's claim for its account analytics (GetUserClaims), Premium. */
 export const ANALYTICS_CLAIM = "subscriptions_feature_account_analytics";
@@ -540,6 +609,13 @@ interface AccountAnalytics {
   readonly shown: Readonly<Partial<Record<AnalyticsRanged, number>>>;
   /** Per kind, a range the user picked whose press is still on its way to X's page. */
   readonly picking: Readonly<Partial<Record<AnalyticsRanged, number>>>;
+  /**
+   * X's Active times by the metric X's page asked them for, the last X sent for each: always the
+   * last 28 days, so no range's. X's page serves a metric it already asked for from its store.
+   */
+  readonly heatmaps: ReadonlyMap<string, ReadonlyArray<EngineActiveHour>>;
+  /** X's active followers by the window X's tile asked about; the overview's are the last 24 hours. */
+  readonly activeFollowers: ReadonlyMap<string, EngineActiveFollowers>;
 }
 
 const without = <K extends string, A>(record: Readonly<Partial<Record<K, A>>>, key: K) =>
@@ -564,8 +640,27 @@ const mergeAccountAnalytics = (prior: AccountAnalytics, b: EngineBatch): Account
   // X's claims, when X sends them, say it outright.
   const access = b.claims === undefined ? a.access : b.claims.includes(ANALYTICS_CLAIM);
   const answer = b.accountAnalytics;
-  if (answer === undefined || b.key === null) return access === a.access ? a : { ...a, access };
-  return { ...a, access, answers: new Map(a.answers).set(b.key, answer) };
+  const day = answer?.kind === "overview" ? answer.activeFollowers : null;
+  const activeFollowers =
+    b.activeFollowers !== undefined
+      ? new Map(a.activeFollowers).set(b.activeFollowers.window, b.activeFollowers)
+      : day !== null
+        ? new Map(a.activeFollowers).set("OneDay", day)
+        : a.activeFollowers;
+  if (answer === undefined || b.key === null)
+    return access === a.access && activeFollowers === a.activeFollowers
+      ? a
+      : { ...a, access, activeFollowers };
+  return {
+    ...a,
+    access,
+    activeFollowers,
+    answers: new Map(a.answers).set(b.key, answer),
+    heatmaps:
+      answer.kind === "audience" && answer.activeMetric !== null
+        ? new Map(a.heatmaps).set(answer.activeMetric, answer.active)
+        : a.heatmaps,
+  };
 };
 
 const withAnalytics = (s: EngineState, change: Partial<AccountAnalytics>): EngineState => ({
@@ -634,31 +729,48 @@ export const emptyEngine: EngineState = {
   prompts: new Map(),
   articles: new Map(),
   homeTabs: [],
+  followingSort: null,
   exploreTabs: [],
   inspiration: null,
   viewer: null,
+  chatUnread: 0,
+  rateLimitedUntil: null,
   analytics: new Map(),
   knownFollowers: new Map(),
-  accountAnalytics: { access: null, answers: new Map(), shown: {}, picking: {} },
+  abouts: new Map(),
+  accountAnalytics: {
+    access: null,
+    answers: new Map(),
+    shown: {},
+    picking: {},
+    heatmaps: new Map(),
+    activeFollowers: new Map(),
+  },
   stories: new Map(),
   standings: [],
   leaders: [],
   nbaDay: null,
   nbaMatchups: new Map(),
   formatting: null,
-  radar: { list: null, queries: new Map(), limit: null, counts: new Map() },
+  radar: { list: null, queries: new Map(), limit: null, config: null, counts: new Map() },
   xArticles: { byId: new Map(), Draft: null, Published: null },
   cursors: {},
+  replyMore: {},
   claims: null,
   bookmarkFolders: null,
   spaces: new Map(),
   spaceCaptions: new Map(),
   spaceList: null,
+  spaceMore: false,
   spaceStats: new Map(),
   spacesUnavailable: new Set(),
   broadcastList: null,
   broadcastMore: false,
   broadcastStats: new Map(),
+  broadcastHours: new Map(),
+  videoStats: new Map(),
+  videoPosts: new Map(),
+  postStats: new Map(),
 };
 
 /** Whether X id `a` came after `b`: X's ids are numbers that grow with time, too long for a float. */
@@ -726,6 +838,9 @@ function swapVersion(state: EngineState, oldId: string, newId: string): EngineSt
   // Its open thread, for every reply order: joined to the new version's, the old rows after it.
   let { lists, waiting, nextTop } = next;
   const cursors: { -readonly [S in AnySurface]?: EngineState["cursors"][S] } = { ...next.cursors };
+  const replyMore: { -readonly [S in AnySurface]?: EngineState["replyMore"][S] } = {
+    ...next.replyMore,
+  };
   const entries: { -readonly [S in AnySurface]?: EngineState["entries"][S] } = { ...next.entries };
   for (const sort of REPLY_SORTS) {
     const from = postSurface(oldId, sort);
@@ -738,6 +853,8 @@ function swapVersion(state: EngineState, oldId: string, newId: string): EngineSt
     nextTop = join(nextTop);
     cursors[to] ??= cursors[from];
     delete cursors[from];
+    replyMore[to] ??= replyMore[from];
+    delete replyMore[from];
     entries[to] = new Map([...(entries[from] ?? []), ...(entries[to] ?? [])]);
     delete entries[from];
   }
@@ -754,7 +871,7 @@ function swapVersion(state: EngineState, oldId: string, newId: string): EngineSt
         : out,
     waiting,
   );
-  next = { ...next, lists, waiting, nextTop, cursors, entries };
+  next = { ...next, lists, waiting, nextTop, cursors, replyMore, entries };
   return next;
 }
 
@@ -798,6 +915,8 @@ function join<A>(
  */
 export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState {
   if (batch.profileSaved !== undefined) return saveProfile(state, batch.profileSaved);
+  if (batch.rateLimitedUntil !== undefined)
+    return { ...state, rateLimitedUntil: batch.rateLimitedUntil };
   const posts = new Map(state.posts);
   for (const post of batch.posts)
     // X's Radar sends a post without its media, quote or the viewer's own state: a fuller copy stays.
@@ -807,9 +926,8 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
   if (batch.users.length > 0) {
     const next = new Map(users);
     for (const user of batch.users) {
-      // A response that does not say whether they offer Subscriptions keeps an earlier one's word.
-      const offers = user.offersSubscriptions ?? next.get(user.userId)?.offersSubscriptions;
-      next.set(user.userId, offers === undefined ? user : { ...user, offersSubscriptions: offers });
+      // Timeline responses can omit fields X already sent about this person.
+      next.set(user.userId, { ...next.get(user.userId), ...user });
     }
     users = next;
     const agreed = batch.users.filter((u) => asked.get(u.userId) === u.youFollow);
@@ -916,6 +1034,12 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
       batch.communityCreate === undefined ? state.communityCreate : batch.communityCreate,
     prompts: promptsOf(state, batch),
     homeTabs: batch.homeTabs ?? pinTabs(state.homeTabs, toggled),
+    followingSort:
+      batch.op !== "HomeLatestTimeline"
+        ? state.followingSort
+        : batch.key === "popular"
+          ? "Popular"
+          : "Recent",
     exploreTabs: batch.exploreTabs ?? state.exploreTabs,
     articles:
       batch.articles === undefined
@@ -932,6 +1056,13 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
               batch.viewer.userId ??
               (state.viewer?.handle === batch.viewer.handle ? state.viewer.userId : null),
           },
+    chatUnread:
+      batch.chatUnread ??
+      (batch.viewer !== null &&
+      state.viewer !== null &&
+      batch.viewer.handle.toLowerCase() !== state.viewer.handle.toLowerCase()
+        ? 0
+        : state.chatUnread),
     analytics:
       batch.analytics === undefined || batch.key === null
         ? state.analytics
@@ -939,7 +1070,14 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
     knownFollowers:
       batch.knownFollowers === undefined || batch.key === null
         ? state.knownFollowers
-        : new Map(state.knownFollowers).set(batch.key, batch.knownFollowers),
+        : new Map(state.knownFollowers).set(batch.key, {
+            count: batch.knownFollowers,
+            preview: batch.knownFollowerPreview ?? [],
+          }),
+    abouts:
+      batch.about === undefined || batch.key === null
+        ? state.abouts
+        : new Map(state.abouts).set(batch.key, batch.about),
     accountAnalytics: mergeAccountAnalytics(state.accountAnalytics, batch),
     stories:
       batch.story === undefined || batch.key === null
@@ -963,8 +1101,7 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
             batch.key,
             mergeCaptions(state.spaceCaptions.get(batch.key) ?? [], batch.spaceCaptions),
           ),
-    spaceList:
-      batch.spaceAnalytics?.kind === "list" ? batch.spaceAnalytics.spaces : state.spaceList,
+    ...mergeSpaceList(state, batch),
     spaceStats:
       batch.spaceAnalytics?.kind === "space"
         ? new Map(state.spaceStats).set(
@@ -984,6 +1121,7 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
           : state.spacesUnavailable,
     xArticles: mergeXArticles(state.xArticles, batch),
     ...mergeLive(state, batch),
+    ...mergeVideoAndPostStats(state, batch),
   };
   // Each version this answer made newest takes its earlier one's place, once.
   const swapped =
@@ -1121,23 +1259,83 @@ function mergeQueues(
   };
 }
 
-/** X's broadcasts with this answer's: X's first page is its list now. */
+/** The user's Spaces with this page of X's: a first page starts the list, a later one adds to it. */
+function mergeSpaceList(
+  state: EngineState,
+  batch: EngineBatch,
+): Pick<EngineState, "spaceList" | "spaceMore"> {
+  const { spaceList, spaceMore } = state;
+  const page = batch.spaceAnalytics;
+  if (page?.kind !== "list") return { spaceList, spaceMore };
+  const before = page.first ? [] : (spaceList ?? []);
+  // X lists a Space once, where it first listed it.
+  const seen = new Set(before.map((s) => s.spaceId));
+  return {
+    spaceList: [...before, ...page.spaces.filter((s) => !seen.has(s.spaceId))],
+    spaceMore: page.more,
+  };
+}
+
+/** X's broadcasts with this answer's: X's first page starts the list, a later one adds to it. */
 function mergeLive(
   state: EngineState,
   batch: EngineBatch,
-): Pick<EngineState, "broadcastList" | "broadcastMore" | "broadcastStats"> {
-  const { broadcastList, broadcastMore, broadcastStats } = state;
+): Pick<EngineState, "broadcastList" | "broadcastMore" | "broadcastStats" | "broadcastHours"> {
+  const { broadcastList, broadcastMore, broadcastStats, broadcastHours } = state;
   const live = batch.liveAnalytics;
-  if (live === undefined) return { broadcastList, broadcastMore, broadcastStats };
-  if (live.kind === "list")
-    return { broadcastList: live.broadcasts, broadcastMore: live.more, broadcastStats };
+  const kept = { broadcastList, broadcastMore, broadcastStats, broadcastHours };
+  if (live === undefined) return kept;
+  if (live.kind === "list") {
+    const before = live.first ? [] : (broadcastList ?? []);
+    // X lists a broadcast once, where it first listed it.
+    const seen = new Set(before.map((b) => b.broadcastId));
+    return {
+      ...kept,
+      broadcastList: [...before, ...live.broadcasts.filter((b) => !seen.has(b.broadcastId))],
+      broadcastMore: live.more,
+    };
+  }
+  if (live.kind === "hours")
+    return {
+      ...kept,
+      broadcastHours: new Map(broadcastHours).set(`${live.broadcastId}:${live.days}`, live),
+    };
   return {
-    broadcastList,
-    broadcastMore,
+    ...kept,
     broadcastStats: new Map(broadcastStats).set(
       live.kind === "broadcast" ? live.broadcast.broadcastId : live.broadcastId,
       live.kind === "broadcast" ? live.broadcast : null,
     ),
+  };
+}
+
+/** A video's or a post's page of X's analytics with this answer's part of it. */
+function mergeVideoAndPostStats(
+  state: EngineState,
+  batch: EngineBatch,
+): Pick<EngineState, "videoStats" | "videoPosts" | "postStats"> {
+  const { videoStats, videoPosts, postStats } = state;
+  const video = batch.videoAnalytics;
+  const post = batch.postAnalytics;
+  const stats = post === undefined ? undefined : postStats.get(post.postId);
+  return {
+    videoStats:
+      video?.kind === "video"
+        ? new Map(videoStats).set(video.video.mediaKey, video.video)
+        : videoStats,
+    videoPosts:
+      video?.kind === "posts" ? new Map(videoPosts).set(video.mediaKey, video.posts) : videoPosts,
+    postStats:
+      post === undefined
+        ? postStats
+        : new Map(postStats).set(post.postId, {
+            ...stats,
+            ...(post.kind === "totals"
+              ? { totals: post.metrics }
+              : post.kind === "audience"
+                ? { audience: post.rows }
+                : { realtime: post.realtime }),
+          }),
   };
 }
 
@@ -1333,6 +1531,8 @@ interface Radar {
   readonly queries: ReadonlyMap<string, EngineRadarQuery>;
   /** How many queries X lets the account keep, once X said. */
   readonly limit: number | null;
+  /** X's ranges and Radar Alerts for the account, once X said. */
+  readonly config: EngineRadarConfig | null;
   /** Per query, X's daily post counts, oldest first. */
   readonly counts: ReadonlyMap<string, ReadonlyArray<EngineRadarCount>>;
 }
@@ -1347,13 +1547,15 @@ function mergeRadar(radar: Radar, batch: EngineBatch): Radar {
     radarQueries === undefined &&
     radarCounts === undefined &&
     batch.radarLimit === undefined &&
-    batch.radarDeleted === undefined
+    batch.radarDeleted === undefined &&
+    batch.radarUpdated === undefined
   )
     return radar;
-  const queries =
-    radarQueries === undefined
-      ? radar.queries
-      : new Map([...radar.queries, ...radarQueries.map((q) => [q.id, q] as const)]);
+  const queries = new Map(radar.queries);
+  for (const q of radarQueries ?? []) queries.set(q.id, q);
+  const updated = batch.radarUpdated;
+  const known = updated === undefined ? undefined : queries.get(updated.id);
+  if (updated !== undefined && known !== undefined) queries.set(known.id, { ...known, ...updated });
   let counts = radar.counts;
   if (radarCounts !== undefined && key !== null) {
     const known = radar.counts.get(key) ?? [];
@@ -1373,6 +1575,7 @@ function mergeRadar(radar: Radar, batch: EngineBatch): Radar {
         : (radar.list?.filter((id) => id !== batch.radarDeleted) ?? null),
     queries,
     limit: batch.radarLimit ?? radar.limit,
+    config: batch.radarConfig ?? radar.config,
     counts,
   };
 }
@@ -1592,6 +1795,7 @@ function placeCreated(state: EngineState, post: EnginePost): EngineState {
     const surfaces: ReadonlyArray<AnySurface> = [
       "forYou",
       "following",
+      "following:popular",
       profileSurface("posts", post.author.userId),
     ];
     return {
@@ -1773,6 +1977,11 @@ function mergeInto(state: EngineState, batch: EngineBatch, surface: AnySurface):
     ...state,
     entries: { ...state.entries, [surface]: entries },
     cursors,
+    // A page of newer replies on top leaves them; any other page of the thread says what X shows now.
+    replyMore:
+      batch.op !== "TweetDetail" || page === "top"
+        ? state.replyMore
+        : { ...state.replyMore, [surface]: batch.replyMore ?? [] },
     people,
     sections,
     listIds,
@@ -2043,6 +2252,7 @@ export const engineAtom = Atom.make(emptyEngine).pipe(Atom.keepAlive);
 
 /** The account X's page is signed in as, once it has said; a screen re-renders only when it changes. */
 export const viewerHandleAtom = Atom.make((get) => get(engineAtom).viewer?.handle ?? null);
+export const chatUnreadAtom = Atom.make((get) => get(engineAtom).chatUnread);
 
 /**
  * Whether X lets the account bold and italicize: X's claim for it (`FORMAT_CLAIM`) or X's composer

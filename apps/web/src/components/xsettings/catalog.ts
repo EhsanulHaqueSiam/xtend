@@ -31,6 +31,12 @@ export const X_SECTIONS = [
       { title: "Country", path: "/settings/country" },
       { title: "Automation", path: "/settings/account/automation" },
       { title: "Parody label", path: "/settings/account/parody" },
+      // X's Edit profile row, not its Settings: X's own flow, drawn here like a settings page.
+      {
+        title: "Switch to professional",
+        path: "/i/flow/convert_to_professional",
+        synonyms: ["Professional account", "Category"],
+      },
       { title: "Download an archive of your data", path: "/settings/download_your_data" },
       { title: "Your X data", path: "/settings/your_twitter_data" },
       { title: "Deactivate your account", path: "/settings/deactivate" },
@@ -154,13 +160,16 @@ export const xSection = (id: string) => X_SECTIONS.find((s) => s.id === id);
 
 /**
  * Pages that stay X's own, shown over the main area with Xtend's bar, never read: the password,
- * two-factor, passkeys and security keys, X's sign-in sessions, and everything that pays or is
- * paid (Premium, Monetization). Any page off /settings is X's own too.
+ * phone, two-factor, passkeys and security keys, X's sign-in sessions, and everything that pays or
+ * is paid (Premium, Monetization). Any page off /settings is X's own too, but for X's switch to a
+ * professional account.
  */
 const X_ONLY =
-  /^\/settings\/(password|security|account\/(login_verification|passkey)|sessions|your_twitter_data\/login_history|monetization|monetization_idv|superfollows|manage_subscriptions|subscription|profile_customization|ad_rev_share_\w+|pre_roll_ads_\w+)(\/|$)/;
+  /^\/settings\/(password|phone|security|account\/(login_verification|passkey)|sessions|your_twitter_data\/login_history|monetization|monetization_idv|superfollows|manage_subscriptions|subscription|profile_customization|ad_rev_share_\w+|pre_roll_ads_\w+)(\/|$)/;
 
-export const isXOnly = (path: string) => !path.startsWith("/settings/") || X_ONLY.test(path);
+export const isXOnly = (path: string) =>
+  !(path.startsWith("/settings/") || /^\/i\/flow\/convert_to_professional(\/|$)/.test(path)) ||
+  X_ONLY.test(path);
 
 /** X's settings pages whose title or synonyms hold `query`, as X's own settings search finds them. */
 export const searchXSettings = (query: string) => {

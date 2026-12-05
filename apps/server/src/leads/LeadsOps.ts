@@ -169,7 +169,7 @@ const make = Effect.gen(function* () {
     const { sessionPostingEnabled } = yield* settings.get.pipe(
       Effect.orElseSucceed(() => ({ sessionPostingEnabled: false })),
     );
-    if (sessionPostingEnabled && !viaApi)
+    if (sessionPostingEnabled && !viaApi && !(yield* SessionPosting.Unattended))
       yield* session.dm(userId, text).pipe(Effect.mapError(sessionFail("sendDm")));
     else yield* x.sendDm(userId, text, "leads.dm");
     yield* people.logActivity(personId, "dm", text.slice(0, 140));
@@ -292,7 +292,7 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => ({ sessionPostingEnabled: false })),
     );
     const created =
-      sessionPostingEnabled && !viaApi
+      sessionPostingEnabled && !viaApi && !(yield* SessionPosting.Unattended)
         ? yield* session
             .post({ text, mediaPaths: [], replyToPostId: postId, paced: true })
             .pipe(Effect.mapError(sessionFail("reply")))

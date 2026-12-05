@@ -165,6 +165,31 @@ it("lists X's profile tabs in X's order, Subs only for a creator, and Reposts re
     await expect
       .poll(() => tabs().map((t) => t.textContent))
       .toEqual(["Posts", "Replies", "Reposts", "Highlights", "Articles", "Media"]);
+
+    bridge.emitEngine(
+      batch("UserByScreenName", {
+        users: [
+          {
+            ...plain,
+            subscribed: true,
+            canMessage: false,
+            profileDetails: {
+              category: null,
+              birthday: {
+                month: 6,
+                day: 12,
+                year: 1994,
+                visibility: "Self",
+                yearVisibility: "Public",
+              },
+            },
+          },
+        ],
+      }),
+    );
+    await expect.element(screen.getByRole("tab", { name: "Subs" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Message", exact: true }).elements()).toHaveLength(0);
+    expect(screen.getByText(/^Born /).elements()).toHaveLength(0);
   } finally {
     await screen[Symbol.asyncDispose]();
     registerXWebview(null);
@@ -226,7 +251,10 @@ it("draws X's Subs prompt in X's words, and its Subscribe presses X's own button
     // X answered: nothing is loading under the prompt.
     expect(screen.getByText("Loading @maker from X.").elements()).toHaveLength(0);
 
-    await screen.getByRole("button", { name: "Subscribe", exact: true }).click();
+    await screen
+      .getByRole("region", { name: "Subscription posts" })
+      .getByRole("button", { name: "Subscribe", exact: true })
+      .click();
     await expect.poll(() => scripts.some((s) => s.includes('"subscribe to @maker"'))).toBe(true);
   } finally {
     await screen[Symbol.asyncDispose]();

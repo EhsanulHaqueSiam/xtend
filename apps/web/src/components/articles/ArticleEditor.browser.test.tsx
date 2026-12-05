@@ -1,4 +1,10 @@
-import { ComposeError, type Draft, type DraftPatch } from "@xtend/contracts";
+import {
+  ARTICLE_MEDIA_BLOCKED,
+  ComposeError,
+  type Draft,
+  type DraftMedia,
+  type DraftPatch,
+} from "@xtend/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
@@ -149,12 +155,99 @@ it("holds back what X would refuse, in X's words, and what each lane cannot carr
   await using screen = await render(editor("a1"), {
     service: service(() => [article({ body: "It worked.\n\n---", media: [cover] })]),
   });
-  // X's paste drops a divider; the X API lane has no media upload, so no way out is open.
+  // X's paste drops a divider, so the X API carries it, its cover uploaded at its price.
   await expect.element(screen.getByText(/go out through the X API/).first()).toBeVisible();
-  await expect
-    .element(screen.getByText(/A cover goes out only with Publish now/).first())
-    .toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: /^Publish$/ }));
+  const ways = page.getByRole("list", { name: "Ways out" });
+  await expect.element(ways.getByRole("button", { name: /^Queue.*\$0\.025$/ })).toBeEnabled();
+});
+
+it("draws X's media blocks: a GIF, a photo set picked from Insert with its caption, and Delete takes its files", async () => {
+  const calls: Array<string> = [];
+  let row = article({ body: "It worked.\n\n![](https://media.giphy.com/a.gif)" });
+  // The browser's file picker, answered with one photo.
+  const click = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function (
+    this: HTMLInputElement,
+  ) {
+    const files = new DataTransfer();
+    files.items.add(new File([new Uint8Array([1])], "desk.png", { type: "image/png" }));
+    this.files = files.files;
+    this.dispatchEvent(new Event("change"));
+  });
+  await using screen = await render(editor("a1"), {
+    service: service(() => [row], {
+      "compose.draftUpdate": ({ patch }) => {
+        row = { ...row, body: patch.body ?? row.body };
+        return Effect.succeed(row);
+      },
+      "compose.mediaAdd": ({ blockIndex, kind }) => {
+        calls.push(`add ${blockIndex} ${kind}`);
+        const m: DraftMedia = {
+          id: "m1",
+          blockIndex,
+          path: "/m/m1.png",
+          kind,
+          alt: "",
+          position: 0,
+        };
+        row = { ...row, media: [...row.media, m] };
+        return Effect.succeed(row);
+      },
+      "compose.mediaRemove": ({ id }) => {
+        calls.push(`remove ${id}`);
+        row = { ...row, media: row.media.filter((m) => m.id !== id) };
+        return Effect.succeed(row);
+      },
+    }),
+  });
+  const column = page.elementLocator(screen.container.querySelector('[data-x="column"]')!);
+  await expect.element(column.getByText("GIF", { exact: true })).toBeVisible();
+  // Neither X's paste nor the X API takes them yet, and the editor says so before a click.
+  await expect.element(screen.getByText(ARTICLE_MEDIA_BLOCKED).first()).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Queue", exact: true })).toBeDisabled();
+
+  await userEvent.click(screen.getByRole("textbox", { name: "Article body" }));
+  await userEvent.click(screen.getByRole("button", { name: "Insert" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Media" }));
+  const findSet = () => screen.container.querySelector<HTMLElement>('[data-kind="media"]');
+  await expect.poll(() => findSet()?.querySelector("img")).toBeTruthy();
+  const set = page.elementLocator(findSet()!);
+  await userEvent.fill(set.getByLabelText("Caption"), "Our desk");
+  await expect
+    .poll(() => row.body)
+    .toBe("It worked.\n\n![Our desk](media:1)\n\n![](https://media.giphy.com/a.gif)");
+  await userEvent.click(set.getByRole("button", { name: "Delete block" }));
+  await expect.poll(() => calls).toEqual(["add 1 image", "remove m1"]);
+  await expect.poll(() => row.body).toBe("It worked.\n\n![](https://media.giphy.com/a.gif)");
+  click.mockRestore();
+});
+
+it("draws a link preview from Insert, and it goes out as its link through X's free Publish", async () => {
+  let row = article();
+  await using screen = await render(editor("a1"), {
+    service: service(() => [row], {
+      "compose.draftUpdate": ({ patch }) => {
+        row = { ...row, body: patch.body ?? row.body };
+        return Effect.succeed(row);
+      },
+    }),
+  });
+  await userEvent.click(screen.getByRole("textbox", { name: "Article body" }));
+  await userEvent.click(screen.getByRole("button", { name: "Insert" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Link preview" }));
+  await userEvent.fill(screen.getByLabelText("Link to preview"), "https://e.com/a");
+  await expect
+    .element(screen.getByLabelText("Link preview").getByText("e.com", { exact: true }))
+    .toBeVisible();
+  await expect.poll(() => row.body).toBe("It worked.\n\n<https://e.com/a>");
+  await userEvent.click(screen.getByRole("button", { name: /^Publish$/ }));
+  await expect
+    .element(
+      page
+        .getByRole("list", { name: "Ways out" })
+        .getByRole("button", { name: /Publish now.*free/ }),
+    )
+    .toBeEnabled();
 });
 
 it("rewrites the selected passage from the bubble over it, at the assist's price, and Use puts it in place", async () => {

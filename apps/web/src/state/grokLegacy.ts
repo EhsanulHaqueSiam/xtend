@@ -1,8 +1,10 @@
 import type { GrokCapture } from "@xtend/contracts";
+import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
+import * as Schema from "effect/Schema";
 
-import type { GrokBlock, GrokRun } from "./grok";
-import { xPressOver } from "./x";
+import { decodeModels, type GrokBlock, type GrokRun } from "./grok";
+import { xPressOver, xRun } from "./x";
 
 /**
  * X's older Grok client (bundle.Grok), read from X's own answers the capture hands the window
@@ -10,7 +12,7 @@ import { xPressOver } from "./x";
  * only, like Chat's: never the service, a log or an observation.
  */
 
-interface LegacyRow {
+export interface GrokLegacyRow {
   readonly id: string;
   readonly title: string;
   readonly at: number;
@@ -33,7 +35,7 @@ interface LegacyStream {
   readonly turn: LegacyTurn | null;
 }
 export interface GrokLegacyState {
-  readonly history: ReadonlyArray<LegacyRow> | null;
+  readonly history: ReadonlyArray<GrokLegacyRow> | null;
   readonly pinned: ReadonlyArray<string>;
   /** The conversations X's items or finished answers last touched, oldest first, `KEEP` at most. */
   readonly conversations: ReadonlyMap<string, ReadonlyArray<LegacyTurn>>;
@@ -287,6 +289,23 @@ export const openChat = (state: GrokLegacyState, chat: string | null): GrokLegac
     : { ...open, conversations: remember(open, chat, turns) };
 };
 
+/** The window's copy with history row `id` titled `title`, as X's row shows it after Rename. */
+export const renameLegacy = (state: GrokLegacyState, id: string, title: string) => ({
+  ...state,
+  history: state.history?.map((r) => (r.id === id ? { ...r, title } : r)) ?? null,
+});
+
+/** The window's copy without conversation `id`, once X's row is gone after Delete. */
+export const deleteLegacy = (state: GrokLegacyState, id: string) => {
+  const conversations = new Map(state.conversations);
+  conversations.delete(id);
+  return {
+    ...state,
+    conversations,
+    history: state.history?.filter((r) => r.id !== id) ?? null,
+  };
+};
+
 /** Conversation `chat`'s turns as X's items list them, with the answers X is streaming in it. */
 export const turnsOf = (state: GrokLegacyState, chat: string): ReadonlyArray<LegacyTurn> => {
   const turns = [...(state.conversations.get(chat) ?? [])];
@@ -387,3 +406,185 @@ export const xGrokLegacySend = async (text: string) => {
     ? answer
     : null;
 };
+
+/**
+ * Script steps on X's older Grok page, by X's English labels (bundle.Grok): its "Ask anything"
+ * box, the model button beside it (labelled with the model's own name, the only one in X's box
+ * with words), X's "Private" in its header and the "Private" mark X puts in its box while a chat
+ * is private, and X's model menu with its "Models" submenu.
+ */
+const LEGACY = `
+    const wait = async (check, tries = 20) => { for (let i = 0; i < tries; i++) { const f = check(); if (f) return f; await new Promise((r) => setTimeout(r, 100)); } return check(); };
+    const onGrok = location.pathname === "/i/grok";
+    const column = () => document.querySelector('[data-testid="primaryColumn"]');
+    const field = () => document.querySelector("fieldset[data-grok-composer]") ? null : column()?.querySelector('textarea[placeholder="Ask anything"]') ?? null;
+    // The nearest box around X's field that answers \`find\`, short of X's header.
+    const near = (find) => { for (let el = field()?.parentElement; el && el !== column() && !el.querySelector('[aria-label="Chat history"]'); el = el.parentElement) { const hit = find(el); if (hit) return hit; } return null; };
+    const leaves = (el) => [...el.querySelectorAll("*")].filter((e) => e.children.length === 0 && e.textContent.trim() !== "").map((e) => e.textContent.trim());
+    const trigger = () => near((box) => [...box.querySelectorAll('button, [role="button"]')].find((b) => b.getAttribute("aria-label") && b.textContent.trim() !== "") ?? null);
+    const privateMark = () => near((box) => [...box.querySelectorAll("*")].find((e) => e.children.length === 0 && e.textContent.trim() === "Private" && !e.closest('button, [role="button"]')) ?? null);
+    const menus = () => [...document.querySelectorAll('[role="menu"]')];
+    const rowsOf = (menu) => [...menu.querySelectorAll('[role="menuitem"]')].filter((r) => r.closest('[role="menu"]') === menu);
+    const openMenu = async () => { const t = trigger(); if (!t) return null; if (menus().length === 0) t.click(); return wait(() => menus()[0] ?? null); };
+    const openMore = async (menu) => { const sub = rowsOf(menu).find((r) => r.textContent.trim() === "Models"); if (!sub) return null; sub.click(); return wait(() => menus().find((m) => m !== menu) ?? null); };
+    const closeMenu = () => { if (menus().length > 0) trigger()?.click(); };
+    // A model row: its name first, X's tags, then its description; "Go to grok.com" leaves X.
+    const modelRows = (menu, more) => rowsOf(menu).filter((r) => !["Models", "Go to grok.com"].includes(r.textContent.trim())).map((r) => {
+      const words = leaves(r);
+      const title = words[0] ?? "";
+      return {
+        el: r,
+        row: {
+          title,
+          badge: words.slice(1, -1).join(" ") || null,
+          description: words.length > 1 ? words.at(-1) : null,
+          state: r.matches('a[href*="premium_sign_up"]') || r.querySelector('a[href*="premium_sign_up"]') ? "upgrade" : r.getAttribute("aria-disabled") === "true" ? "disabled" : title === trigger()?.textContent.trim() ? "selected" : "select",
+          more,
+        },
+      };
+    });`;
+
+const LegacyBar = Schema.Struct({
+  /** The model X's button names; null while X draws none. */
+  model: Schema.NullOr(Schema.String),
+  /** X's chat is private; null when X offers no Private here. */
+  private: Schema.NullOr(Schema.Boolean),
+});
+export type GrokLegacyBar = typeof LegacyBar.Type;
+const decodeBar = Schema.decodeUnknownOption(LegacyBar);
+
+/**
+ * X's older Grok page's model and Private as X draws them for `chat` (null: a new chat); null off
+ * X's older page or once X shows another chat.
+ */
+export const xGrokLegacyBar = async (chat: string | null) =>
+  Option.getOrNull(
+    decodeBar(
+      await xRun(`(async () => {
+    ${LEGACY}
+    if (!onGrok || new URLSearchParams(location.search).get("conversation") !== ${JSON.stringify(chat)} || !(await wait(field))) return null;
+    // X draws its model button once it has its list.
+    await wait(trigger, 10);
+    const head = column()?.querySelector('[aria-label="Private"]');
+    return { model: trigger()?.textContent.trim() || null, private: privateMark() ? true : head ? false : null };
+  })()`),
+    ),
+  );
+
+/**
+ * X's older client's model menu, read from X's own menu for the user's click: its rows and its
+ * "Models" submenu, then closed again. Presses nothing else. Null when X draws no model button.
+ */
+export const xGrokLegacyModels = async () =>
+  Option.getOrNull(
+    decodeModels(
+      await xRun(`(async () => {
+    ${LEGACY}
+    if (!onGrok || !field()) return null;
+    const menu = await openMenu();
+    if (!menu) return null;
+    const top = modelRows(menu, false);
+    const sub = await openMore(menu);
+    const rows = [...top, ...(sub ? modelRows(sub, true) : [])].map((r) => r.row);
+    closeMenu();
+    return rows;
+  })()`),
+    ),
+  );
+
+/**
+ * Picks model `title` in X's older client's own menu for the user's click. An upgrade row is X's
+ * upsell page, shown over the main area while X is off its Grok page. "done" once X's button
+ * names it; null when X lists no such row.
+ */
+export const xGrokLegacyPickModel = async (title: string, over: (shown: boolean) => void) => {
+  const answer = await xPressOver(
+    (mine) => `(async () => {
+    ${LEGACY}
+    if (!onGrok || !field() || !${mine}) return null;
+    const menu = await openMenu();
+    if (!menu) return null;
+    const title = ${JSON.stringify(title)};
+    let row = modelRows(menu, false).find((r) => r.row.title === title);
+    if (!row) { const sub = await openMore(menu); row = sub ? modelRows(sub, true).find((r) => r.row.title === title) : undefined; }
+    if (!row || row.row.state === "disabled" || !${mine}) return (closeMenu(), null);
+    row.el.click();
+    // X's button takes the model's name once X has it.
+    if (row.row.state !== "upgrade") return (await wait(() => trigger()?.textContent.trim() === title, 30)) ? "done" : null;
+    return (await wait(() => location.pathname !== "/i/grok", 10)) ? "over" : "done";
+  })()`,
+    `location.pathname !== "/i/grok"`,
+    over,
+  );
+  return answer === "done" || answer === "over" || answer === "cancelled" ? answer : null;
+};
+
+/** Presses X's own "Private" on a new chat for the user's click. "done" once X's mark turned. */
+export const xGrokLegacyPrivate = async () =>
+  (await xPressOver(
+    (mine) => `(async () => {
+    ${LEGACY}
+    const button = column()?.querySelector('[aria-label="Private"]');
+    if (!onGrok || !field() || !button || !${mine}) return null;
+    const was = !!privateMark();
+    button.click();
+    return (await wait(() => !!privateMark() !== was)) ? "done" : null;
+  })()`,
+    "false",
+    () => {},
+  )) === "done"
+    ? "done"
+    : null;
+
+/**
+ * Renames (to `title`) or deletes conversation `id` for the user's click through X's own row in
+ * its "Chat history" drawer: X's More, then X's Rename (its field, saved as X saves it, on leaving
+ * the field) or X's Delete, which X does at once. "done" once X's row shows it; the drawer closes
+ * again if it was opened for this. Null when X draws no such row or control.
+ */
+export const xGrokLegacyHistoryPress = async (
+  id: string,
+  action: "rename" | "delete",
+  title = "",
+) =>
+  (await xPressOver(
+    (mine) => `(async () => {
+    ${LEGACY}
+    const href = "/i/grok?conversation=" + ${JSON.stringify(id)};
+    const link = () => [...document.querySelectorAll("a[href]")].find((a) => a.getAttribute("href") === href) ?? null;
+    if (!onGrok || !${mine}) return null;
+    // X's drawer, as X draws it now: its rows may be drawn anew after a change, or be its empty line.
+    const drawer = () => [...document.querySelectorAll('[role="dialog"]')].find((d) => d.querySelector('a[href^="/i/grok?conversation="]') || d.textContent.includes("No chat history available")) ?? null;
+    let opened = false;
+    if (!link()) {
+      const open = column()?.querySelector('[aria-label="Chat history"]');
+      if (!open) return null;
+      open.click();
+      opened = !!(await wait(link, 30));
+    }
+    const done = (answer) => (opened && drawer()?.querySelector('[aria-label="Close"]')?.click(), answer);
+    // X's row: the nearest box around its link that holds X's More.
+    let row = link();
+    while (row && !row.querySelector('[aria-label="More"]')) row = row.parentElement;
+    if (!row || row === document.body || !${mine}) return done(null);
+    const slot = row.parentElement;
+    row.querySelector('[aria-label="More"]').click();
+    const label = ${JSON.stringify(action === "rename" ? "Rename" : "Delete")};
+    const item = await wait(() => [...document.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent.trim() === label) ?? null);
+    if (!item || !${mine}) return done(null);
+    item.click();
+    if (label === "Delete") return done((await wait(() => !link(), 50)) ? "done" : null);
+    const input = await wait(() => slot.querySelector("textarea, input"));
+    if (!input) return done(null);
+    const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    input.focus();
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(input, ${JSON.stringify(title)});
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.blur();
+    return done((await wait(() => link()?.textContent.trim() === ${JSON.stringify(title)}, 50)) ? "done" : null);
+  })()`,
+    "false",
+    () => {},
+  )) === "done"
+    ? "done"
+    : null;

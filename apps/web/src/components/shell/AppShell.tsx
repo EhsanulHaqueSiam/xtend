@@ -33,6 +33,8 @@ const COMPANION_WIDTH = 340;
 const SIDEBAR_WIDTH = 232;
 const RAIL_WIDTH = 44;
 const TOOL_MIN_WIDTH = 496;
+// One threshold for the desktop and a browser, as X folds its own nav to icons below its
+// column plus side column.
 const RAIL_THRESHOLD = SIDEBAR_WIDTH + TOOL_MIN_WIDTH + 360;
 
 function useWidth(el: HTMLElement | null) {
@@ -50,7 +52,7 @@ function useWidth(el: HTMLElement | null) {
 function usePanelLayout(savedPanelWidth: number) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const frameWidth = useWidth(frame);
-  const compact = isElectron && frameWidth > 0 && frameWidth < RAIL_THRESHOLD;
+  const compact = frameWidth > 0 && frameWidth < RAIL_THRESHOLD;
   const sidebarWidth = compact ? RAIL_WIDTH : SIDEBAR_WIDTH;
   // A temporary clamp must not overwrite the user's width when the window grows again.
   const panelWidth = Math.min(
