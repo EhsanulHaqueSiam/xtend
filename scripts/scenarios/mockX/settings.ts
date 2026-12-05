@@ -20,6 +20,15 @@ export const mockSettings = (): MockSettings => ({
   filter_no_confirmed_phone: false,
   optInFiltering: true,
   optInBlocking: true,
+  display_sensitive_media: false,
+});
+
+/** X's account/settings.json answer, which X's page reads on load and gets back from each change. */
+export const accountSettings = (s: MockSettings) => ({
+  screen_name: "mock",
+  protected: s.protected,
+  display_sensitive_media: s.display_sensitive_media,
+  universal_quality_filtering: s.universal_quality_filtering ? "enabled" : "disabled",
 });
 
 const esc = (s: string) =>
@@ -235,8 +244,5 @@ export function writeSetting(s: MockSettings, name: string, input: Record<string
     ? Object.fromEntries(Object.entries(s).filter(([k]) => k.startsWith("filter_")))
     : name === "searchSafety"
       ? { optInFiltering: s.optInFiltering, optInBlocking: s.optInBlocking }
-      : {
-          protected: s.protected,
-          universal_quality_filtering: s.universal_quality_filtering ? "enabled" : "disabled",
-        };
+      : accountSettings(s);
 }

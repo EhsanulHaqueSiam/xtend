@@ -313,16 +313,20 @@ it("reattaches after DevTools takes the debugger, retrying while DevTools holds 
   expect(debug.commands.filter((c) => c === "Network.enable")).toHaveLength(2);
 });
 
-it("passes X's REST count of followers you know to the X screens, and nothing to the service", async () => {
+it("passes X's REST count of followers you know and sensitive media setting to the X screens, and nothing to the service", async () => {
   const contents = { debugger: debug } as unknown as Electron.WebContents;
-  const rendered = new Promise<EngineBatch>((onRender) => {
+  const batches: Array<EngineBatch> = [];
+  const both = new Promise<void>((done) => {
     detach = attachSessionCapture(contents, {
       serviceUrl: "http://127.0.0.1:4820",
       serviceToken: "tok",
       accountId: 1,
       queueDir,
       log: () => {},
-      onRender,
+      onRender: (batch) => {
+        batches.push(batch);
+        if (batches.length === 2) done();
+      },
     });
   });
   debug.received("known", "https://x.com/i/api/1.1/friends/following/list.json?user_id=5&count=3", {
@@ -332,8 +336,19 @@ it("passes X's REST count of followers you know to the X screens, and nothing to
     total_count: 75,
   });
   debug.finished("known");
-  const batch = await rendered;
-  expect([batch.key, batch.knownFollowers, sent]).toEqual(["5", 75, []]);
+  debug.received("settings", "https://x.com/i/api/1.1/account/settings.json?include_ext_dm=true", {
+    display_sensitive_media: true,
+  });
+  debug.finished("settings");
+  await both;
+  const known = batches.find((b) => b.knownFollowers !== undefined);
+  const settings = batches.find((b) => b.showSensitive !== undefined);
+  expect([known?.key, known?.knownFollowers, settings?.showSensitive, sent]).toEqual([
+    "5",
+    75,
+    true,
+    [],
+  ]);
 });
 
 it("never reads X's Chat answers: nothing from chat's own GraphQL reaches the service or the screens", () => {

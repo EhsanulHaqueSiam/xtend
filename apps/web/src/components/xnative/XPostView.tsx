@@ -1,7 +1,7 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import * as Atom from "effect/reactivity/Atom";
-import type { EngineMedia, EnginePost, EngineUser } from "@xtend/contracts";
+import type { EngineMedia, EnginePost, EngineTombstone, EngineUser } from "@xtend/contracts";
 import {
   BarChart2,
   Bookmark,
@@ -43,7 +43,15 @@ import { useExplainPost } from "./GrokExplain";
 import { FollowButton } from "./FollowButton";
 import { HoverCard } from "./HoverCard";
 import { viewerAtom } from "./MediaViewer";
-import { ContextLine, LinkCard, Note, Poll } from "./PostParts";
+import {
+  ContextLine,
+  LinkCard,
+  Note,
+  Poll,
+  SensitiveCover,
+  Tombstone,
+  useShown,
+} from "./PostParts";
 import { PostEditor } from "./PostEditor";
 import { RichText } from "./RichText";
 import { SpaceCard } from "./SpaceCard";
@@ -304,16 +312,22 @@ function AutoVideo({
 /**
  * X's media grid: one item at its own shape, as tall as 510px and no wider than the column (so a
  * portrait shot stands narrow, as on X), two side by side, three with the first tall, four in a
- * square grid. A group sits at 16:9.
+ * square grid. A group sits at 16:9. Media X covers as sensitive (`post.sensitive`, unless the
+ * viewer's X setting shows it) draws blurred stills until Show, so no video plays or loads.
  */
 function Media({
-  media,
+  post,
   still = false,
 }: {
-  readonly media: ReadonlyArray<EngineMedia>;
+  readonly post: Pick<EnginePost, "postId" | "media" | "sensitive">;
   readonly still?: boolean;
 }) {
   const view = useAtomSet(viewerAtom);
+  const showAll = useAtomValue(engineAtom).showSensitive === true;
+  const [shown, setShown] = useShown(`media:${post.postId}`);
+  const { media } = post;
+  const sensitive = showAll ? undefined : post.sensitive;
+  const covered = sensitive !== undefined && !shown;
   if (media.length === 0) return null;
   const one = media.length === 1 ? media[0]! : null;
   const shape = one !== null && one.width > 0 && one.height > 0 ? one.width / one.height : null;
@@ -321,7 +335,7 @@ function Media({
     <div
       data-x="media"
       className={cn(
-        "overflow-hidden rounded-2xl border border-white/[0.12]",
+        "@container/media relative overflow-hidden rounded-2xl border border-white/[0.12]",
         one === null && "grid aspect-video grid-cols-2 gap-0.5",
         media.length > 2 && "grid-rows-2",
       )}
@@ -336,16 +350,31 @@ function Media({
           key={m.url}
           className={cn("block h-full min-h-0", media.length === 3 && i === 0 && "row-span-2")}
         >
-          <MediaItem
-            m={m}
-            fill
-            still={still}
-            onView={() =>
-              view({ media, index: media.filter((x) => x.kind === "photo").indexOf(m) })
-            }
-          />
+          {covered ? (
+            // X's still (a video's poster), never its player, until Show.
+            <span aria-hidden className="block size-full overflow-hidden">
+              <img src={m.url} alt="" className="block size-full scale-110 object-cover blur-2xl" />
+            </span>
+          ) : (
+            <MediaItem
+              m={m}
+              fill
+              still={still}
+              onView={() =>
+                view({ media, index: media.filter((x) => x.kind === "photo").indexOf(m) })
+              }
+            />
+          )}
         </span>
       ))}
+      {sensitive === undefined ? null : (
+        <SensitiveCover
+          sensitive={sensitive}
+          shown={shown}
+          onShow={still ? undefined : () => setShown(true)}
+          onHide={() => setShown(false)}
+        />
+      )}
     </div>
   );
 }
@@ -386,7 +415,7 @@ export function QuoteBox({
       {quoted.media.length === 0 ? null : (
         // X insets a quote's media inside the box and centres a tall shot.
         <div className="px-3 pb-3 [&>div]:mx-auto">
-          <Media media={quoted.media} still />
+          <Media post={quoted} still />
         </div>
       )}
     </div>
@@ -411,6 +440,34 @@ function Extras({
       {post.poll === null ? null : <Poll postId={post.postId} poll={post.poll} onVote={onVote} />}
       {post.note === null ? null : <Note note={post.note} />}
     </>
+  );
+}
+
+/** X's row in a post's place in a list or a thread (see `EngineTombstone`). */
+export function TombstoneRow({
+  tombstone,
+  onReveal,
+}: {
+  readonly tombstone: EngineTombstone;
+  readonly onReveal?: (() => void) | undefined;
+}) {
+  return (
+    <div data-tombstone={tombstone.id} className="border-b border-border px-4 py-3">
+      <Tombstone tombstone={tombstone}>
+        {tombstone.reveal === null || onReveal === undefined ? null : (
+          <button
+            type="button"
+            className="h-8 shrink-0 cursor-pointer rounded-full border border-[#536471] px-4 text-[14px] font-bold text-foreground transition-colors duration-150 hover:bg-white/10"
+            onClick={(e) => {
+              e.stopPropagation();
+              onReveal();
+            }}
+          >
+            {tombstone.reveal}
+          </button>
+        )}
+      </Tombstone>
+    </div>
   );
 }
 
@@ -625,6 +682,19 @@ export function XPostView({
   const setEngine = useAtomSet(engineAtom);
   const setQuote = useAtomSet(quoteAtom);
   const xPost = { postId: post.postId, handle: post.author.handle };
+  // X's row in place of the post this one quotes, when X answered that one as unavailable.
+  const quotedGone =
+    post.quotedUnavailable ??
+    (post.quotedId === null ? undefined : engine.tombstones.get(post.quotedId));
+  const quote =
+    quotedGone !== undefined ? (
+      <Tombstone tombstone={quotedGone} />
+    ) : quoted === undefined ? null : (
+      <QuoteBox quoted={quoted} onOpen={onOpen} />
+    );
+  // X's notice over the whole post, which shows the post only for its View.
+  const notice = engine.tombstones.get(post.postId);
+  const [viewed, setViewed] = useShown(`post:${post.postId}`);
   const readX = (open: boolean) => {
     if (!open) return;
     setXRows(undefined);
@@ -892,6 +962,8 @@ export function XPostView({
         <b className="font-bold text-foreground">{m.views.toLocaleString("en")}</b> Views
       </>
     );
+  if (notice?.reveal != null && !viewed)
+    return <TombstoneRow tombstone={notice} onReveal={() => setViewed(true)} />;
   if (focal)
     return (
       <article data-post={post.postId} data-x="post" className="border-b border-border px-4 pt-3">
@@ -931,8 +1003,8 @@ export function XPostView({
           </p>
         )}
         <div className="mt-3 flex flex-col gap-3 empty:hidden">
-          {post.media.length === 0 ? null : <Media media={post.media} />}
-          {quoted === undefined ? null : <QuoteBox quoted={quoted} onOpen={onOpen} />}
+          {post.media.length === 0 ? null : <Media post={post} />}
+          {quote}
           <Extras post={post} onVote={own ? undefined : vote} />
           {post.aiGenerated ? <p className={cn("text-[13px]", X_GRAY)}>Made with AI</p> : null}
         </div>
@@ -1047,8 +1119,8 @@ export function XPostView({
             )}
           </p>
         )}
-        <Media media={post.media} />
-        {quoted === undefined ? null : <QuoteBox quoted={quoted} onOpen={onOpen} />}
+        <Media post={post} />
+        {quote}
         <Extras post={post} onVote={own ? undefined : vote} />
         {post.aiGenerated ? <p className={cn("text-[13px]", X_GRAY)}>Made with AI</p> : null}
         {post.edits.length > 1 ? (

@@ -12,7 +12,7 @@ import {
   unfollowSheet,
 } from "./menus.ts";
 import { pollMarkup, postsOf, route, spaceRequest } from "./pages.ts";
-import { settingWrite, writeSetting } from "./settings.ts";
+import { accountSettings, settingWrite, writeSetting } from "./settings.ts";
 import { createMockState, type GraphqlRequest, type Json, type MockOptions } from "./state.ts";
 
 /**
@@ -165,6 +165,8 @@ export async function startMockX(
       await latency();
       return json(state.respond(op, variables));
     }
+    if (url.pathname === "/i/api/1.1/account/settings.json" && req.method === "GET")
+      return json(accountSettings(state.settings));
     if (url.pathname === "/i/api/1.1/friends/following/list.json" && req.method === "GET") {
       const userId = url.searchParams.get("user_id") ?? "";
       reads.push({ op: "friends/following/list", variables: { user_id: userId } });
@@ -201,18 +203,20 @@ export async function startMockX(
           });
         }
         const batches = r.requests.map((q) => state.batchFor(q.op, q.variables));
-        // X's first calls on a full load: who is signed in, and what their plan gives them.
-        // Some accounts' pages never send their claims (live, 2026-11-03): `sendsClaims: false`.
-        const boot =
-          url.searchParams.get("boot") === "1"
-            ? [
-                { op: "Viewer", variables: {} },
-                ...(state.sendsClaims ? [{ op: "GetUserClaims", variables: {} }] : []),
-              ]
-            : [];
+        // X's first calls on a full load: who is signed in, what their plan gives them, and the
+        // account's settings. Some accounts' pages never send their claims (live, 2026-11-03):
+        // `sendsClaims: false`.
+        const booting = url.searchParams.get("boot") === "1";
+        const boot = booting
+          ? [
+              { op: "Viewer", variables: {} },
+              ...(state.sendsClaims ? [{ op: "GetUserClaims", variables: {} }] : []),
+            ]
+          : [];
         return json({
           graphql: [
             ...[...boot, ...r.requests].map(httpRequest),
+            ...(booting ? [{ url: "/i/api/1.1/account/settings.json" }] : []),
             ...(r.rest ?? []).map((url) => ({ url })),
           ],
           html: r.render(batches),
