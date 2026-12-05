@@ -44,10 +44,7 @@ const KEY_BUTTONS: Readonly<Record<string, string>> = {
  * conversation X grouped on the list, all by one author. A reply under someone else's post is
  * a conversation too, but no thread of theirs.
  */
-const threadStart = (
-  items: ReadonlyArray<EnginePost | EngineModule>,
-  index: number,
-): EnginePost | undefined => {
+const threadStart = (items: ReadonlyArray<Item>, index: number): EnginePost | undefined => {
   const last = items[index];
   if (!isPost(last) || last.conversation === null) return undefined;
   const { id, index: at, size } = last.conversation;
