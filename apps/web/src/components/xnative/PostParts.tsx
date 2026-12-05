@@ -7,6 +7,7 @@ import { Heart, Pin, Repeat2, Users } from "lucide-react";
 
 import { cn } from "../../lib/utils";
 import { fmt } from "../analyze/ui";
+import { useOpenLink } from "./RichText";
 
 /** The line X draws above a post: "Pinned", "Theo reposted", "Theo liked". */
 export function ContextLine({ context }: { readonly context: EngineContext }) {
@@ -42,6 +43,7 @@ export function LinkCard({
   readonly post: Pick<EnginePost, "postId" | "author">;
 }) {
   const navigate = useNavigate();
+  const openLink = useOpenLink();
   const open = (e: MouseEvent) => {
     e.stopPropagation();
     if (card.kind === "article")
@@ -50,7 +52,7 @@ export function LinkCard({
         params: { id: post.postId },
         search: { h: post.author.handle },
       });
-    else window.desktopBridge?.openExternal(card.url);
+    else openLink(card.url);
   };
   if (card.imageUrl !== null && card.kind === "link")
     return (
