@@ -710,6 +710,10 @@ describe("renderEngineBatch around posts", () => {
       "42:Recency",
       "42:Likes",
     ]);
+    // A post's hidden replies, X's page under the post.
+    expect(renderEngineBatch("ModeratedTimeline", { rootTweetId: "42", count: 20 }, {}).key).toBe(
+      "42",
+    );
     // Post activity's people: who reposted and who liked post 42.
     expect(renderEngineBatch("Retweeters", { tweetId: "42", count: 20 }, {}).key).toBe("42");
     expect(renderEngineBatch("Favoriters", { tweetId: "42", count: 20 }, {}).key).toBe("42");
@@ -810,6 +814,48 @@ describe("renderEngineBatch around posts", () => {
       },
     );
     expect([found.order, found.top, found.bottom]).toEqual([["61", "60"], "c-Top", "c-Bottom"]);
+    // A thread's buttons under its replies, in X's words; a reply's own "Show replies" inside its
+    // conversation is no such button.
+    const button = (cursorType: string, displayTreatment: Record<string, string>) => ({
+      entryId: `cursor-${cursorType.toLowerCase()}-1`,
+      content: {
+        entryType: "TimelineTimelineItem",
+        itemContent: {
+          itemType: "TimelineTimelineCursor",
+          value: `c-${cursorType}`,
+          cursorType,
+          displayTreatment,
+        },
+      },
+    });
+    const thread = renderEngineBatch(
+      "TweetDetail",
+      { focalTweetId: "61" },
+      {
+        data: {
+          threaded_conversation_with_injections_v2: {
+            instructions: [
+              {
+                type: "TimelineAddEntries",
+                entries: [
+                  entry("61"),
+                  button("ShowMore", { actionText: "Show replies" }),
+                  button("ShowMoreThreads", { actionText: "Show more replies" }),
+                  button("ShowMoreThreadsPrompt", {
+                    actionText: "Show",
+                    labelText: "Show probable spam",
+                  }),
+                ],
+              },
+            ],
+          },
+        },
+      },
+    );
+    expect(thread.replyMore).toEqual([
+      { cursor: "c-ShowMoreThreads", label: "Show more replies" },
+      { cursor: "c-ShowMoreThreadsPrompt", label: "Show probable spam" },
+    ]);
     // X's Inspiration names its filters inside the timelineId. An Explore tab's id, one without a
     // language, and a cut-off one are no Inspiration: they keep the id.
     const generic = (timelineId: string) =>

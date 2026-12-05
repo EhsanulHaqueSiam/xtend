@@ -30,6 +30,7 @@ import {
   gameSurface,
   type EngineState,
   gifSurface,
+  hiddenSurface,
   hideTrend,
   inspirationSurface,
   listFollowing,
@@ -330,6 +331,7 @@ it("files pinned Home tabs, Lists, Communities and Explore tabs under their own 
     postSurface("42", "Recency"),
     "post",
   ]);
+  expect(surfacesOf({ op: "ModeratedTimeline", key: "42" })).toEqual([hiddenSurface("42")]);
   expect(surfacesOf({ op: "Retweeters", key: "42" })).toEqual(["reposters:42"]);
   expect(surfacesOf({ op: "Favoriters", key: "42" })).toEqual(["likers:42"]);
   expect(surfacesOf({ op: "ListMembers", key: "list:12" })).toEqual(["listMembers:12"]);
@@ -1177,6 +1179,35 @@ it("keeps a post's context and ad mark per page, and lets a thread's newer repli
     batch("TweetDetail", [post("3", "2026-10-31T01:00:00Z")], { key: "2", cursor: "t" }),
   );
   expect([at(state.lists, "post:2"), at(state.waiting, "post:2")]).toEqual([["2", "3"], []]);
+});
+
+it("keeps X's buttons under a thread's replies until the page they fetch answers", () => {
+  const at0 = "2026-10-31T00:00:00Z";
+  const more = { cursor: "m", label: "Show more replies" };
+  const spam = { cursor: "s", label: "Show probable spam" };
+  let state = mergeBatch(
+    emptyEngine,
+    batch("TweetDetail", [post("1", at0), post("2", at0)], {
+      key: "1",
+      top: "t",
+      replyMore: [more],
+    }),
+  );
+  expect(state.replyMore["post:1"]).toEqual([more]);
+  // Newer replies on top leave the button where it was.
+  state = mergeBatch(state, batch("TweetDetail", [post("5", at0)], { key: "1", cursor: "t" }));
+  expect(state.replyMore["post:1"]).toEqual([more]);
+  // Show more replies: X's next replies go under the ones shown, with X's next button.
+  state = mergeBatch(
+    state,
+    batch("TweetDetail", [post("3", at0)], { key: "1", cursor: "m", replyMore: [spam] }),
+  );
+  expect([at(state.lists, "post:1"), state.replyMore["post:1"]]).toEqual([
+    ["1", "2", "5", "3"],
+    [spam],
+  ]);
+  state = mergeBatch(state, batch("TweetDetail", [post("4", at0)], { key: "1", cursor: "s" }));
+  expect([at(state.lists, "post:1").at(-1), state.replyMore["post:1"]]).toEqual(["4", []]);
 });
 
 it("lists a pinned post X also shows quoted, in X's entry order", () => {

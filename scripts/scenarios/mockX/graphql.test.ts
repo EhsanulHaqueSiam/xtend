@@ -133,6 +133,21 @@ it("answers every request X's pages make with the batch the made-up fixtures hol
     state.batchFor("UserSuperFollowTweets", subs)!.prompt,
   );
 
+  // The fixture's thread: Show more replies brings X's next replies and Show probable spam, which
+  // brings the last; its author's hidden replies are their own page.
+  const thread = state.fixtures().post!.batches[0]!;
+  const pressed = (cursor: string) =>
+    roundTrip("TweetDetail", { focalTweetId: thread.key, rankingMode: "Relevance", cursor });
+  const more = pressed(thread.replyMore![0]!.cursor);
+  expect([more.key, more.posts.length, more.replyMore]).toEqual([
+    thread.key,
+    2,
+    [{ cursor: "show-probable-spam", label: "Show probable spam" }],
+  ]);
+  expect(pressed("show-probable-spam").replyMore).toBeUndefined();
+  const hidden = roundTrip("ModeratedTimeline", { rootTweetId: thread.key, count: 20 });
+  expect([hidden.key, hidden.posts.length]).toEqual([thread.key, 2]);
+
   // X's REST count of followers you know, for someone with them and someone with none.
   const known = (handle: string) => {
     const id = state.people.find((u) => u.handle === handle)!.userId;
