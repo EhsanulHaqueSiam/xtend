@@ -8,6 +8,8 @@ import {
 } from "@xtend/contracts";
 import * as Atom from "effect/reactivity/Atom";
 
+import type { FollowingSort } from "./engine";
+
 /**
  * The x.com webview: one element for the life of the window, so the user's
  * session, scroll and media never reload when Xtend moves it between the main
@@ -38,8 +40,8 @@ const isXUrl = (url: string) => {
 
 let element: XWebview | null = null;
 let ready = false;
-/** The page asked for before the guest could load it, and who waits for it to load. */
-let pending: { url: string; waiters: Array<() => void> } | null = null;
+/** Pages asked for before the guest could load them, oldest first; an aborted `signal` drops one. */
+let asks: Array<{ url: string; done: () => void; signal: AbortSignal | undefined }> = [];
 
 /** Called by XPane: the element exists, and later, its guest can take commands. */
 export const registerXWebview = (el: XWebview | null) => {
@@ -51,15 +53,17 @@ const onPageLoad = new Set<() => void>();
 export const markXReady = () => {
   ready = true;
   for (const loadedAnew of onPageLoad) loadedAnew();
-  const asked = pending;
-  pending = null;
-  if (asked === null || element === null) return;
-  const done = () => asked.waiters.forEach((resolve) => resolve());
+  const waiting = asks;
+  asks = [];
+  if (waiting.length === 0 || element === null) return;
+  const done = () => waiting.forEach((ask) => ask.done());
+  // The newest ask of a screen still open wins; a left screen's page never loads.
+  const url = waiting.findLast((ask) => ask.signal?.aborted !== true)?.url;
   // The guest's first page is often the one asked for; loading it again costs X a second boot.
-  if (element.getURL() === asked.url) done();
+  if (url === undefined || element.getURL() === url) done();
   else
     void element
-      .loadURL(asked.url)
+      .loadURL(url)
       .catch(() => {})
       .then(done);
 };
@@ -88,10 +92,11 @@ let moves = 0;
 
 /**
  * Loads an x.com URL; other hosts are ignored. Resolves once the page has loaded, so an engine
- * step (picking Home's tab) can follow it. Before the guest is ready the last call wins and every
- * caller waits for that load: resolving early would run the step against no page at all.
+ * step (picking Home's tab) can follow it. Before the guest is ready the last call whose `signal`
+ * has not aborted wins and every caller waits for that load: resolving early would run the step
+ * against no page at all.
  */
-export const xNavigate = (url: string): Promise<void> => {
+export const xNavigate = (url: string, signal?: AbortSignal): Promise<void> => {
   if (!isXUrl(url)) return Promise.resolve();
   // X leaves the Space it plays when its page unloads; its router keeps its dock and the audio.
   // The page X already shows refreshes through X's own nav link for it, as a click there does.
@@ -111,9 +116,7 @@ export const xNavigate = (url: string): Promise<void> => {
   }
   moves++;
   if (element !== null && ready) return element.loadURL(url).catch(() => {});
-  return new Promise((resolve) => {
-    pending = { url, waiters: [...(pending?.waiters ?? []), resolve] };
-  });
+  return new Promise((done) => void asks.push({ url, done, signal }));
 };
 
 /** `work`, or null once `signal` aborts or X's page loads anew under it, when it never settles. */
@@ -138,14 +141,19 @@ const heldOn = <A>(work: Promise<A>, signal: AbortSignal) =>
  * `signal`, false once it aborts or X's page loads anew before the move lands.
  */
 export const xGo = (url: string, signal?: AbortSignal): Promise<boolean> =>
-  signal === undefined ? go(url) : heldOn(go(url), signal).then((moved) => moved ?? false);
+  signal === undefined
+    ? go(url)
+    : // Before the guest is ready the move is a queued load, settled once X's first page loads.
+      !ready
+      ? go(url, signal).then((moved) => moved && !signal.aborted)
+      : heldOn(go(url), signal).then((moved) => moved ?? false);
 
 /** The x.com page the engine shows now; null while there is no engine (a browser). */
 export const xHere = () => (element !== null && ready ? element.getURL() : null);
 
-const go = (url: string): Promise<boolean> => {
+const go = (url: string, signal?: AbortSignal): Promise<boolean> => {
   if (!isXUrl(url)) return Promise.resolve(false);
-  const load = () => xNavigate(url).then(() => true);
+  const load = () => xNavigate(url, signal).then(() => true);
   if (element === null || !ready) return load();
   const el = element;
   let here: URL;
@@ -301,25 +309,40 @@ export const xScrollMore = (signal: AbortSignal = new AbortController().signal) 
     signal,
   );
 
+/** Tab picks made, so only the newest one clicks; mirrored in X's page as `__xtendTabPick`. */
+let tabPicks = 0;
+
 /**
- * Picks a tab on X's page (Home's "Following", a Community's "Latest") once X has drawn it, only
- * while the engine is still on the page it was asked on or under it (Explore's /explore/tabs/...):
- * a profile's people pages have a Following tab of their own.
+ * Picks tab `label` once `loaded` settles and X drew it, only on the page it was asked on or under
+ * it: a profile's people pages have a Following tab of their own. Only the newest pick clicks; an
+ * older one whose load lands last gives up, as does one whose screen was left (`signal`).
  */
-export const xPickHomeTab = (label: string) =>
-  xRun(`new Promise((done) => {
+export const xPickHomeTab = async (
+  label: string,
+  loaded?: Promise<unknown>,
+  signal?: AbortSignal,
+) => {
+  const pick = ++tabPicks;
+  await loaded;
+  if (pick !== tabPicks || signal?.aborted === true) return false;
+  return (
+    (await xRun(`new Promise((done) => {
+    window.__xtendTabPick = ${pick};
     const page = location.pathname;
     let tries = 0;
     const timer = setInterval(() => {
+      const mine = window.__xtendTabPick === ${pick};
       const here = location.pathname === page || location.pathname.startsWith(page + "/");
-      const tab = here ? [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent.trim() === ${JSON.stringify(label)}) : undefined;
-      if (tab !== undefined || !here || ++tries > 40) {
+      const tab = here && mine ? [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent.trim() === ${JSON.stringify(label)}) : undefined;
+      if (tab !== undefined || !here || !mine || ++tries > 40) {
         clearInterval(timer);
         if (tab !== undefined && tab.getAttribute("aria-selected") !== "true") tab.click();
         done(tab !== undefined);
       }
     }, 150);
-  })`);
+  })`)) === true
+  );
+};
 
 /**
  * Picks X's tab `label` (Top, Latest) on Community `communityId`'s search for `query`, once
@@ -982,29 +1005,30 @@ const trendMenuAt = (name: string): MenuAt => ({
     const own = () => cells().find(named) ?? null;
     const trendPath = location.pathname + location.search;
     let trend = trendPath.startsWith("/explore") ? own() : null;
-    if (!trend && trendPath.startsWith("/explore") && (${current})) {
+    // Finding and opening its menu holds X's scroll (openMenu releases it): a scroll for more
+    // moving X's page meanwhile would virtualize the trend's cell, and its menu, away.
+    if (trendPath.startsWith("/explore") && !holdsScroll) {
       window.__xtendTrendLookups = (window.__xtendTrendLookups ?? 0) + 1;
+      holdsScroll = true;
+    }
+    if (!trend && trendPath.startsWith("/explore") && (${current})) {
       // The lookup takes X's page off its end itself: putting it back later would leave the trend.
       delete window.__xtendScrollHomes?.[trendPath];
-      try {
-        window.scrollTo({ top: 0, behavior: "instant" });
-        let end = null, stalled = 0;
-        for (let i = 0; i < 40 && !trend; i++) {
-          await new Promise((r) => setTimeout(r, 150));
-          if (!(${current}) || location.pathname + location.search !== trendPath) break;
-          const drawn = cells();
-          trend = drawn.find(named) ?? null;
-          if (trend) break;
-          for (const c of drawn) end = Math.max(end ?? 0, window.scrollY + c.getBoundingClientRect().bottom);
-          // Wait at the mounted edge for virtualization; never scroll on into For you's posts.
-          const before = window.scrollY;
-          if (end !== null && before < end - 1)
-            window.scrollBy({ top: Math.ceil(Math.min(Math.max(200, window.innerHeight * 0.75), end - before)), behavior: "instant" });
-          stalled = before === window.scrollY ? stalled + 1 : 0;
-          if (stalled >= 14) break;
-        }
-      } finally {
-        window.__xtendTrendLookups--;
+      window.scrollTo({ top: 0, behavior: "instant" });
+      let end = null, stalled = 0;
+      for (let i = 0; i < 40 && !trend; i++) {
+        await new Promise((r) => setTimeout(r, 150));
+        if (!(${current}) || location.pathname + location.search !== trendPath) break;
+        const drawn = cells();
+        trend = drawn.find(named) ?? null;
+        if (trend) break;
+        for (const c of drawn) end = Math.max(end ?? 0, window.scrollY + c.getBoundingClientRect().bottom);
+        // Wait at the mounted edge for virtualization; never scroll on into For you's posts.
+        const before = window.scrollY;
+        if (end !== null && before < end - 1)
+          window.scrollBy({ top: Math.ceil(Math.min(Math.max(200, window.innerHeight * 0.75), end - before)), behavior: "instant" });
+        stalled = before === window.scrollY ? stalled + 1 : 0;
+        if (stalled >= 14) break;
       }
     }`,
   root: "trend",
@@ -1035,6 +1059,7 @@ const openMenu = (at: MenuAt, mine = "true", press = false) => `
       if (opened && menuFor(trigger) !== opened) return null;
       items = [...(opened?.querySelectorAll('[role="menuitem"]') ?? [])];
     }
+    if (holdsScroll) (window.__xtendTrendLookups--, (holdsScroll = false));
     if (!opened) return null;`;
 
 /** What X did when the user pressed one of its menu items. */
@@ -1066,6 +1091,8 @@ const xMenuRun = (step: string, start = "") =>
     window.__xtendMenuQueue = waiting;
     ${start}
     if (previousStep) await previousStep;
+    // Set by a trend menu's find while it holds X's scroll; an early return still lets go.
+    let holdsScroll = false;
     try {
       const clickedCarets = window.__xtendMenuCarets ??= new WeakSet();
       // X's reply sort trigger carries no aria-expanded: its menu is the lone one our click opened.
@@ -1094,6 +1121,7 @@ const xMenuRun = (step: string, start = "") =>
         if (clickedCarets.has(caret)) closeOwnedMenu(caret, menuFor(caret));
       ${step}
     } finally {
+      if (holdsScroll) window.__xtendTrendLookups--;
       release();
       if (window.__xtendMenuQueue === waiting) delete window.__xtendMenuQueue;
     }
@@ -1972,8 +2000,13 @@ export const xTrendMenuPress = async (
   const outcome = await pressing;
   if (outcome?.kind !== "over" || run !== overRun) return outcome;
   return xRun(`(async () => {
-    ${at.find(stillMine(run))}
-    ${menuDone(at, stillMine(run), run)}
+    let holdsScroll = false;
+    try {
+      ${at.find(stillMine(run))}
+      ${menuDone(at, stillMine(run), run)}
+    } finally {
+      if (holdsScroll) window.__xtendTrendLookups--;
+    }
   })()`).then((done) => (done === null ? null : (done as XMenuOutcome)));
 };
 
@@ -2107,15 +2140,15 @@ export const xBellPress = async (handle: string, on: boolean) =>
 const EDITING_PROFILE = `(location.pathname === "/settings/profile" || location.pathname.startsWith("/i/flow/setup_profile"))`;
 
 /**
- * Opens X's own Edit profile (or Set up profile) for the user's click, pressing X's button in the
- * header of their own profile. X draws it as a dialog on a wide window and as a page in its compact
- * layout, on its own route either way; the engine shows over the main area until X leaves it, saved
- * or closed. True once it came and went; false when X showed none; null when the user moved on.
+ * Opens X's own Edit profile (or Set up profile) for the user's click, over the main area until X
+ * leaves it, saved or closed. True once it came and went; "imagine" when the user pressed X's Edit
+ * with Imagine there and X shows its Imagine (Xtend draws it); false when X showed none; null when
+ * the user moved on.
  */
 export const xEditProfile = async (
   handle: string,
   over: (shown: boolean) => void,
-): Promise<boolean | null> => {
+): Promise<boolean | "imagine" | null> => {
   if (!validHandle(handle)) return false;
   const run = await nextRun();
   // Briefly where the engine is, longer on a profile X is still drawing.
@@ -2134,6 +2167,7 @@ export const xEditProfile = async (
       return typeof shown === "boolean" ? shown : null;
     });
   const live = () => run === overRun;
+  let imagine = false;
   const shown = await onPage(
     profilePage(handle),
     press,
@@ -2145,14 +2179,19 @@ export const xEditProfile = async (
         await new Promise((r) => setTimeout(r, 500));
         // The user moved on: AppShell already ended the engine's place over the main area.
         if (!live()) return;
-        if ((await xRun(EDITING_PROFILE)) !== true) break;
+        const at = await xRun(`${EDITING_PROFILE} || location.pathname`);
+        if (at === true) continue;
+        imagine = at === "/i/imagine";
+        break;
       }
       // Moved on during that read: a newer press owns the overlay.
       if (live()) over(false);
     },
-    live,
+    // X's Imagine keeps Edit profile's way back in X's page: the engine stays on it.
+    () => live() && !imagine,
   );
-  return live() ? shown === true : null;
+  if (!live()) return null;
+  return imagine ? "imagine" : shown === true;
 };
 
 /**
@@ -2170,6 +2209,31 @@ const sortMenuAt = (postId: string, labels: ReadonlyArray<string>): MenuAt => ({
   root: "sortAt",
   trigger: 'button[aria-haspopup="menu"]',
 });
+
+/** X's arrow beside Home's open Following tab, once X drew the tab. */
+const followingSortAt: MenuAt = {
+  find: () => `
+    let followingAt = null;
+    for (let i = 0; i < 50 && location.pathname === "/home" && !followingAt; i++) {
+      followingAt = [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].find((t) => t.textContent.trim() === "Following")?.parentElement ?? null;
+      if (!followingAt) await new Promise((r) => setTimeout(r, 100));
+    }`,
+  root: "followingAt",
+  trigger: '[aria-haspopup="menu"]',
+};
+
+/**
+ * Sorts Home's Following for the user's pick through X's own menu, the arrow beside the open tab;
+ * X fetches Following in that order. False when Following is not open on X's Home.
+ */
+export const xPickFollowingSort = (sort: FollowingSort) =>
+  xMenuRun(`
+    ${openMenu(followingSortAt)}
+    const item = items.find((i) => i.textContent.trim() === ${JSON.stringify(sort)});
+    if (!item || menuFor(trigger) !== opened) return (closeMenu(), false);
+    item.click();
+    return true;
+  `).then((done) => done === true);
 
 /**
  * Sorts a thread's replies for the user's pick by pressing X's own row `pick.label` under the post,
@@ -2193,6 +2257,33 @@ export const xSortReplies = (
     for (let i = 0; i < 20 && !took(); i++) await new Promise((r) => setTimeout(r, 100));
     return took();
   `).then((done) => done === true)
+    : Promise.resolve(false);
+
+/**
+ * Presses X's own button under a thread's replies (Show more replies, Show probable spam), named by
+ * X's `label`, for the user's click, on the post's page the screen keeps the engine on; X fetches
+ * that page of replies and the capture adds it to the thread. X's list drops cells far from its
+ * scroll, so X's page scrolls down to the button and back. True once pressed.
+ */
+export const xShowReplies = (postId: string, label: string) =>
+  /^\d{1,25}$/.test(postId)
+    ? xRun(`(async () => {
+    if (!location.pathname.endsWith(${JSON.stringify(`/status/${postId}`)})) return false;
+    // X's cell for the cursor: its words, and its button (a prompt's line sits beside a plain "Show").
+    const find = () => [...document.querySelectorAll('[data-testid="cellInnerDiv"]')]
+      .find((c) => !c.querySelector("article") && c.textContent.includes(${JSON.stringify(label)}))
+      ?.querySelector('button, [role="button"]');
+    const from = scrollY;
+    let button = find();
+    for (let i = 0; i < 20 && !button; i++) {
+      scrollTo(0, document.documentElement.scrollHeight);
+      await new Promise((r) => setTimeout(r, 150));
+      button = find();
+    }
+    button?.click();
+    scrollTo({ top: from, behavior: "instant" });
+    return !!button;
+  })()`).then((pressed) => pressed === true)
     : Promise.resolve(false);
 
 /**
@@ -2443,6 +2534,110 @@ export type XGifPicker = ReturnType<typeof xGifPicker>;
 
 /** Resolves once every GIF picker's steps in X's page are done, closes included; Post waits for it. */
 export const xGifIdle = () => gifStep.then(() => undefined);
+
+/** One row of X's search dropdown: a search to run, or a person to open ("Go to @x" has no name). */
+export type XSuggestion =
+  | { readonly kind: "query"; readonly text: string }
+  | {
+      readonly kind: "user";
+      readonly handle: string;
+      readonly name: string;
+      readonly avatarUrl: string | null;
+    };
+
+const isSuggestion = (row: unknown): row is XSuggestion => {
+  if (typeof row !== "object" || row === null) return false;
+  const r = row as Record<string, unknown>;
+  return r.kind === "query"
+    ? typeof r.text === "string" && r.text !== ""
+    : r.kind === "user" &&
+        typeof r.handle === "string" &&
+        /^\w{1,15}$/.test(r.handle) &&
+        typeof r.name === "string" &&
+        (r.avatarUrl === null || typeof r.avatarUrl === "string");
+};
+
+// X's search box, the same test id on its Search and Explore pages in both of X's clients.
+const SEARCH_BOX = '[data-testid="SearchBox_Search_Input"]';
+let typeaheadStep: Promise<unknown> = Promise.resolve();
+let typeaheadAsked: string | null = null;
+
+/**
+ * Types `query` into X's own search box on the engine's page (Search or Explore) and reads the
+ * rows X's dropdown draws for it: X's typeahead while there is text, X's recent searches (kept in
+ * X's own page) while there is none. Reads only: nothing in X's dropdown is pressed. Calls go one
+ * at a time; one a newer query overtook resolves null, as does a page with no box or no engine.
+ */
+export const xTypeahead = (query: string): Promise<ReadonlyArray<XSuggestion> | null> => {
+  typeaheadAsked = query;
+  const step = typeaheadStep.then(() =>
+    typeaheadAsked !== query
+      ? null
+      : xRun(`(async () => {
+    const run = (window.__xtendTypeahead = (window.__xtendTypeahead ?? 0) + 1);
+    // A screen focuses its box as it opens, while the engine may still be moving to X's page.
+    let box = null;
+    for (let i = 0; i < 30 && !(box = document.querySelector(${JSON.stringify(SEARCH_BOX)})); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      if (window.__xtendTypeahead !== run) return null;
+    }
+    if (!box) return null;
+    // X opens its dropdown on focus; a parked page may not send the event, so it is sent here.
+    if (document.activeElement !== box) {
+      let heard = false;
+      box.addEventListener("focusin", () => (heard = true), { once: true });
+      box.focus();
+      if (!heard) box.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    }
+    // React keeps the field's value itself: its native setter and an input event are a keystroke.
+    if (box.value !== ${JSON.stringify(query)}) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(box, ${JSON.stringify(query)});
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    const list = () => document.getElementById(box.getAttribute("aria-controls") ?? "") ?? document.querySelector('[role="listbox"]');
+    const rows = () => [...(list()?.querySelectorAll('[role="option"]') ?? [])].map((o) => {
+      const lines = (o.innerText || o.textContent || "").split("\\n").map((l) => l.trim()).filter(Boolean);
+      const at = lines.find((l) => /^@\\w{1,15}$/.test(l));
+      const go = /^Go to @(\\w{1,15})$/.exec(lines[0] ?? "");
+      if (at) return { kind: "user", handle: at.slice(1), name: lines.find((l) => l !== at) ?? "", avatarUrl: o.querySelector("img")?.src ?? null };
+      if (go) return { kind: "user", handle: go[1], name: "", avatarUrl: null };
+      return { kind: "query", text: lines[0] ?? "" };
+    });
+    // X waits a moment after a keystroke, then asks; its rows count once they hold for 300 ms,
+    // and rows still showing the last query's answer only after 1.5 s (X found the same).
+    const before = JSON.stringify(rows());
+    let seen = "", same = 0, found = [];
+    for (let i = 0; i < 30 && same < 3; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      if (window.__xtendTypeahead !== run) return null;
+      found = rows();
+      const now = JSON.stringify(found);
+      const settled = i >= 3 && (now !== before || i >= 15);
+      [seen, same] = now === seen && settled ? [seen, same + 1] : [now, 0];
+    }
+    return found;
+  })()`),
+  );
+  typeaheadStep = step;
+  return step.then((rows) => (Array.isArray(rows) ? rows.filter(isSuggestion) : null));
+};
+
+/** Closes X's dropdown, as leaving its box does, once Xtend's own box loses focus. */
+export const xTypeaheadClose = () => {
+  typeaheadAsked = null;
+  void xRun(
+    `(() => {
+      window.__xtendTypeahead = (window.__xtendTypeahead ?? 0) + 1;
+      const box = document.querySelector(${JSON.stringify(SEARCH_BOX)});
+      if (!box || document.activeElement !== box) return false;
+      let heard = false;
+      box.addEventListener("focusout", () => (heard = true), { once: true });
+      box.blur();
+      if (!heard) box.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      return true;
+    })()`,
+  );
+};
 
 /**
  * Opens X's own "Choose audience" card and closes it with Escape, picking nothing, so X sends the

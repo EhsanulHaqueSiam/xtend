@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -29,9 +30,10 @@ import { superviseService } from "./service/ServiceSupervisor.ts";
 import { deepLinkToRoute, type ServiceMode } from "./service/supervision.ts";
 import { logLoadsAndCrashes, makeDesktopLog } from "./desktopLog.ts";
 import { createTray } from "./tray.ts";
-import { defaultChannel, devUpdateFeed, startUpdates } from "./updates.ts";
+import { defaultChannel, developerIdSigned, devUpdateFeed, startUpdates } from "./updates.ts";
 import { createMainWindow } from "./window/MainWindow.ts";
 import { mockXOrigin } from "./window/mockX.ts";
+import { keepPreviousAppImage, PREVIOUS_APPIMAGE } from "./rollback.ts";
 import { DevicePrefs } from "@xtend/contracts";
 import * as Schema from "effect/Schema";
 
@@ -305,15 +307,28 @@ void app.whenReady().then(async () => {
     autoUpdater.forceDevUpdateConfig = true;
     autoUpdater.setFeedURL({ provider: "generic", url: devFeed });
   }
+  const appImage = process.env.APPIMAGE;
+  // The kept build is a rollback: updating it would install the build the user just left.
+  const rolledBack = appImage !== undefined && NodePath.basename(appImage) === PREVIOUS_APPIMAGE;
   const updates =
-    app.isPackaged || devFeed !== null
+    (app.isPackaged && !rolledBack) || devFeed !== null
       ? startUpdates({
           updater: autoUpdater,
           version,
-          platform: process.platform,
+          canInstall:
+            process.platform !== "darwin" ||
+            developerIdSigned(
+              NodeChildProcess.spawnSync("codesign", [
+                "-dvv",
+                NodePath.resolve(app.getPath("exe"), "../../.."),
+              ]).stderr?.toString() ?? "",
+            ),
           channelFile: NodePath.join(app.getPath("userData"), "updates.json"),
           broadcast: (state: UpdateState) => main?.appContents.send(UPDATE_STATE_CHANNEL, state),
           log,
+          beforeInstall: () => {
+            if (appImage !== undefined) keepPreviousAppImage(appImage);
+          },
         })
       : null;
   ipcMain.handle(

@@ -23,6 +23,7 @@ import {
 import { createMockArticles } from "./articles.ts";
 import { createMockChat } from "./chat.ts";
 import { createMockGrok } from "./grok.ts";
+import { createMockImagine } from "./imagine.ts";
 import { mockSettings } from "./settings.ts";
 import { encodeBody, encodeFolder, encodeList, encodeRestUser, encodeTweet } from "./graphql.ts";
 import { createMockSpaces } from "./spaces.ts";
@@ -152,6 +153,8 @@ export interface MockOptions {
   readonly chatLocked?: boolean;
   /** The account is past X's free Grok limit: X answers with its SuperGrok upsell. */
   readonly grokLimited?: boolean;
+  /** X serves the account its older Grok client (bundle.Grok) at /i/grok, not its newer one. */
+  readonly grokLegacy?: boolean;
   /**
    * X's compact layout, as in a narrow engine window: X's flows and sheets are pages of their
    * own, titled in the app bar beside its Back, not dialogs.
@@ -278,6 +281,7 @@ export function createMockState(options: MockOptions = {}) {
   const arrived: Record<Feed, Array<EnginePost>> = { forYou: [], following: [] };
   const bookmarks = fixture("Bookmarks", "bookmarks")!.posts.map((p) => p.postId);
   const presses: Array<Press> = [];
+  const mediaAlts = new Map<string, string>();
   const hiddenTrends = new Map<string, Set<string>>();
 
   const livePost = (p: EnginePost): EnginePost => ({ ...p, ...postChanges.get(p.postId) });
@@ -371,12 +375,43 @@ export function createMockState(options: MockOptions = {}) {
   };
 
   const replies = focal.posts.slice(1);
-  const threadOf = (id: string, mode: string | undefined): EngineBatch | null => {
+  /** The fixture's thread's replies behind X's buttons, which no other page lists. */
+  const behind = (n: number, text: string) => ({
+    ...replies[n % replies.length]!,
+    postId: String(720_000_000_000 + n),
+    text,
+  });
+  const showMore = [
+    behind(0, "Late to this, but the token docs alone are worth it."),
+    behind(1, "Does it ship with a Figma kit too?"),
+  ];
+  const spam = [behind(2, "Earn $500 a day from home, link in bio")];
+  /** The page each of X's buttons under the fixture's thread fetches, by its cursor. */
+  const buttonPages: Readonly<Record<string, EngineBatch>> = {
+    [focal.replyMore![0]!.cursor]: {
+      ...page("TweetDetail", focal.key, showMore),
+      replyMore: [{ cursor: "show-probable-spam", label: "Show probable spam" }],
+    },
+    "show-probable-spam": { ...page("TweetDetail", focal.key, spam), replyMore: [] },
+  };
+  /** The replies a post's author hid: two under the fixture's thread, none elsewhere. */
+  const hiddenOf = (id: string) =>
+    page(
+      "ModeratedTimeline",
+      id,
+      id === focal.key ? [behind(3, "This is just a copy of my repo."), behind(4, "ratio")] : [],
+      { top: null },
+    );
+  const threadOf = (id: string, mode: string | undefined, cursor?: string): EngineBatch | null => {
     const p = post(id);
     if (p === undefined) return null;
     const k = mode === undefined || mode === "Relevance" ? id : `${id}:${mode}`;
     if (id === focal.key) {
-      if (k === id) return live(focal);
+      if (k === id) {
+        if (cursor === undefined) return live(focal);
+        const more = buttonPages[cursor];
+        return more === undefined ? null : { ...more, cursor };
+      }
       const sorted = replies
         .map(livePost)
         .toSorted((a, b) =>
@@ -389,7 +424,7 @@ export function createMockState(options: MockOptions = {}) {
         key: k,
         posts: [livePost(focal.posts[0]!), ...sorted],
         top: `top-TweetDetail-${k}`,
-        bottom: `bottom-TweetDetail-${k}`,
+        replyMore: [],
         order: [id, ...sorted.map((r) => r.postId)],
       };
     }
@@ -494,6 +529,12 @@ export function createMockState(options: MockOptions = {}) {
         k,
         found.filter((p) => p.hasMedia),
       );
+    // X's Lists tab: Lists named for the words, else the Lists X has.
+    if (product === "Lists") {
+      const all = [...xLists.values()].map((l) => ({ ...l, group: null }));
+      const named = all.filter((l) => words.some((w) => l.name.toLowerCase().includes(w)));
+      return page("SearchTimeline", k, [], { lists: named.length > 0 ? named : all });
+    }
     if (product === "Latest")
       return page(
         "SearchTimeline",
@@ -575,6 +616,16 @@ export function createMockState(options: MockOptions = {}) {
         group,
       };
     });
+
+  /** A person as X's REST calls send one (search/typeahead), by the fields X's page reads. */
+  const restUser = (u: EngineUser) => ({
+    id_str: u.userId,
+    name: u.name,
+    screen_name: u.handle,
+    profile_image_url_https: u.avatarUrl ?? "",
+    verified: false,
+    ext_is_blue_verified: u.verified,
+  });
 
   const listsPage = fixture("ListsManagementPageTimeline", null)!;
   // The fixtures' Lists in X's order on its Lists page, with what the user's writes changed.
@@ -766,12 +817,21 @@ export function createMockState(options: MockOptions = {}) {
         const tag = s(variables, "tag");
         if (tag !== undefined) return page(op, `tag:${tag}`, tag === PINNED_TAG ? pinnedTopic : []);
         const feed: Feed = op === "HomeTimeline" ? "forYou" : "following";
+        // Following sorted Popular (X's sort menu): its first page by likes, in one page.
+        if (variables.enableRanking === true) {
+          if (cursor) return null;
+          const b = feedFirst("following");
+          const likes = (id: string) => b.posts.find((p) => p.postId === id)?.metrics.likes ?? 0;
+          return { ...b, order: b.order.toSorted((x, y) => likes(y) - likes(x)), bottom: null };
+        }
         const n = pageOf(feed === "forYou" ? forYou : following, cursor);
         const b = n === null ? null : n === 1 ? feedFirst(feed) : feedPage(feed, n);
         return b === null ? null : { ...b, cursor: cursor || null };
       }
       case "TweetDetail":
-        return threadOf(s(variables, "focalTweetId") ?? "", s(variables, "rankingMode"));
+        return threadOf(s(variables, "focalTweetId") ?? "", s(variables, "rankingMode"), cursor);
+      case "ModeratedTimeline":
+        return hiddenOf(s(variables, "rootTweetId") ?? "");
       // X's Space analytics: only the account's own, and only its first page here.
       case "spacesOverviewProviderQuery":
         return fixture(op, "spaces") ?? null;
@@ -1190,9 +1250,15 @@ export function createMockState(options: MockOptions = {}) {
   }
 
   /** X's GraphQL answer to one request; writes go through `write`. */
+  const grok = createMockGrok(
+    options.grokLimited === true,
+    options.compact === true,
+    options.grokLegacy === true,
+  );
   const respond = (op: string, variables: Json): Json => {
     const article = articles.respond(op, variables, premium);
     if (article !== undefined) return article;
+    if (op === "GrokHistory") return grok.history();
     const b = batchFor(op, variables);
     return b === null ? { data: {} } : encodeBody(b, liveUsers(), variables);
   };
@@ -1638,6 +1704,13 @@ export function createMockState(options: MockOptions = {}) {
           },
         };
       }
+      // An image's description, by its upload's media id; X answers with nothing.
+      case "media/metadata/create":
+        mediaAlts.set(
+          s(input, "media_id") ?? "",
+          s((input.alt_text as Json | undefined) ?? {}, "text") ?? "",
+        );
+        return {};
       default:
         // Mutes, blocks and the rest are only logged: no screen reads them back.
         return { data: {} };
@@ -1659,6 +1732,28 @@ export function createMockState(options: MockOptions = {}) {
     batchFor,
     respond,
     knownFollowers,
+    /** X's search/typeahead answer: searches for the text, then the people it matches. */
+    typeahead: (q: string) => {
+      const t = q.trim().toLowerCase();
+      const users = people
+        .filter((u) => `${u.name} ${u.handle}`.toLowerCase().includes(t))
+        .slice(0, 5)
+        .map(restUser);
+      const topics = [t, `#${t.replace(/\s+/g, "")}`].map((topic) => ({ topic }));
+      return {
+        query: q,
+        num_results: users.length + topics.length,
+        users,
+        topics,
+        events: [],
+        lists: [],
+      };
+    },
+    /** The recent searches X keeps on the device: two searches, then a profile opened. */
+    recentSearches: () => ({
+      queries: ["design system", "from:theo"],
+      users: people.slice(0, 1).map(restUser),
+    }),
     write,
     post,
     user,
@@ -1668,6 +1763,8 @@ export function createMockState(options: MockOptions = {}) {
     isCreator,
     /** Everything pressed and written, in order. */
     presses,
+    /** The images' descriptions X was sent, by media id. */
+    mediaAlts,
     /** X's Spaces: who is in them, and X's dock for the one the user is in. */
     spaces,
     /** X's settings values, by X's field names (settings.ts). */
@@ -1675,7 +1772,9 @@ export function createMockState(options: MockOptions = {}) {
     /** X's Chat: conversations, requests, the pages X opened, and its passcode lock. */
     chat: createMockChat(options.chatLocked === true, people),
     /** X's Grok: its conversations, X's pick of model, Private, and its free limit. */
-    grok: createMockGrok(options.grokLimited === true, options.compact === true),
+    grok,
+    /** X's Imagine: its pictures, the one shown, and the one handed to Edit profile. */
+    imagine: createMockImagine(),
     /** X's Radar: whether the account has Premium, X's query limit, and its queries. */
     radar,
     /** The user's Articles on X; X gives its Articles pages only with Premium (`premium`). */

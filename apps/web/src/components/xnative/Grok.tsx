@@ -383,18 +383,32 @@ function Answer({
 }
 
 /** X's model menu, read from X's own when it opens: X's list, X's pick, X's upgrade rows. */
-function ModelMenu({ model }: { readonly model: string | null }) {
+/** X's model menu: X's list read from X's own menu (`load`), X's row pressed for the pick (`choose`). */
+export function ModelMenu({
+  model,
+  load = xGrokModels,
+  choose = xGrokPickModel,
+  onPicked,
+}: {
+  readonly model: string | null;
+  readonly load?: typeof xGrokModels;
+  readonly choose?: typeof xGrokPickModel;
+  readonly onPicked?: () => void;
+}) {
   const setOver = useAtomSet(xOverAtom);
   const { press } = useGrokPress();
   const [rows, setRows] = useState<Awaited<ReturnType<typeof xGrokModels>> | undefined>(undefined);
-  const pick = (row: GrokModel) => void press(() => xGrokPickModel(row.title, setOver));
+  const pick = (row: GrokModel) =>
+    void press(() => choose(row.title, setOver)).then((done) => {
+      if (done !== null) onPicked?.();
+    });
   return (
     <Menu
       label="Models"
       onOpenChange={(open) => {
         if (!open) return;
         setRows(undefined);
-        void xGrokModels().then(setRows);
+        void load().then(setRows);
       }}
       trigger={
         <button
@@ -411,7 +425,7 @@ function ModelMenu({ model }: { readonly model: string | null }) {
           {rows === undefined ? "Loading from X" : "X shows no models here now."}
         </MenuItem>
       ) : "failed" in rows ? (
-        <MenuItem onClick={() => void xGrokModels().then(setRows)}>{rows.failed}</MenuItem>
+        <MenuItem onClick={() => void load().then(setRows)}>{rows.failed}</MenuItem>
       ) : (
         rows.map((row) => (
           <MenuItem key={row.title} disabled={row.state === "disabled"} onClick={() => pick(row)}>

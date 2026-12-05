@@ -276,7 +276,7 @@ const make = Effect.gen(function* () {
   const reply = Effect.fn("Engage.reply")(function* (post: XPost, text: string, viaApi = false) {
     const { sessionPostingEnabled } = yield* current;
     const result =
-      sessionPostingEnabled && !viaApi
+      sessionPostingEnabled && !viaApi && !(yield* SessionPosting.Unattended)
         ? yield* session
             .post({ text, mediaPaths: [], replyToPostId: post.postId, paced: true })
             .pipe(
@@ -300,7 +300,8 @@ const make = Effect.gen(function* () {
   // Free first, like a reply: a clicked like goes through the user's session while that lane is on.
   const like = Effect.fn("Engage.like")(function* (postId: string, viaApi = false) {
     const { sessionPostingEnabled } = yield* current;
-    if (!sessionPostingEnabled || viaApi) return yield* x.like(postId, "engage.like");
+    if (!sessionPostingEnabled || viaApi || (yield* SessionPosting.Unattended))
+      return yield* x.like(postId, "engage.like");
     // "session" only when nothing was pressed: the UI then offers the API, which must not like twice.
     yield* session.like(postId).pipe(
       Effect.mapError(

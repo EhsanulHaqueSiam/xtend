@@ -20,7 +20,16 @@ export type ArticleBlock =
   | { readonly kind: "latex"; readonly text: string }
   | { readonly kind: "divider" }
   /** An embedded post, by its x.com link. */
-  | { readonly kind: "post"; readonly url: string };
+  | { readonly kind: "post"; readonly url: string }
+  /**
+   * X's media block: a photo set (up to 4) or a video, with X's optional caption. Its files are the
+   * draft's media whose `blockIndex` is `set` (1 and up; 0 is the cover), in `position` order.
+   */
+  | { readonly kind: "media"; readonly set: number; readonly caption: string }
+  /** A GIF from X's GIF search, by the URL X's tile showed. */
+  | { readonly kind: "gif"; readonly url: string; readonly caption: string }
+  /** A link drawn as its preview card. */
+  | { readonly kind: "link"; readonly url: string };
 
 export type ArticleBlockKind = ArticleBlock["kind"];
 
@@ -55,7 +64,21 @@ const PREFIX: Readonly<Record<string, string>> = {
 };
 
 /** A body line that would read back as another block keeps its first character escaped. */
-const MARKER = /^(#{1,2} |> |[-*] |\d+\. |```|\$\$|---$|\||\\)/;
+const MARKER = /^(#{1,2} |> |[-*] |\d+\. |```|\$\$|---$|\||\\|!\[|<https?:)/;
+
+const MEDIA_LINE = /^!\[(.*)\]\(media:(\d{1,4})\)$/;
+const GIF_LINE = /^!\[(.*)\]\((https:\/\/[^\s)]+)\)$/;
+const LINK_LINE = /^<(https?:\/\/[^\s>]+)>$/;
+
+/**
+ * Why an Article with images or GIFs in its body cannot go out from Xtend yet: X's editor takes
+ * them only from its own Insert menu, and the X API lane uploads no media.
+ */
+export const ARTICLE_MEDIA_BLOCKED = "Images and GIFs in the body cannot go out from Xtend yet";
+
+/** Whether the body has a block only X's own Insert menu can carry: a media set or a GIF. */
+export const hasArticleMedia = (body: string) =>
+  parseArticle(body).some((b) => b.kind === "media" || b.kind === "gif");
 
 /** The draft body's blocks. Blank lines only separate; unknown Markdown stays body text. */
 export function parseArticle(body: string): Array<ArticleBlock> {
@@ -87,7 +110,13 @@ export function parseArticle(body: string): Array<ArticleBlock> {
       continue;
     }
     if (line.trim() === "") continue;
-    if (line === "---") out.push({ kind: "divider" });
+    const media = MEDIA_LINE.exec(line);
+    const gif = media === null ? GIF_LINE.exec(line) : null;
+    const link = LINK_LINE.exec(line);
+    if (media !== null) out.push({ kind: "media", set: Number(media[2]), caption: media[1]! });
+    else if (gif !== null) out.push({ kind: "gif", url: gif[2]!, caption: gif[1]! });
+    else if (link !== null) out.push({ kind: "link", url: link[1]! });
+    else if (line === "---") out.push({ kind: "divider" });
     else if (embeddedPostId(line) !== null) out.push({ kind: "post", url: line.trim() });
     else if (line.startsWith("## ")) out.push({ kind: "subheading", text: line.slice(3) });
     else if (line.startsWith("# ")) out.push({ kind: "heading", text: line.slice(2) });
@@ -132,6 +161,13 @@ function blockLine(b: ArticleBlock, n: number): string {
       return "---";
     case "post":
       return b.url;
+    case "media":
+      return `![${b.caption.replaceAll("\n", " ")}](media:${b.set})`;
+    case "gif":
+      return `![${b.caption.replaceAll("\n", " ")}](${b.url})`;
+    case "link":
+      // An empty one, like an empty post, drops out of the body.
+      return b.url.trim() === "" ? "" : `<${b.url.trim()}>`;
     case "number":
       return `${n}. ${b.text.replaceAll("\n", " ")}`;
     case "body": {
@@ -346,7 +382,11 @@ const fenced = (lang: string, text: string) => `\`\`\`${lang}\n${text}\n\`\`\``;
  * blocks carry what the reader draws of them: a code block or table as its Markdown, a divider,
  * LaTeX or post as a line of its source.
  */
-export function toReaderBlocks(body: string): Array<EngineArticleBlock> {
+export function toReaderBlocks(
+  body: string,
+  /** A media set's images, when the caller can show them. */
+  imagesOf: (set: number) => EngineArticleBlock["images"] = () => [],
+): Array<EngineArticleBlock> {
   return parseArticle(body).map((b, i): EngineArticleBlock => {
     const key = String(i);
     const empty = { key, styles: [], links: [], images: [], markdown: null };
@@ -361,11 +401,21 @@ export function toReaderBlocks(body: string): Array<EngineArticleBlock> {
       case "divider":
         return { ...empty, type: "unstyled", text: "* * *" };
       case "post":
+      case "link":
         return {
           ...empty,
           type: "unstyled",
           text: b.url,
           links: [{ offset: 0, length: [...b.url].length, url: b.url }],
+        };
+      case "media":
+        return { ...empty, type: "atomic", text: " ", images: imagesOf(b.set) };
+      case "gif":
+        return {
+          ...empty,
+          type: "atomic",
+          text: " ",
+          images: [{ url: b.url, width: 0, height: 0 }],
         };
     }
   });
@@ -410,6 +460,13 @@ export function fromReaderBlocks(blocks: ReadonlyArray<EngineArticleBlock>): str
   return serializeArticle(out);
 }
 
+/** A line that is one link, its URL as its text. */
+const linkLine = (url: string): InlineText => ({
+  text: url,
+  styles: [],
+  links: [{ offset: 0, length: [...url].length, url }],
+});
+
 /** X's API content state for the body: the Draft.js blocks and entities POST /2/articles/draft takes. */
 export function toContentState(body: string) {
   const entities: Array<{
@@ -434,12 +491,14 @@ export function toContentState(body: string) {
     entity_ranges: [{ key, offset: 0, length: [...text].length }],
     inline_style_ranges: [],
   });
-  const blocks = parseArticle(body).map((b) => {
-    if (isTextBlock(b)) {
-      const inline = readInline(b.text);
+  // A link preview goes as its link; media and GIFs never get here (ARTICLE_MEDIA_BLOCKED).
+  const blocks = parseArticle(body).flatMap((b) => {
+    if (b.kind === "media" || b.kind === "gif") return [];
+    if (b.kind === "link" || isTextBlock(b)) {
+      const inline = b.kind === "link" ? linkLine(b.url) : readInline(b.text);
       return {
         text: inline.text,
-        type: DRAFT_TYPES[b.kind],
+        type: b.kind === "link" ? "unstyled" : DRAFT_TYPES[b.kind],
         inline_style_ranges: inline.styles.map((s) => ({
           offset: s.offset,
           length: s.length,
@@ -520,10 +579,14 @@ export function inlineToHtml(source: string): string {
  */
 export function toPasteHtml(body: string): string | null {
   const blocks = parseArticle(body);
-  if (!blocks.every(isTextBlock)) return null;
+  if (!blocks.every((b) => isTextBlock(b) || b.kind === "link")) return null;
   const tag = { body: "p", heading: "h1", subheading: "h2", quote: "blockquote" } as const;
   return blocks
     .map((b, i) => {
+      // A link preview goes as its link on a line of its own.
+      if (b.kind === "link")
+        return `<p><a href="${escapeHtml(b.url)}">${escapeHtml(b.url)}</a></p>`;
+      if (!isTextBlock(b)) return "";
       if (b.kind === "bullet" || b.kind === "number") {
         const list = b.kind === "bullet" ? "ul" : "ol";
         const first = blocks[i - 1]?.kind !== b.kind;
@@ -538,7 +601,15 @@ export function toPasteHtml(body: string): string | null {
 /** The plain text X's editor counts: each block's text, an atomic one's a space, by line breaks. */
 const plainText = (body: string) =>
   parseArticle(body)
-    .map((b) => (isTextBlock(b) ? readInline(b.text).text : b.kind === "latex" ? b.text : " "))
+    .map((b) =>
+      isTextBlock(b)
+        ? readInline(b.text).text
+        : b.kind === "latex"
+          ? b.text
+          : b.kind === "link"
+            ? b.url
+            : " ",
+    )
     .join("\n");
 
 /** X's word count, as its editor's toolbar shows it. */

@@ -254,6 +254,27 @@ test("Follow from a post's ... presses X's own row, and Xtend holds what X's men
   expect(e.mock.state.user(author.userId)?.youFollow).toBe(true);
 });
 
+test("Following's arrow sorts it Popular and back to Recent through X's own menu", async () => {
+  const recent = e.mock.state.feed("following");
+  const popular = e.mock.state.batchFor("HomeLatestTimeline", { enableRanking: true })!.order;
+  const top = async () => (await nativeIds()).slice(0, 4);
+  const sort = async (to: "Popular" | "Recent") => {
+    await e.app.locator('main button[aria-label="Sort Following"]').click();
+    await e.app
+      .locator('[role="menu"] [role="menuitem"]', { hasText: new RegExp(`^${to}$`) })
+      .click();
+  };
+  await go("/home?feed=following");
+  await expect.poll(top).toEqual(recent.slice(0, 4));
+  expect(popular.slice(0, 4)).not.toEqual(recent.slice(0, 4));
+
+  await sort("Popular");
+  await expect.poll(top).toEqual(popular.slice(0, 4));
+  expect(presses()).toContain("press row:Popular following");
+  await sort("Recent");
+  await expect.poll(top).toEqual(recent.slice(0, 4));
+});
+
 test("A post opens with its replies, and Recent re-sorts them as X's page orders them", async () => {
   const focal = e.mock.state.fixtures().post!.batches[0]!;
   const id = focal.key!;
@@ -274,6 +295,37 @@ test("A post opens with its replies, and Recent re-sorts them as X's page orders
     `[...document.querySelectorAll("article")].map((a) => a.querySelector('a[href*="/status/"] time')?.parentElement.getAttribute("href").split("/status/")[1])`,
   );
   expect(xOrder).toEqual(recent);
+});
+
+test("A thread's Show more replies and Show probable spam press X's own buttons, and its hidden replies open natively", async () => {
+  const focal = e.mock.state.fixtures().post!.batches[0]!;
+  const id = focal.key!;
+  const handle = focal.posts[0]!.author.handle;
+  const more = (label: string) => e.app.locator("main button", { hasText: label });
+  await go(`/post/${id}?h=${handle}`);
+  await expect.poll(nativeIds).toEqual(focal.order);
+  await expect.poll(enginePath).toBe(`/${handle}/status/${id}`);
+
+  // Each press is X's own button on X's page; X's next replies go under the ones shown.
+  await more("Show more replies").click();
+  await expect.poll(() => more("Show probable spam").count()).toBe(1);
+  expect(await nativeIds()).toHaveLength(focal.order.length + 2);
+  await more("Show probable spam").click();
+  await expect.poll(async () => (await nativeIds()).length).toBe(focal.order.length + 3);
+  await expect.poll(() => e.app.locator("main button", { hasText: /^Show / }).count()).toBe(0);
+  expect(presses()).toEqual(
+    expect.arrayContaining([
+      `press show-replies ${focal.replyMore![0]!.cursor}`,
+      "press show-replies show-probable-spam",
+    ]),
+  );
+
+  // X's "..." row is Xtend's own screen of X's Hidden replies page.
+  await e.app.locator(`main [data-post="${id}"] button[aria-label="More"]`).first().click();
+  await e.app.getByRole("menuitem", { name: "View hidden replies", exact: true }).click();
+  await expect.poll(enginePath).toBe(`/${handle}/status/${id}/hidden`);
+  const hidden = e.mock.state.batchFor("ModeratedTimeline", { rootTweetId: id })!;
+  await expect.poll(nativeIds).toEqual(hidden.order);
 });
 
 test("Your own post's views and X's ... row open Post Analytics natively, with the numbers X's analytics page draws", async () => {
@@ -1163,7 +1215,7 @@ test("Library's Radar is X's: its intro without Premium, then X's queries, a que
   ]);
 });
 
-test("Search reads X's Top and People tabs for the query", async () => {
+test("Search reads X's Top, People, Media and Lists tabs for the query", async () => {
   const q = "design system";
   await go(`/search?q=${encodeURIComponent(q)}&f=top`);
   await expect
@@ -1175,6 +1227,70 @@ test("Search reads X's Top and People tabs for the query", async () => {
     .poll(nativeHandles)
     .toEqual(people.people.map((id) => people.users.find((u) => u.userId === id)!.handle));
   await expect.poll(enginePath).toBe(`/search?q=${encodeURIComponent(q)}&src=typed_query&f=user`);
+
+  // Media is X's grid: a tile per post, each the post's first photo or video.
+  await go(`/search?q=${encodeURIComponent(q)}&f=media`);
+  const media = e.mock.state.batchFor("SearchTimeline", { product: "Media", rawQuery: q })!;
+  await expect
+    .poll(() =>
+      e.app
+        .locator('main [data-x="media-tile"] img')
+        .evaluateAll((imgs) => imgs.map((i) => i.getAttribute("src"))),
+    )
+    .toEqual(media.order.map((id) => media.posts.find((p) => p.postId === id)!.media[0]!.url));
+  await expect.poll(enginePath).toBe(`/search?q=${encodeURIComponent(q)}&src=typed_query&f=media`);
+
+  // Lists is X's own tab, its Lists in X's order; a row opens the List.
+  await go(`/search?q=${encodeURIComponent(q)}&f=lists`);
+  const lists = e.mock.state.batchFor("SearchTimeline", { product: "Lists", rawQuery: q })!.lists;
+  await expect.poll(enginePath).toBe(`/search?q=${encodeURIComponent(q)}&src=typed_query&f=list`);
+  const rows = e.app.locator('main [data-x="list-row"]');
+  await expect
+    .poll(() => rows.evaluateAll((rs) => rs.map((r) => r.querySelector("b")?.textContent)))
+    .toEqual(lists.map((l) => l.name));
+  await rows.first().click();
+  await expect.poll(() => e.app.evaluate(() => location.hash)).toBe(`#/lists/${lists[0]!.listId}`);
+});
+
+test("Search's box shows what X's own box suggests as it types, and X's recent searches while empty", async () => {
+  const pressed = presses().length;
+  const typed = () => e.mock.reads.filter((r) => r.op === "search/typeahead");
+  const rows = () =>
+    e.app
+      .getByRole("listbox", { name: "Search suggestions" })
+      .getByRole("option")
+      .allTextContents();
+  const person = (u: { name: string; screen_name: string }) => `${u.name}@${u.screen_name}`;
+  // No query yet: the engine is on X's Explore, whose box lists X's recent searches.
+  await go("/search");
+  await expect.poll(enginePath).toBe("/explore");
+  const box = e.app.locator("main").getByLabel("Search X");
+  await box.focus();
+  const recent = e.mock.state.recentSearches();
+  await expect.poll(rows).toEqual([...recent.queries, ...recent.users.map(person)]);
+  expect(typed()).toEqual([]);
+
+  // Typing types into X's box, and X asks its own typeahead: searches, people, Go to @.
+  await box.fill("mira");
+  const found = e.mock.state.typeahead("mira");
+  await expect
+    .poll(rows)
+    .toEqual([...found.topics.map((t) => t.topic), ...found.users.map(person), "Go to @mira"]);
+  expect(typed().at(-1)?.variables).toEqual({ q: "mira" });
+  // A person opens their profile in Xtend.
+  await e.app.getByRole("option", { name: found.users[0]!.name }).click();
+  await expect
+    .poll(() => e.app.evaluate(() => location.hash))
+    .toBe(`#/u/${found.users[0]!.screen_name}`);
+
+  // Explore's box is X's too; a search row runs it on Search's Top.
+  await go("/explore");
+  await expect.poll(enginePath).toBe("/explore");
+  await e.app.locator("main").getByLabel("Search X").fill("design");
+  await e.app.getByRole("option", { name: "design", exact: true }).click();
+  await expect.poll(enginePath).toBe("/search?q=design&src=typed_query");
+  // Reading X's dropdown pressed nothing in X.
+  expect(presses().length).toBe(pressed);
 });
 
 test("Advanced search writes X's operators, and X's SearchTimeline runs them", async () => {

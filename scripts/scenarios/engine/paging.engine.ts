@@ -31,10 +31,8 @@ const xTab = () =>
   );
 
 test("X's page goes back where it was after the engine asks it for more, so X stops loading by itself", async () => {
-  // The desktop opens on Home's Following feed. Its pick of X's tab lands first, so the switch
-  // below is the only pick in flight: two at once land in either order, and X could end up paging
-  // Following while the list reads For you.
-  await expect.poll(xTab).toBe("Following");
+  // The desktop opens on Home's Following feed and the reader switches to For you while X's Home
+  // still loads: both picks are in flight, and only the newer one clicks X's tab.
   await e.app.evaluate(() => void (location.hash = "#/home?feed=forYou"));
   await expect.poll(xTab).toBe("For you");
   // The reader reaches the native list's end: the engine scrolls X's page, and X answers.
