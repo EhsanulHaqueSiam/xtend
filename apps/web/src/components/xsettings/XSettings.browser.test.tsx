@@ -153,6 +153,34 @@ it("keeps X's password page X's own: over the main area under Xtend's bar, nothi
   await expect.element(screen.getByText(/stays X's own page/)).toBeVisible();
 });
 
+it("draws X's username page natively: typing goes into X's own field, and Save presses X's own button", async () => {
+  x.innerHTML = `<main role="main"><section aria-labelledby="detail-header"><div><h2 id="detail-header" role="heading" aria-level="2"><span>Change username</span></h2></div><div>
+    <label><div dir="ltr"><span>Username</span></div><div><span>@</span><input value="you"></div></label>
+    <button disabled>Save</button>
+  </div></section></main>`;
+  const input = x.querySelector("input")!;
+  const save = x.querySelector("button")!;
+  const saved: Array<string> = [];
+  // X's page enables Save once the name differs, as its own check does.
+  input.addEventListener("input", () => (save.disabled = input.value === "you"));
+  save.addEventListener("click", () => saved.push(input.value));
+  await using screen = await render(ui, {
+    router: "/settings?tab=x-account&x=%2Fsettings%2Fscreen_name",
+    service,
+  });
+  const field = screen.getByRole("textbox", { name: "Username" });
+  await expect.element(field).toHaveValue("you");
+  await expect.element(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(probe()).toMatch(/^over false /);
+
+  await userEvent.fill(field, "you_2");
+  await expect.poll(() => input.value).toBe("you_2");
+  await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  expect(saved).toEqual([]);
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await expect.poll(() => saved).toEqual(["you_2"]);
+});
+
 it("presses none of X's controls while session actions are off, and says so", async () => {
   x.innerHTML = AUDIENCE;
   const pressed: Array<boolean> = [];
