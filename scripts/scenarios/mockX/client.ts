@@ -78,7 +78,7 @@ const SCRIPT = String.raw`
     if (kind === "inspiration") return localStorage.getItem("mockx:tab:inspiration") || "Likes:Daily";
     if (kind === "analytics") {
       const p = path.split("?")[0];
-      return (localStorage.getItem("mockx:tab:analytics:" + p) || "7D") + ":" + (localStorage.getItem("mockx:metric:" + p) || "Likes");
+      return (localStorage.getItem("mockx:tab:analytics:" + p) || "7D") + ":" + (localStorage.getItem("mockx:metric:" + p) || "Likes") + ":" + (localStorage.getItem("mockx:window:" + p) || "OneDay");
     }
     if (kind?.startsWith("community:")) return localStorage.getItem("mockx:tab:" + kind) || "";
     return kind === null ? "" : localStorage.getItem("mockx:tab:" + kind) || (kind === "home" ? "forYou" : kind === "game" ? "Top" : "Likes");
@@ -896,6 +896,26 @@ const SCRIPT = String.raw`
     if (!option) return;
     log("metric:" + option.dataset.metric);
     localStorage.setItem("mockx:metric:" + location.pathname, option.dataset.metric);
+    layers.replaceChildren();
+    void show();
+  });
+  // X's Active followers window dropdown (a Base UI Menu): its trigger opens the radio items, and
+  // one picks the window, which X's tile asks for.
+  document.addEventListener("click", (event) => {
+    const el = event.target instanceof Element ? event.target : null;
+    const select = el?.closest("[data-window-select]");
+    if (select) {
+      const options = select.parentElement?.querySelector("template[data-window-options]");
+      if (!options) return;
+      const box = document.createElement("div");
+      box.setAttribute("role", "menu");
+      box.append(options.content.cloneNode(true));
+      return void layers.replaceChildren(box);
+    }
+    const option = el?.closest("[data-window]");
+    if (!option) return;
+    log("window:" + option.dataset.window);
+    localStorage.setItem("mockx:window:" + location.pathname, option.dataset.window);
     layers.replaceChildren();
     void show();
   });

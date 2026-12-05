@@ -159,6 +159,33 @@ it("draws X's overview for the range X's page shows, and a pick presses X's own 
   expect(tile("Impressions")).toBe("Impressions3,150↑200%");
 });
 
+it("shows X's active followers for the window picked in X's own dropdown, and X's 48H by the hour", async () => {
+  await using x = await open("x-overview");
+  const tile = (label: string) =>
+    x.screen.container.querySelector(`[data-x-tile="${label}"]`)?.textContent;
+  x.bridge.emitEngine(claims(true));
+  x.bridge.emitEngine(answer("overview:7"));
+  // X's overview carries the last 24 hours.
+  await expect.poll(() => tile("Active followers")).toBe("Active followers1,102 / 1,840");
+
+  // Another window: X's dropdown is opened and its item pressed; the count waits for X's tile.
+  const presses = () =>
+    x.scripts.filter((s) => s.includes("Active window: ") && s.includes('"Last hour"'));
+  await userEvent.click(x.screen.getByRole("button", { name: "Active window: Last 24 hours" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Last hour" }));
+  await expect.poll(() => presses().length).toBe(1);
+  expect(presses()[0]).toContain('"/i/account_analytics"');
+  expect(tile("Active followers")).toBe("Active followers-");
+  x.bridge.emitEngine(answer("OneHour"));
+  await expect.poll(() => tile("Active followers")).toBe("Active followers96 / 1,840");
+
+  // 48H: X's page answers by the hour, and the chart draws each of its 48.
+  await userEvent.click(x.screen.getByRole("tab", { name: "48H" }));
+  x.bridge.emitEngine(answer("overview:2"));
+  await expect.element(x.screen.getByRole("slider")).toHaveAttribute("aria-valuemax", "48");
+  await expect.element(x.screen.getByRole("tab", { name: "Bar" })).not.toBeInTheDocument();
+});
+
 it("under 50 followers, where X's page has no range buttons, shows the one range X answered", async () => {
   await using x = await open("x-overview", false, null);
   const sent = answer("overview:7");
@@ -230,7 +257,10 @@ it("lists X's content of a type, and a post opens its own Post Analytics", async
   await userEvent.click(x.screen.getByRole("button", { name: "Type: Posts" }));
   await userEvent.click(page.getByRole("menuitem", { name: "Replies" }));
   await userEvent.click(x.screen.getByText("Happy to share the template", { exact: false }));
-  expect(x.screen.router!.state.location.href).toBe("/post/700000000901/analytics?h=i");
+  // The post's page of X's account analytics, as X's Content opens it.
+  expect(x.screen.router!.state.location.href).toBe(
+    "/post/700000000901/analytics?h=i&via=analytics",
+  );
 });
 
 it("breaks X's audience down by the engagement picked, rounded as X's page rounds it", async () => {
@@ -397,4 +427,50 @@ it("counts X's video numbers for the range, and lists the videos", async () => {
   ]);
   await expect.element(x.screen.getByText("Editor dark mode walkthrough")).toBeVisible();
   await expect.element(x.screen.getByText("Untitled")).toBeVisible();
+  // X's views by the day, and its Video Completion by stage.
+  await expect
+    .element(x.screen.getByRole("slider", { name: "Oct 26 to Nov 1 history" }))
+    .toHaveAttribute("aria-valuemax", "7");
+  await expect
+    .element(x.screen.getByRole("slider", { name: "Start to Complete history" }))
+    .toHaveAttribute("aria-valuetext", "Start · 3");
+});
+
+it("opens a video's own page of X's analytics from the list, and goes back to the overview", async () => {
+  await using x = await open("x-video");
+  const tile = (label: string) =>
+    x.screen.container.querySelector(`[data-x-tile="${label}"]`)?.textContent;
+  const [stats, posts] = ["videoDetailsProviderQuery", "videoDetailsProviderMediaPostsQuery"].map(
+    (op) => fixture.find((b) => b.op === op)!,
+  );
+  const moves = (path: string) =>
+    x.scripts.filter((s) => s.includes(`history.pushState(null, "", ${JSON.stringify(path)})`))
+      .length;
+  x.bridge.emitEngine(answer("video:7"));
+  x.bridge.emitEngine(answer("videos"));
+  await userEvent.click(x.screen.getByText("Editor dark mode walkthrough"));
+  const own = `/i/account_analytics/video/${stats!.key!}`;
+  await expect.poll(() => moves(own)).toBe(1);
+  await expect.element(x.screen.getByText("Loading the video's analytics from X.")).toBeVisible();
+
+  x.bridge.emitEngine(stats!);
+  x.bridge.emitEngine(posts!);
+  await expect.poll(() => tile("Completion Rate")).toBe("Completion Rate66.7%");
+  expect([tile("Views"), tile("Average Watch Time")]).toEqual(["Views3", "Average Watch Time0:37"]);
+  // All time adds each day to the ones before.
+  await expect
+    .element(x.screen.getByRole("slider", { name: "Oct 30 to Nov 1 history" }))
+    .toHaveAttribute("aria-valuetext", "Oct 30 · 2");
+  await expect
+    .element(x.screen.getByRole("slider", { name: "Start to Complete history" }))
+    .toBeVisible();
+  await expect.element(x.screen.getByText("Posts (1)")).toBeVisible();
+  await expect
+    .element(x.screen.getByText("Shipped a dark mode for the editor.", { exact: false }))
+    .toBeVisible();
+
+  const before = moves("/i/account_analytics/video");
+  await userEvent.click(x.screen.getByRole("button", { name: "Back to videos" }));
+  await expect.poll(() => moves("/i/account_analytics/video")).toBe(before + 1);
+  await expect.element(x.screen.getByText("Your videos")).toBeVisible();
 });

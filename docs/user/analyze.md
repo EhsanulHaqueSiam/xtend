@@ -58,11 +58,20 @@ app, free. X shows them only to Premium accounts: without Premium these sections
 paywall, and **Upgrade** opens X's own Premium page.
 
 - **X overview**: X's numbers for the range with their change on the range before, and one of
-  them by day as bars or a line. X's ranges are 7D, 2W, 4W, 3M and 1Y; X shows them, and the
-  numbers beside followers, once you have 50 followers.
+  them by day as bars or a line. X's ranges are 7D, 2W, 4W, 3M and 1Y, and 48H by the hour where
+  X offers it; X shows them, and the numbers beside followers, once you have 50 followers.
+  **Followers** has your verified followers and **Active followers**: how many followers were
+  active on X in the last hour, 3 hours, 6 hours or 24 hours. Picking a window picks it on X's
+  page too, and the count is X's latest answer for it.
 - **X content**: your posts in the range with X's impressions, likes, replies and reposts, by
-  type and sortable by column. A post opens its own Post Analytics.
-- **X video**: views, watch time, completion rate and average watch time, then your videos.
+  type and sortable by column. A post opens its page of X's analytics: X's totals for it, its last
+  hour by the minute (updated whenever X's page asks again, about every ten seconds while it is
+  open), and who engaged by gender, age, country, device and following, for one engagement at a
+  time.
+- **X video**: views, watch time, completion rate and average watch time, one of them by day,
+  **Video Completion** (how many views reached each quarter of a video), then your videos. A
+  video opens its own page on X's All time: its numbers, its views or watch time to date, its
+  Video Completion, the posts that carry it, and where and on what it was watched.
 - **X live**: your latest broadcasts, as many as X's page first lists, with their views, unique
   viewers and minutes watched, filtered as X filters them (All, Live, Scheduled, Ended). When you
   have more, **Open on X for all** shows the rest on X's own page. A broadcast opens X's numbers

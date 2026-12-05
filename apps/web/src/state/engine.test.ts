@@ -1014,7 +1014,7 @@ it("keeps X's Post Analytics per post, as X last counted them", () => {
   ]);
 });
 
-const overviewAnswer = (days: number, impressions: number) => ({
+const overviewAnswer = (days: number, impressions: number, active: number | null = null) => ({
   ...batch("accountOverviewDailyQuery", []),
   key: `overview:${days}`,
   accountAnalytics: {
@@ -1022,9 +1022,11 @@ const overviewAnswer = (days: number, impressions: number) => ({
     days,
     from: "2026-10-27T00:00:00.000Z",
     daily: [{ Impressions: impressions }],
+    hours: null,
     previous: {},
     followers: 80,
     verifiedFollowers: null,
+    activeFollowers: active === null ? null : { count: active, approximate: false },
   },
 });
 
@@ -1063,6 +1065,64 @@ it("keeps X's Active times per metric X's page asked them for, whatever the rang
     ["Likes", 5],
     ["Impressions", 40],
   ]);
+});
+
+it("keeps X's active followers per window, the last 24 hours from X's overview too", () => {
+  const tile = (window: string, count: number) => ({
+    ...batch("activeFollowersTileQuery", []),
+    key: window,
+    activeFollowers: { window, count, approximate: false },
+  });
+  let state = mergeBatch(emptyEngine, overviewAnswer(7, 10, 30));
+  state = mergeBatch(state, tile("OneHour", 4));
+  state = mergeBatch(state, overviewAnswer(28, 90));
+  state = mergeBatch(state, tile("OneHour", 6));
+  expect([...state.accountAnalytics.activeFollowers].map(([w, a]) => [w, a.count])).toEqual([
+    ["OneDay", 30],
+    ["OneHour", 6],
+  ]);
+});
+
+it("keeps a post's page of X's account analytics: its totals, its audience, and the minutes X sent last", () => {
+  const post = (postAnalytics: NonNullable<EngineBatch["postAnalytics"]>) => ({
+    ...batch("postDetailsProviderRealtimeDataQuery", []),
+    key: postAnalytics.postId,
+    postAnalytics,
+  });
+  const minute = (at: string, count: number) => ({ at, type: "Displayed", count });
+  const hour = (minutes: ReadonlyArray<ReturnType<typeof minute>>) => ({
+    to: "2026-10-30T01:00:00.000Z",
+    minutes,
+  });
+  let state = mergeBatch(
+    emptyEngine,
+    post({ kind: "totals", postId: "42", metrics: { Impressions: 900 } }),
+  );
+  state = mergeBatch(state, post({ kind: "audience", postId: "42", rows: [] }));
+  state = mergeBatch(
+    state,
+    post({
+      kind: "realtime",
+      postId: "42",
+      realtime: hour([minute("2026-10-30T00:01:00.000Z", 3)]),
+    }),
+  );
+  // X asks for the whole last hour again every ten seconds: its newest answer is the hour.
+  state = mergeBatch(
+    state,
+    post({
+      kind: "realtime",
+      postId: "42",
+      realtime: hour([minute("2026-10-30T00:02:00.000Z", 5)]),
+    }),
+  );
+  state = mergeBatch(state, post({ kind: "totals", postId: "43", metrics: {} }));
+  expect(state.postStats.get("42")).toEqual({
+    totals: { Impressions: 900 },
+    audience: [],
+    realtime: hour([minute("2026-10-30T00:02:00.000Z", 5)]),
+  });
+  expect(state.postStats.get("43")).toEqual({ totals: {} });
 });
 
 it("lists X's Spaces page by page as X's list scrolls; X's first page starts the list over", () => {

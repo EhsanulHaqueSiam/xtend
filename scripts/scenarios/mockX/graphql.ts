@@ -958,6 +958,7 @@ const viewerBody = (v: EngineViewer) => ({
 });
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 /** X's engagement type for each metric its overview counts; follows come in their own series. */
 const ENGAGEMENT_TYPE: Readonly<Record<string, string>> = {
   Bookmark: "Bookmark",
@@ -1002,17 +1003,28 @@ function encodeAccountAnalytics(a: EngineAccountAnalytics | undefined, variables
         metric_values: metricList({ Follows: m.Follows ?? 0, Unfollows: m.Unfollows ?? 0 }),
         timestamp: { iso8601_time: new Date(ms).toISOString() },
       });
+      // X's 48H answers by the hour, the same counts at a finer step.
+      const [series, step] = a.hours === null ? [a.daily, DAY_MS] : [a.hours, HOUR_MS];
       return viewerV2({
         ...when(a.verifiedFollowers !== null, () => ({
           verified_follower_count: String(a.verifiedFollowers),
           author_follower_metrics: { active_followers: 0, active_verified_followers: 0 },
         })),
+        ...when(
+          a.activeFollowers !== null && variables.show_realtime_active_followers === true,
+          () => ({
+            realtime_active_followers: {
+              active_count: a.activeFollowers!.count,
+              is_approximate: a.activeFollowers!.approximate,
+            },
+          }),
+        ),
         relationship_counts: { followers: a.followers },
-        current_time_series: a.daily.flatMap((m, i) => rows(m, from + i * DAY_MS)),
+        current_time_series: series.flatMap((m, i) => rows(m, from + i * step)),
         previous_totals: rows(a.previous, from - a.days * DAY_MS),
         hourly_backfill: [],
-        legacy_current_metrics: a.daily.flatMap((m, i) =>
-          m.Follows === undefined ? [] : [follows(m, from + i * DAY_MS)],
+        legacy_current_metrics: series.flatMap((m, i) =>
+          m.Follows === undefined ? [] : [follows(m, from + i * step)],
         ),
         legacy_previous_metrics: [follows(a.previous, from - a.days * DAY_MS)],
       });
@@ -1036,15 +1048,13 @@ function encodeAccountAnalytics(a: EngineAccountAnalytics | undefined, variables
         })),
       });
     case "video":
-      // One point on the range's last day; X sends one per day, the range before it too.
+      // One point per day of the range; X sends the range before it too, which Xtend leaves out.
       return viewerV2({
         media_metrics_time_series_for_publisher: {
-          metric_values: [
-            {
-              timestamp: Number(variables.to_timestamp) + 1 - DAY_MS,
-              metric_values: metricList(a.totals),
-            },
-          ],
+          metric_values: a.daily.map((m, i) => ({
+            timestamp: Date.parse(a.from) + i * DAY_MS,
+            metric_values: metricList(m),
+          })),
         },
       });
     case "videos":
@@ -1066,10 +1076,6 @@ function encodeAccountAnalytics(a: EngineAccountAnalytics | undefined, variables
                   preview_image: { original_img_url: v.previewUrl },
                 })),
               },
-              get_media_posts_results:
-                v.postId === null
-                  ? []
-                  : [{ rest_id: v.postId, result: { __typename: "Tweet", rest_id: v.postId } }],
             },
           })),
         },
@@ -1098,6 +1104,134 @@ function encodeAccountAnalytics(a: EngineAccountAnalytics | undefined, variables
         })),
       });
     }
+  }
+}
+
+/** One of the user's posts on its page of X's account analytics, `fields` under its result. */
+const postDetails = (postId: string, fields: Json) => ({
+  data: {
+    tweet_result_by_rest_id: {
+      rest_id: postId,
+      id: btoa(`TweetResults:${postId}`),
+      result: { __typename: "Tweet", rest_id: postId, id: btoa(`Tweet:${postId}`), ...fields },
+    },
+  },
+});
+
+/** X's answers on a video's and a post's own pages of its analytics, in X's Relay shapes. */
+function encodeVideoOrPost(batch: EngineBatch): Json {
+  const video = batch.videoAnalytics;
+  const post = batch.postAnalytics;
+  if (video?.kind === "posts")
+    return {
+      data: {
+        api_media_v2: {
+          media_key: video.mediaKey,
+          get_media_posts_results: video.posts.map((p) => ({
+            rest_id: p.postId,
+            result: {
+              __typename: "Tweet",
+              rest_id: p.postId,
+              details: {
+                created_at_ms: Date.parse(p.createdAt),
+                full_text: p.text,
+                display_text_range: [0, [...p.text].length],
+              },
+              counts: {
+                favorite_count: p.metrics.Likes ?? 0,
+                reply_count: p.metrics.Replies ?? 0,
+                retweet_count: p.metrics.Retweets ?? 0,
+              },
+              views: { count: String(p.metrics.Impressions ?? 0) },
+            },
+          })),
+        },
+      },
+    };
+  if (video?.kind === "video") {
+    const v = video.video;
+    // X counts as digit strings.
+    const counts = (views: number, watchMs: number) => ({
+      video_views: String(views),
+      watch_time_ms: String(watchMs),
+    });
+    return {
+      data: {
+        viewer_v2: { user_results: { result: { __typename: "User", rest_id: "1" } } },
+        api_media_v2: {
+          media_key: v.mediaKey,
+          video_media_name: v.name,
+          total_views: { total: v.views },
+          video_completion_rate: { total: v.completionRate },
+          average_watch_time_for_video: v.averageWatchMs,
+          video_quartile_views: v.quartiles.map((q) => ({
+            stage: q.stage,
+            total: String(q.views),
+          })),
+          get_country_distribution_for_video: v.countries.map((c) => ({
+            name: c.name,
+            value: c.share,
+          })),
+          get_client_distribution_for_video: v.devices.map((d) => ({
+            name: d.name,
+            value: d.share,
+          })),
+          monetized: false,
+          video_detail_time_series: {
+            timeseries: v.series.map((p) => ({
+              timestamp_ms: String(Date.parse(p.at)),
+              organic_media_counts: counts(p.views, p.watchMs),
+              promoted_media_counts: counts(0, 0),
+            })),
+            total_media_counts: {
+              total: counts(
+                v.series.reduce((n, p) => n + p.views, 0),
+                v.series.reduce((n, p) => n + p.watchMs, 0),
+              ),
+            },
+          },
+          media_info: {
+            __typename: "ApiVideo",
+            duration_millis: 74_000,
+            ...when(v.previewUrl !== null, () => ({
+              preview_image: { original_img_url: v.previewUrl },
+            })),
+            variants: [],
+          },
+        },
+      },
+    };
+  }
+  if (post === undefined) return { data: {} };
+  switch (post.kind) {
+    case "totals":
+      return postDetails(post.postId, { organic_metrics_total: metricList(post.metrics) });
+    case "audience":
+      return postDetails(post.postId, {
+        uec_metrics_daily_time_series_count: post.rows
+          .filter((r) => r.country === null)
+          .map((r) => ({
+            age: r.age,
+            gender: r.gender,
+            engagement_type: r.type,
+            count: r.count,
+            is_in_network: r.inNetwork === null ? null : String(r.inNetwork),
+            client_app_id: r.app === null ? null : Number(r.app),
+          })),
+        uec_country_metrics_daily_time_series_count: post.rows
+          .filter((r) => r.country !== null)
+          .map((r) => ({ country: r.country, count: r.count, engagement_type: r.type })),
+      });
+    case "realtime":
+      return postDetails(post.postId, {
+        uec_instant_refresh: {
+          items: post.realtime.minutes.map((m) => ({
+            timestamp: String(Date.parse(m.at)),
+            engagement_type: m.type,
+            count: m.count,
+          })),
+        },
+      });
   }
 }
 
@@ -1833,7 +1967,25 @@ export function encodeBody(
         },
       };
     // X's claims for the account (main's GetUserClaims): one per plan, its features as resources.
+    case "activeFollowersTileQuery":
+      return viewerV2(
+        batch.activeFollowers === undefined
+          ? {}
+          : {
+              realtime_active_followers: {
+                active_count: batch.activeFollowers.count,
+                is_approximate: batch.activeFollowers.approximate,
+              },
+            },
+      );
+    case "videoDetailsProviderQuery":
+    case "videoDetailsProviderMediaPostsQuery":
+    case "postDetailsProviderMetricsTotalQuery":
+    case "postDetailsProviderAudienceQuery":
+    case "postDetailsProviderRealtimeDataQuery":
+      return encodeVideoOrPost(batch);
     case "accountOverviewDailyQuery":
+    case "accountOverviewHourlyQuery":
     case "contentPageQuery":
     case "mediaMetricsQuery":
     case "videoListProviderQuery":

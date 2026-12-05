@@ -1554,6 +1554,7 @@ describe("renderEngineBatch around posts", () => {
                 __typename: "User",
                 verified_follower_count: "4",
                 relationship_counts: { followers: 120 },
+                realtime_active_followers: { active_count: 37, is_approximate: false },
                 current_time_series: [
                   row(0, "Displayed", 300),
                   row(0, "Displayed", 20, "true"),
@@ -1589,12 +1590,91 @@ describe("renderEngineBatch around posts", () => {
           { Impressions: 80, Likes: 5 },
           { Impressions: 40 },
         ],
+        hours: null,
         previous: { Impressions: 250, Replies: 3, Follows: 2, Unfollows: 1 },
         followers: 120,
         verifiedFollowers: 4,
+        activeFollowers: { count: 37, approximate: false },
       },
       true,
     ]);
+
+    // X's 48H, or Hourly picked on X's page: the same answer by the hour, from the local midnight
+    // X asked from.
+    const hour = (n: number) => day(0) + n * 3_600_000;
+    const hourly = renderEngineBatch(
+      "accountOverviewHourlyQuery",
+      {
+        current_from: day(0),
+        current_to: day(2),
+        prev_from: day(-2),
+        prev_to: day(0),
+        show_realtime_active_followers: true,
+      },
+      {
+        data: {
+          viewer_v2: {
+            user_results: {
+              result: {
+                __typename: "User",
+                relationship_counts: { followers: 120 },
+                realtime_active_followers: { active_count: 1200, is_approximate: true },
+                current_time_series: [
+                  { timestamp: hour(0), engagement_type: "Displayed", count: 30 },
+                  { timestamp: hour(0), engagement_type: "Fav", count: 2 },
+                  { timestamp: hour(25), engagement_type: "Displayed", count: 7 },
+                ],
+                previous_totals: [{ timestamp: day(-2), engagement_type: "Displayed", count: 50 }],
+                legacy_current_metrics: [
+                  {
+                    timestamp: { iso8601_time: new Date(hour(25)).toISOString() },
+                    metric_values: [{ metric_type: "Follows", metric_value: 1 }],
+                  },
+                ],
+                legacy_previous_metrics: [],
+              },
+            },
+          },
+        },
+      },
+    );
+    const hours: Array<Record<string, number>> = Array.from({ length: 48 }, () => ({}));
+    hours[0] = { Impressions: 30, Likes: 2 };
+    hours[25] = { Impressions: 7, Follows: 1, Unfollows: 0 };
+    expect([hourly.key, hourly.accountAnalytics]).toEqual([
+      "overview:2",
+      {
+        kind: "overview",
+        days: 2,
+        from: "2026-10-27T00:00:00.000Z",
+        daily: [
+          { Impressions: 30, Likes: 2 },
+          { Impressions: 7, Follows: 1, Unfollows: 0 },
+        ],
+        hours,
+        previous: { Impressions: 50, Follows: 0, Unfollows: 0 },
+        followers: 120,
+        verifiedFollowers: null,
+        activeFollowers: { count: 1200, approximate: true },
+      },
+    ]);
+  });
+
+  it("reads X's active followers for the window its tile asked about", () => {
+    const tile = (result: Record<string, unknown>) =>
+      renderEngineBatch(
+        "activeFollowersTileQuery",
+        { window: "ThreeHours" },
+        { data: { viewer_v2: { user_results: { result: { __typename: "User", ...result } } } } },
+      );
+    const read = tile({ realtime_active_followers: { active_count: 41, is_approximate: false } });
+    expect([read.key, read.activeFollowers, hasEngineContent(read)]).toEqual([
+      "ThreeHours",
+      { window: "ThreeHours", count: 41, approximate: false },
+      true,
+    ]);
+    // X's tile says it could not load them: nothing to pass on.
+    expect(tile({}).activeFollowers).toBe(undefined);
   });
 
   it("reads X's analytics Content, Video and Audience pages for the range each asked about", () => {
@@ -1665,7 +1745,13 @@ describe("renderEngineBatch around posts", () => {
     );
     expect([video.key, video.accountAnalytics]).toEqual([
       "video:7",
-      { kind: "video", days: 7, totals: { VideoView: 42 } },
+      {
+        kind: "video",
+        days: 7,
+        totals: { VideoView: 42 },
+        from: "2026-10-27T00:00:00.000Z",
+        daily: [{ VideoView: 30 }, {}, {}, {}, {}, {}, { VideoView: 12 }],
+      },
     ]);
 
     // Its videos, newest first by the time in their media id; X lists only videos.
@@ -1680,7 +1766,6 @@ describe("renderEngineBatch around posts", () => {
           duration_millis: 37_000,
           preview_image: { original_img_url: `https://pbs.twimg.com/${key}.jpg` },
         },
-        get_media_posts_results: [{ rest_id: "61", result: { __typename: "Tweet" } }],
       },
     });
     const videos = renderEngineBatch(
@@ -1707,7 +1792,6 @@ describe("renderEngineBatch around posts", () => {
             views: 9,
             durationMs: 37_000,
             previewUrl: "https://pbs.twimg.com/7_1800000000000000000.jpg",
-            postId: "61",
             createdAt: "2024-06-10T03:00:17.039Z",
           },
           {
@@ -1716,7 +1800,6 @@ describe("renderEngineBatch around posts", () => {
             views: 5,
             durationMs: 37_000,
             previewUrl: "https://pbs.twimg.com/13_1700000000000000000.jpg",
-            postId: "61",
             createdAt: "2023-09-08T04:15:59.129Z",
           },
         ],
@@ -1813,6 +1896,237 @@ describe("renderEngineBatch around posts", () => {
         ],
       },
     ]);
+  });
+
+  it("reads a video's own analytics page: its numbers for all time, its chart by day, and its posts", () => {
+    const counts = (video_views: string, watch_time_ms: string) => ({ video_views, watch_time_ms });
+    const detail = (variables: Record<string, unknown>) =>
+      renderEngineBatch("videoDetailsProviderQuery", variables, {
+        data: {
+          viewer_v2: { user_results: { result: { __typename: "User", rest_id: "1" } } },
+          api_media_v2: {
+            media_key: "13_1700000000000000000",
+            video_media_name: "launch clip",
+            total_views: { total: 950 },
+            video_completion_rate: { total: 41.5 },
+            average_watch_time_for_video: 12_400,
+            video_quartile_views: [
+              { stage: "Start", total: "950" },
+              { stage: "25%", total: "700" },
+              { stage: "Complete", total: "394" },
+            ],
+            get_country_distribution_for_video: [{ name: "US", value: 60.2 }],
+            get_client_distribution_for_video: [{ name: "iOS", value: 70 }],
+            video_detail_time_series: {
+              timeseries: [
+                {
+                  timestamp_ms: "1793145600000",
+                  organic_media_counts: counts("40", "120000"),
+                  promoted_media_counts: counts("10", "0"),
+                },
+                {
+                  timestamp_ms: "1793232000000",
+                  organic_media_counts: counts("5", "9000"),
+                  promoted_media_counts: counts("0", "0"),
+                },
+              ],
+              total_media_counts: { total: counts("55", "129000") },
+            },
+            media_info: {
+              __typename: "ApiVideo",
+              duration_millis: 30_000,
+              preview_image: { original_img_url: "https://pbs.twimg.com/clip.jpg" },
+            },
+          },
+        },
+      });
+    // X opens a video on All time: no start, and no granularity.
+    const all = detail({ id: "13_1700000000000000000", end_time_ms: 1793318399999 });
+    expect([all.key, all.videoAnalytics, hasEngineContent(all)]).toEqual([
+      "13_1700000000000000000",
+      {
+        kind: "video",
+        video: {
+          mediaKey: "13_1700000000000000000",
+          name: "launch clip",
+          previewUrl: "https://pbs.twimg.com/clip.jpg",
+          views: 950,
+          completionRate: 41.5,
+          averageWatchMs: 12_400,
+          quartiles: [
+            { stage: "Start", views: 950 },
+            { stage: "25%", views: 700 },
+            { stage: "Complete", views: 394 },
+          ],
+          series: [
+            { at: "2026-10-28T00:00:00.000Z", views: 50, watchMs: 120_000 },
+            { at: "2026-10-29T00:00:00.000Z", views: 5, watchMs: 9000 },
+          ],
+          countries: [{ name: "US", share: 60.2 }],
+          devices: [{ name: "iOS", share: 70 }],
+        },
+      },
+      true,
+    ]);
+    // A range picked on X's own page is not the page Xtend draws.
+    const week = detail({
+      id: "13_1700000000000000000",
+      start_time_ms: 1792713600000,
+      end_time_ms: 1793318399999,
+      granularity: "Daily",
+    });
+    expect([week.key, week.videoAnalytics]).toEqual([null, undefined]);
+
+    const posts = renderEngineBatch(
+      "videoDetailsProviderMediaPostsQuery",
+      { id: "13_1700000000000000000" },
+      {
+        data: {
+          api_media_v2: {
+            media_key: "13_1700000000000000000",
+            get_media_posts_results: [
+              {
+                rest_id: "61",
+                result: {
+                  __typename: "Tweet",
+                  rest_id: "61",
+                  details: {
+                    created_at_ms: Date.UTC(2026, 9, 28, 9),
+                    full_text: "Launch day https://t.co/v",
+                    display_text_range: [0, 10],
+                  },
+                  counts: { favorite_count: 8, reply_count: 1, retweet_count: 2 },
+                  views: { count: "1200" },
+                },
+              },
+            ],
+          },
+        },
+      },
+    );
+    expect([posts.key, posts.videoAnalytics]).toEqual([
+      "13_1700000000000000000",
+      {
+        kind: "posts",
+        mediaKey: "13_1700000000000000000",
+        posts: [
+          {
+            postId: "61",
+            text: "Launch day",
+            createdAt: "2026-10-28T09:00:00.000Z",
+            reply: false,
+            community: false,
+            metrics: { Impressions: 1200, Likes: 8, Replies: 1, Retweets: 2 },
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("reads a post's page of X's account analytics: its totals, who engaged, and its last hour by the minute", () => {
+    const tweet = (fields: Record<string, unknown>) => ({
+      data: {
+        tweet_result_by_rest_id: {
+          rest_id: "42",
+          result: { __typename: "Tweet", rest_id: "42", ...fields },
+        },
+      },
+    });
+    const totals = renderEngineBatch(
+      "postDetailsProviderMetricsTotalQuery",
+      { rest_id: "42", requested_metrics: ["Impressions", "Likes"] },
+      tweet({
+        organic_metrics_total: [
+          { metric_type: "Impressions", metric_value: 4020 },
+          { metric_type: "Likes" },
+        ],
+      }),
+    );
+    expect([totals.key, totals.postAnalytics]).toEqual([
+      "42",
+      { kind: "totals", postId: "42", metrics: { Impressions: 4020, Likes: 0 } },
+    ]);
+
+    const audience = renderEngineBatch(
+      "postDetailsProviderAudienceQuery",
+      {
+        rest_id: "42",
+        dimensions: ["Age", "Gender", "EngagementType", "ClientAppId", "IsInNetwork"],
+      },
+      tweet({
+        uec_metrics_daily_time_series_count: [
+          {
+            engagement_type: "Displayed",
+            count: 70,
+            age: "Age25to34",
+            gender: "Female",
+            client_app_id: 129032,
+            is_in_network: "true",
+          },
+        ],
+        uec_country_metrics_daily_time_series_count: [
+          { engagement_type: "Displayed", count: 50, country: "US" },
+        ],
+      }),
+    );
+    expect([audience.key, audience.postAnalytics]).toEqual([
+      "42",
+      {
+        kind: "audience",
+        postId: "42",
+        rows: [
+          {
+            type: "Displayed",
+            count: 70,
+            age: "Age25to34",
+            gender: "Female",
+            app: "129032",
+            country: null,
+            inNetwork: true,
+          },
+          {
+            type: "Displayed",
+            count: 50,
+            age: null,
+            gender: null,
+            app: null,
+            country: "US",
+            inNetwork: null,
+          },
+        ],
+      },
+    ]);
+
+    // X asks every ten seconds while its page shows: the last hour by the minute, and the last
+    // three hours by the hour, which Xtend leaves to X.
+    const realtime = (granularity: string) =>
+      renderEngineBatch(
+        "postDetailsProviderRealtimeDataQuery",
+        { restId: "42", fromTimestamp: 1793318400000, toTimestamp: 1793322000000, granularity },
+        tweet({
+          uec_instant_refresh: {
+            items: [
+              { timestamp: "1793318460000", engagement_type: "Displayed", count: 12 },
+              { timestamp: "1793318520000", engagement_type: "Fav", count: 1 },
+            ],
+          },
+        }),
+      );
+    expect([realtime("OneMinute").key, realtime("OneMinute").postAnalytics]).toEqual([
+      "42",
+      {
+        kind: "realtime",
+        postId: "42",
+        realtime: {
+          to: "2026-10-30T01:00:00.000Z",
+          minutes: [
+            { at: "2026-10-30T00:01:00.000Z", type: "Displayed", count: 12 },
+            { at: "2026-10-30T00:02:00.000Z", type: "Fav", count: 1 },
+          ],
+        },
+      },
+    ]);
+    expect([realtime("Hour").key, realtime("Hour").postAnalytics]).toEqual([null, undefined]);
   });
 
   it("reads X's Live analytics: the first page of the user's broadcasts and whether X has more, one broadcast's numbers, and one X no longer has", () => {
