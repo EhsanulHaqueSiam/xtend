@@ -66,6 +66,16 @@ MLB game links show the live inning, count and runners. **Stats** has inning sco
 batting and pitching for both teams, and pitching decisions after the game. Detailed pregame
 matchups, Highlights, Plays and Chat are on X's page.
 
+Premier League match links show the home side first, as X does, with the match minute and the
+matchweek's other matches above. **Stats** has team stats, set pieces, discipline, each side's
+players by position, game leaders and managers. **Odds** adds a Draw row. The shot map, the live
+pitch, pregame stats, Highlights, Plays and Chat are on X's page.
+
+NFL and college football game links show the down and distance and who has the ball, with the
+week's other games above. **Stats** has quarter scores, game leaders, each side's box score
+(passing, rushing, receiving, returns, defense, kicking, punting) and team stats. Drive charts,
+the pregame matchup, player props, Highlights, Plays and Chat are on X's page.
+
 A news row in Explore opens its story: X's headline, when X last updated it, Grok's summary with
 X's caveat, and the story's posts in X's tabs (Top, Latest). Saving, reporting and sharing a story
 stay on x.com.

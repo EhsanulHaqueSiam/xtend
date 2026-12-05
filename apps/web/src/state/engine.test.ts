@@ -7,6 +7,7 @@ import type {
   EngineNotification,
   EnginePost,
   EngineProfileSave,
+  EngineSoccerClock,
   EngineUser,
   EngineXArticle,
 } from "@xtend/contracts";
@@ -1700,6 +1701,86 @@ it("keeps what each response said of a game, a team's schedule, each game's day,
     at(state.lists, gameSurface("41", "Top")),
     at(state.lists, gameSurface("41", "Latest")),
   ]).toEqual([["7"], ["8"]]);
+
+  // An EPL strip is the match's matchweek. X's matchweeks name no stats or clock, so the match's
+  // own call keeps them until its live record names no minute.
+  const side = { stats: { shots_total: 9 }, players: [], manager: null };
+  const epl = (id: string, extra: Partial<EngineGame>) =>
+    game(id, {
+      ...nothing,
+      league: "epl",
+      away: team(null, null),
+      home: team(null, null),
+      ...extra,
+    });
+  const live = { status: "IN_PROGRESS", soccerClock: { minute: 68, stoppage: null } };
+  state = [
+    batch("SoccerGame", [], {
+      key: "51",
+      games: [epl("51", { ...live, soccer: { away: side, home: side } })],
+    }),
+    batch("SoccerMatchweeks", [], {
+      games: [
+        epl("50", { matchweek: 9 }),
+        epl("51", { matchweek: 10, status: "IN_PROGRESS" }),
+        epl("52", { matchweek: 10 }),
+      ],
+    }),
+  ].reduce(mergeBatch, state);
+  expect([state.gameDays.get("epl:51"), state.gameDays.get("epl:50")]).toEqual([
+    ["epl:51", "epl:52"],
+    ["epl:50"],
+  ]);
+  expect(state.games.get("epl:51")).toMatchObject({ ...live, soccer: { home: side } });
+  state = mergeBatch(
+    state,
+    batch("SoccerGame", [], {
+      key: "51",
+      games: [epl("51", { status: "COMPLETED", soccerClock: null })],
+    }),
+  );
+  expect(state.games.get("epl:51")).toMatchObject({ status: "COMPLETED", soccerClock: null });
+
+  // A football strip is the game's season week, across every schedule window X fetched, in start
+  // order. A live poll that leaves stats out keeps them; its score clears the down once X names none.
+  const nfl = (id: string, extra: Partial<EngineGame>) =>
+    game(id, {
+      ...nothing,
+      league: "nfl",
+      away: team(null, null),
+      home: team(null, null),
+      ...extra,
+    });
+  const week = (n: number) => ({ season: "regular" as const, week: n });
+  const football = { away: { stats: null, players: [] }, home: { stats: null, players: [] } };
+  const down = {
+    down: 2,
+    yardsToFirst: 7,
+    yardline: 34,
+    yardlineTeam: "HRN",
+    possession: "away" as const,
+  };
+  state = [
+    batch("NFLGameHydrate", [], {
+      key: "61",
+      games: [nfl("61", { status: "IN_PROGRESS", football, footballSituation: down })],
+    }),
+    batch("NFLSchedule", [], {
+      games: [
+        nfl("62", { footballWeek: week(9), startsAt: "2026-11-01T21:00:00.000Z" }),
+        nfl("60", { footballWeek: week(8), startsAt: "2026-10-25T17:00:00.000Z" }),
+      ],
+    }),
+    batch("NFLSchedule", [], {
+      games: [nfl("61", { footballWeek: week(9), startsAt: "2026-11-01T17:00:00.000Z" })],
+    }),
+    batch("NFLLiveGame", [], { key: "61", games: [nfl("61", { footballSituation: null })] }),
+  ].reduce(mergeBatch, state);
+  expect([state.gameDays.get("nfl:62"), state.gameDays.get("nfl:60")]).toEqual([
+    ["nfl:61", "nfl:62"],
+    ["nfl:60"],
+  ]);
+  expect(state.games.get("nfl:61")).toMatchObject({ football, footballSituation: null });
 });
 
 it("keeps a game's newest state whichever of X's answers about it lands last", () => {
@@ -1741,6 +1822,24 @@ it("keeps a game's newest state whichever of X's answers about it lands last", (
     order.reduce(mergeBatch, emptyEngine).games.get(gameKey("41", "nhl"));
   expect(nhl([newer, older])).toEqual(nhl([older, newer]));
   expect(nhl([newer, older])).toMatchObject({ clock: "01:05", away: { points: 3 } });
+
+  // A soccer clock counts up.
+  const minute = (soccerClock: EngineSoccerClock, points: number) =>
+    batch("SoccerGame", [], {
+      key: "51",
+      games: [
+        { ...at("00:00", points, "GOAL"), gameId: "51", league: "epl", clock: null, soccerClock },
+      ],
+    });
+  const epl = (order: ReadonlyArray<EngineBatch>) =>
+    order.reduce(mergeBatch, emptyEngine).games.get(gameKey("51", "epl"));
+  const late = minute({ minute: 45, stoppage: 2 }, 1);
+  expect(epl([late, minute({ minute: 45, stoppage: null }, 0)])).toEqual(epl([late]));
+  // An answer without the minute cannot be placed against one with it.
+  const unclocked = minute({ minute: 0, stoppage: null }, 2).games!.map(
+    ({ soccerClock: _, ...g }) => ({ ...g, period: 2 }),
+  );
+  expect(epl([late, batch("SoccerMatchweeks", [], { games: unclocked })])?.away.points).toBe(2);
 });
 
 it("matches NBA pregame data to the teams and date even when the season fallback arrives first", () => {

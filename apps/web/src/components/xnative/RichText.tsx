@@ -196,9 +196,12 @@ function underI(path: ReadonlyArray<string>, url: URL): string | null {
         ? `/nba?tab=${tab}`
         : null;
     }
-    // An NHL or MLB game's own page.
+    // A game's own page in a league Xtend draws besides the NBA.
     case "nhl":
     case "mlb":
+    case "epl":
+    case "nfl":
+    case "ncaafb":
       return a === "game" && b !== undefined && /^\d{1,25}$/.test(b) && more.length === 0
         ? `/${page}/game/${b}`
         : null;

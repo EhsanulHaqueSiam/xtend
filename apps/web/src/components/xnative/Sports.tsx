@@ -22,31 +22,66 @@ const mlbInning = (game: EngineGame) => {
   return `${label} ${inning}`;
 };
 
+/** The order X draws a game's sides in: soccer puts the home side first. */
+export const sidesOf = (g: EngineGame) =>
+  g.league === "epl" ? (["home", "away"] as const) : (["away", "home"] as const);
+
+const isFootball = (g: EngineGame) => g.league === "nfl" || g.league === "ncaafb";
+
 /** Where a game is, as X's cards and pages tell it apart. */
 export function phase(g: EngineGame) {
-  if (g.status === "COMPLETED" || (g.league === "mlb" && g.status === "CANCELLED")) return "final";
+  const ownStatuses = g.league === "mlb" || g.league === "epl" || isFootball(g);
+  if (g.status === "COMPLETED" || (ownStatuses && g.status === "CANCELLED")) return "final";
   if (
     g.status === "IN_PROGRESS" ||
     (g.league !== undefined && g.status === "DELAYED") ||
-    (g.league === "mlb" && g.status === "SUSPENDED")
+    (ownStatuses && g.status === "SUSPENDED")
   )
     return "live";
   return "upcoming";
 }
 
+/** X's soccer clock: "68’", "45’+3’", else the half once X names it. */
+function soccerPeriod(g: EngineGame) {
+  if (g.halftime === true) return "Halftime";
+  const clock = g.soccerClock;
+  if (clock != null)
+    return clock.stoppage === null ? `${clock.minute}’` : `${clock.minute}’+${clock.stoppage}’`;
+  if (g.periodType !== "half") return "";
+  return g.period === 2 ? "2nd Half" : "1st Half";
+}
+
+/** The status X writes in place of a soccer or football game's clock or start. */
+const OWN_STATUS: Readonly<Record<string, string>> = {
+  CANCELLED: "Canceled",
+  POSTPONED: "Postponed",
+  DELAYED: "Delayed",
+  SUSPENDED: "Suspended",
+};
+
+/** X's football overtime: "OT", then "OT2" for the next. */
+const footballOvertime = (g: EngineGame) => {
+  const n = Math.max(1, (g.period ?? 5) - 4);
+  return n === 1 ? "OT" : `OT${n}`;
+};
+
 /** "Q3", "OT", or "Half" at halftime; "" before X names a period. */
 const periodOf = (g: EngineGame) =>
   g.league === "mlb"
     ? mlbInning(g)
-    : g.halftime === true
-      ? "Half"
-      : g.period === null
-        ? ""
-        : g.periodType === "SHOOTOUT"
-          ? "SO"
-          : /OVERTIME/.test(g.periodType ?? "")
-            ? "OT"
-            : `${g.league === "nhl" ? "P" : "Q"}${g.period}`;
+    : g.league === "epl"
+      ? soccerPeriod(g)
+      : g.halftime === true
+        ? "Half"
+        : g.period === null
+          ? ""
+          : g.periodType === "SHOOTOUT"
+            ? "SO"
+            : /OVERTIME/.test(g.periodType ?? "")
+              ? isFootball(g)
+                ? footballOvertime(g)
+                : "OT"
+              : `${g.league === "nhl" ? "P" : "Q"}${g.period}`;
 
 /** X's two lines above a game's teams: "Final", "LIVE / Q3 00:00", "Nov 3 / 9:00 AM". */
 const statusLines = (g: EngineGame): readonly [string, string] => {
@@ -66,8 +101,11 @@ const statusLines = (g: EngineGame): readonly [string, string] => {
         return ["Time TBD", ""];
     }
   }
+  const own = g.league === "epl" || isFootball(g) ? OWN_STATUS[g.status ?? ""] : undefined;
+  if (own !== undefined) return [own, ""];
   const when = phase(g);
-  if (when === "final") return ["Final", ""];
+  if (when === "final")
+    return [isFootball(g) && g.periodType === "OVERTIME" ? "Final/OT" : "Final", ""];
   if (when === "live")
     return ["LIVE", `${periodOf(g)} ${g.halftime === true ? "" : (g.clock ?? "")}`.trim()];
   return g.startsAt === null
@@ -164,6 +202,7 @@ export function TeamSchedule({ userId }: { readonly userId: string }) {
 const stripText = (g: EngineGame) => {
   const when = phase(g);
   const [status, detail] = statusLines(g);
+  const [first, second] = sidesOf(g);
   const middle =
     g.league === "mlb"
       ? g.status === "COMPLETED"
@@ -173,14 +212,16 @@ const stripText = (g: EngineGame) => {
           : detail && when === "upcoming"
             ? detail
             : status
-      : when === "final"
-        ? `Final ${g.away.points ?? ""}-${g.home.points ?? ""}`
-        : when === "live"
-          ? periodOf(g) || "LIVE"
-          : g.startsAt === null
-            ? ""
-            : TIME.format(new Date(g.startsAt));
-  return [abbr(g.away), middle, abbr(g.home)].filter((part) => part !== "").join(" ");
+      : (g.league === "epl" || isFootball(g)) && OWN_STATUS[g.status ?? ""] !== undefined
+        ? status
+        : when === "final"
+          ? `${status} ${g[first].points ?? ""}-${g[second].points ?? ""}`
+          : when === "live"
+            ? periodOf(g) || "LIVE"
+            : g.startsAt === null
+              ? ""
+              : TIME.format(new Date(g.startsAt));
+  return [abbr(g[first]), middle, abbr(g[second])].filter((part) => part !== "").join(" ");
 };
 
 /** X's score strip atop a game: the day's games, this one marked, each opening its own page. */
@@ -232,11 +273,11 @@ function Side({ team, end }: { readonly team: EngineGameTeam; readonly end?: boo
   );
 }
 
-/** "3 of 7 timeouts remaining", and "Bonus" when the side is in it. */
-const sideNotes = (t: EngineGameTeam) =>
+/** "3 of 7 timeouts remaining" (a football side has 3), and "Bonus" when the side is in it. */
+const sideNotes = (t: EngineGameTeam, g: EngineGame) =>
   [
     t.shots === undefined ? null : `${t.shots} SOG`,
-    t.timeouts === null ? null : `${t.timeouts} of 7 timeouts remaining`,
+    t.timeouts === null ? null : `${t.timeouts} of ${isFootball(g) ? 3 : 7} timeouts remaining`,
     t.bonus === true ? "Bonus" : null,
   ]
     .filter((n) => n !== null)
@@ -247,22 +288,23 @@ const sideNotes = (t: EngineGameTeam) =>
  * and clock, or the start), each side's timeouts and bonus while it is live, then the last play.
  */
 export function GameHeader({ game }: { readonly game: EngineGame }) {
-  const [first, second] = statusLines(game);
+  const [status, detail] = statusLines(game);
+  const [first, second] = sidesOf(game);
   const live = phase(game) === "live";
   return (
     <section data-x="game" className="border-b border-border px-4 py-4">
       <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4">
-        <Side team={game.away} />
+        <Side team={game[first]} />
         <div className="text-center text-[13px] leading-5">
-          <p className={`font-bold ${live ? "text-[#f4212e]" : ""}`}>{first}</p>
-          {second === "" ? null : <p className="text-[#71767b]">{second}</p>}
+          <p className={`font-bold ${live ? "text-[#f4212e]" : ""}`}>{status}</p>
+          {detail === "" ? null : <p className="text-[#71767b]">{detail}</p>}
         </div>
-        <Side team={game.home} end />
+        <Side team={game[second]} end />
       </div>
-      {live && (sideNotes(game.away) !== "" || sideNotes(game.home) !== "") ? (
+      {live && (sideNotes(game[first], game) !== "" || sideNotes(game[second], game) !== "") ? (
         <div className="mt-2 grid grid-cols-2 gap-4 text-[13px] text-[#71767b]">
-          <p>{sideNotes(game.away)}</p>
-          <p className="text-right">{sideNotes(game.home)}</p>
+          <p>{sideNotes(game[first], game)}</p>
+          <p className="text-right">{sideNotes(game[second], game)}</p>
         </div>
       ) : null}
       {game.lastPlay === null ? null : (

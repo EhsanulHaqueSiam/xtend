@@ -4895,6 +4895,430 @@ it("reads a sparse MLB live poll and keeps the last half when X advances the inn
   expect(read({ rest_id: "62", live }).games).toBeUndefined();
 });
 
+it("reads an EPL match from X's soccer fields: goals, clock, team stats, lineups and managers", () => {
+  const team = (id: string, abbreviation: string, short_name: string) => ({
+    team: {
+      rest_id: id,
+      team_information: { abbreviation, short_name, team_name: `${short_name} FC` },
+    },
+  });
+  const batch = renderEngineBatch(
+    "SoccerGame",
+    { rest_id: "41" },
+    {
+      data: {
+        soccer_game: {
+          rest_id: "41",
+          summary: {
+            status: "scheduled",
+            scheduled_ms: "1793530800000",
+            venue_name: "Millbrook Park",
+            home: { ...team("51", "MIL", "Millbrook"), goals: 0 },
+            away: { ...team("52", "FEN", "Fenwick"), goals: 0 },
+          },
+          live: {
+            status: "in_progress",
+            home_goals: 2,
+            away_goals: 1,
+            period: 2,
+            period_type: "regular_period",
+            match_clock: "67:12",
+            stoppage_time_played: "00:00",
+          },
+          match_statistics: {
+            teams: [
+              {
+                qualifier: "home",
+                statistics: [
+                  { key: "ball_possession", value: 57.6 },
+                  { key: "shots_total", value: 11 },
+                ],
+                players: [
+                  {
+                    player: { rest_id: "62" },
+                    name: "Okafor, Dami",
+                    starter: false,
+                    statistics: [{ key: "substituted_in", value: 1 }],
+                  },
+                  {
+                    player: { rest_id: "61" },
+                    name: "Vale, Ines",
+                    starter: true,
+                    statistics: [{ key: "goals_scored", value: 2 }],
+                  },
+                ],
+              },
+            ],
+          },
+          lineups: {
+            home: {
+              manager_name: "Hart, Robin",
+              players: [
+                { player: { rest_id: "61" }, jersey_number: 9, type: "forward" },
+                { player: { rest_id: "62" }, jersey_number: 14, type: "midfielder" },
+              ],
+            },
+          },
+        },
+      },
+    },
+  );
+  expect(batch).toMatchObject({
+    key: "41",
+    games: [
+      {
+        gameId: "41",
+        league: "epl",
+        status: "IN_PROGRESS",
+        halftime: false,
+        startsAt: "2026-11-01T11:00:00.000Z",
+        venue: { name: "Millbrook Park", city: null },
+        home: { teamId: "51", abbreviation: "MIL", name: "Millbrook", points: 2 },
+        away: { teamId: "52", abbreviation: "FEN", name: "Fenwick", points: 1 },
+        period: 2,
+        soccerClock: { minute: 68, stoppage: null },
+        soccer: {
+          home: {
+            stats: { ball_possession: 58, shots_total: 11 },
+            manager: "Robin Hart",
+            players: [
+              {
+                playerId: "61",
+                name: "Ines Vale",
+                jersey: "9",
+                position: "forward",
+                starter: true,
+              },
+              { playerId: "62", name: "Dami Okafor", jersey: "14", starter: false },
+            ],
+          },
+          away: { stats: null, players: [], manager: null },
+        },
+      },
+    ],
+  });
+});
+
+it("reads EPL odds with X's draw row, a halftime poll, and the strip's matchweeks", () => {
+  const odds = renderEngineBatch(
+    "SoccerGameOdds",
+    { rest_id: "41" },
+    {
+      data: {
+        soccer_game: {
+          betting_odds: {
+            home_team_odds: { money_line: { title: null, sub_title: "-120" } },
+            away_team_odds: { money_line: { sub_title: "+300" } },
+            draw_odds: { money_line: { sub_title: "+260" } },
+          },
+        },
+      },
+    },
+  );
+  expect(odds.games?.[0]).toMatchObject({
+    gameId: "41",
+    league: "epl",
+    odds: {
+      home: { moneyLine: { title: null, subTitle: "-120" } },
+      draw: { moneyLine: { subTitle: "+260" } },
+    },
+  });
+  const halftime = renderEngineBatch(
+    "SoccerGame",
+    { rest_id: "41" },
+    {
+      data: {
+        soccer_game: {
+          live: { status: "halftime", match_clock: "45:00", stoppage_time_played: "02:30" },
+        },
+      },
+    },
+  );
+  expect(halftime.games?.[0]).toMatchObject({
+    status: "IN_PROGRESS",
+    halftime: true,
+    soccerClock: { minute: 45, stoppage: 3 },
+  });
+  expect(
+    renderEngineBatch(
+      "SoccerGame",
+      { rest_id: "41" },
+      { data: { soccer_game: { rest_id: "42", live: {} } } },
+    ).games,
+  ).toBeUndefined();
+  const weeks = renderEngineBatch(
+    "SoccerMatchweeks",
+    { league: "epl" },
+    {
+      data: {
+        soccer_matchweeks: {
+          matchweeks: [
+            { index: 9, games: [{ rest_id: "41", summary: { status: "completed" } }] },
+            {
+              index: 10,
+              games: [{ rest_id: "43", summary: { status: "scheduled" } }, { rest_id: "sr:1" }],
+            },
+          ],
+        },
+      },
+    },
+  );
+  expect(weeks.games?.map((g) => [g.gameId, g.league, g.status, g.matchweek])).toEqual([
+    ["41", "epl", "COMPLETED", 9],
+    ["43", "epl", "SCHEDULED", 10],
+  ]);
+});
+
+it("reads an NFL game from X's football fields: sides by the score, quarters and overtime, the down, team stats and players", () => {
+  const team = (id: string, abbreviation: string, short_name: string) => ({
+    rest_id: id,
+    team_information: { abbreviation, short_name, team_name: `${short_name} Football` },
+  });
+  const [herons, brook] = [team("71", "HRN", "Herons"), team("72", "BRK", "Brookfield")];
+  const quarter = (n: number, away: number, home: number) => ({
+    period_type: "Quarter",
+    quarter_number: n,
+    sequence: n,
+    away_points: away,
+    home_points: home,
+  });
+  const batch = renderEngineBatch(
+    "NFLGameHydrate",
+    { includeRecentGames: false, rest_id: "61" },
+    {
+      data: {
+        nfl_game: {
+          rest_id: "61",
+          basic_data: {
+            // X lists the home side first here; the score's summaries say which is which.
+            teams: [herons, brook],
+            start_time: "1793530800000",
+            venue: "Juniper Field",
+            season_week: 9,
+            season_type: "RegularSeason",
+          },
+          score: {
+            status: "Inprogress",
+            quarter: 5,
+            clock: "00:08:12",
+            team_score_summaries: {
+              away_team: { team: { rest_id: "72" }, points: 27, remaining_timeouts: 1 },
+              home_team: { team: { rest_id: "71" }, points: 24, remaining_timeouts: 2 },
+            },
+            period_score_summaries: [
+              { period_type: "Overtime", sequence: 5, away_points: 3, home_points: 0 },
+              quarter(1, 7, 0),
+              quarter(2, 3, 10),
+              quarter(3, 7, 7),
+              quarter(4, 7, 7),
+            ],
+            situation: {
+              down: 2,
+              yfd: 7,
+              yardline: 34,
+              yardline_team: { rest_id: "71" },
+              possession_team: { rest_id: "72" },
+            },
+          },
+          recent_play: {
+            play_type: "pass",
+            description: "J.Arden pass short right to T.Reyes for 6 yards",
+          },
+          stats: {
+            away_team_stats: {
+              game_stats: {
+                first_downs: { total: 21 },
+                efficiency: { thirddown: { attempts: 12, successes: 5 } },
+                penalties: { penalties: 6, yards: 45 },
+                summary: { time_of_possession_seconds: 1931, total_yards: 388, turnovers: 1 },
+              },
+              players: [
+                {
+                  player: {
+                    rest_id: "81",
+                    player_information: { name: "Jo Arden", short_name: "J.Arden" },
+                    player_metadata: { jersey: "12", position: "QB" },
+                  },
+                  passing: {
+                    attempts: 31,
+                    completions: 22,
+                    yards: 276,
+                    avg_yards: 8.9,
+                    rating: 104.2,
+                  },
+                  rushing: { attempts: 3, yards: 11, longest: { value: 6 } },
+                },
+                { player: { rest_id: "82", player_information: {} }, passing: { attempts: 1 } },
+              ],
+            },
+          },
+        },
+      },
+    },
+  );
+  expect(batch).toMatchObject({
+    key: "61",
+    games: [
+      {
+        gameId: "61",
+        league: "nfl",
+        status: "IN_PROGRESS",
+        halftime: false,
+        startsAt: "2026-11-01T11:00:00.000Z",
+        venue: { name: "Juniper Field", city: null },
+        away: { teamId: "72", abbreviation: "BRK", name: "Brookfield", points: 27, timeouts: 1 },
+        home: { teamId: "71", abbreviation: "HRN", name: "Herons", points: 24, timeouts: 2 },
+        period: 5,
+        periodType: "OVERTIME",
+        clock: "08:12",
+        lastPlay: { kind: "pass", description: "J.Arden pass short right to T.Reyes for 6 yards" },
+        lineScore: [
+          { period: 1, periodType: "QUARTER", away: 7, home: 0 },
+          { period: 2, periodType: "QUARTER", away: 3, home: 10 },
+          { period: 3, periodType: "QUARTER", away: 7, home: 7 },
+          { period: 4, periodType: "QUARTER", away: 7, home: 7 },
+          { period: 5, periodType: "OVERTIME", away: 3, home: 0 },
+        ],
+        footballSituation: {
+          down: 2,
+          yardsToFirst: 7,
+          yardline: 34,
+          yardlineTeam: "HRN",
+          possession: "away",
+        },
+        footballWeek: { season: "regular", week: 9 },
+        football: {
+          away: {
+            stats: {
+              first_downs: { total: 21 },
+              thirddown: { attempts: 12, successes: 5 },
+              penalties: { penalties: 6, yards: 45 },
+              summary: { time_of_possession_seconds: 1931, total_yards: 388, turnovers: 1 },
+            },
+            players: [
+              {
+                playerId: "81",
+                name: "Jo Arden",
+                jersey: "12",
+                position: "QB",
+                stats: {
+                  passing: {
+                    attempts: 31,
+                    completions: 22,
+                    yards: 276,
+                    avg_yards: 8.9,
+                    rating: 104.2,
+                  },
+                  rushing: { attempts: 3, yards: 11 },
+                },
+              },
+            ],
+          },
+          home: { stats: null, players: [] },
+        },
+      },
+    ],
+  });
+});
+
+it("reads NCAAFB odds, a halftime poll that names only the score, another game's response, and the schedule's weeks", () => {
+  const odds = renderEngineBatch(
+    "NCAAFBGameOdds",
+    { rest_id: "63" },
+    {
+      data: {
+        ncaafb_game: {
+          betting_odds: {
+            away_team_odds: { spread: { title: "+3.5", sub_title: "-110" } },
+            home_team_odds: { spread: { title: "-3.5", sub_title: "-110" } },
+          },
+        },
+      },
+    },
+  );
+  expect(odds).toMatchObject({ key: "63" });
+  expect(odds.games?.[0]).toMatchObject({
+    gameId: "63",
+    league: "ncaafb",
+    odds: { away: { spread: { title: "+3.5", subTitle: "-110" } } },
+  });
+  expect(odds.games?.[0]?.footballSituation).toBeUndefined();
+  const halftime = renderEngineBatch(
+    "NCAAFBLiveGame",
+    { rest_id: "63" },
+    {
+      data: {
+        ncaafb_game: {
+          score: {
+            status: "Halftime",
+            quarter: 2,
+            clock: "00:00:00",
+            team_score_summaries: {
+              away_team: { team: { rest_id: "73" }, points: 10 },
+              home_team: { team: { rest_id: "74" }, points: 14 },
+            },
+          },
+        },
+      },
+    },
+  );
+  expect(halftime.games?.[0]).toMatchObject({
+    league: "ncaafb",
+    status: "IN_PROGRESS",
+    halftime: true,
+    away: { teamId: "73", points: 10 },
+    lineScore: null,
+    footballSituation: null,
+  });
+  expect(halftime.games?.[0]?.football).toBeUndefined();
+  expect(
+    renderEngineBatch(
+      "NCAAFBLiveGame",
+      { rest_id: "63" },
+      { data: { ncaafb_game: { rest_id: "64", score: { status: "Closed" } } } },
+    ).games,
+  ).toBeUndefined();
+  const schedule = renderEngineBatch(
+    "NCAAFBSchedule",
+    { start_time: "1", end_time: "2" },
+    {
+      data: {
+        ncaafb_schedule: {
+          games: [
+            {
+              rest_id: "63",
+              basic_data: {
+                season_week: 10,
+                season_type: "RegularSeason",
+                start_time: "1793530800000",
+              },
+              score: { status: "Closed" },
+            },
+            {
+              rest_id: "65",
+              basic_data: {
+                season_week: 1,
+                season_type: "Postseason",
+                start_time: "1793530800000",
+              },
+              score: { status: "TimeTbd" },
+            },
+            { rest_id: "sr:1" },
+          ],
+        },
+      },
+    },
+  );
+  expect(
+    schedule.games?.map((g) => [g.gameId, g.league, g.status, g.startsAt, g.footballWeek]),
+  ).toEqual([
+    ["63", "ncaafb", "COMPLETED", "2026-11-01T11:00:00.000Z", { season: "regular", week: 10 }],
+    ["65", "ncaafb", "SCHEDULED", null, { season: "post", week: 1 }],
+  ]);
+  // A schedule names no down here, which must not clear the one the game's own call gave.
+  expect(schedule.games?.[0]?.footballSituation).toBeUndefined();
+});
+
 describe("renderEngineBatch for an account's About", () => {
   // X's AboutAccountQuery answer, in the fields X's About page asks for (bundle AboutAccountQuery).
   const about = (extra: Record<string, unknown> = {}) => ({
