@@ -1,4 +1,5 @@
 import type {
+  EngineAbout,
   EngineAccountAnalytics,
   EngineArticle,
   EngineBatch,
@@ -136,6 +137,52 @@ function encodeUser(u: EngineUser, typed = true): Json {
         }),
   };
 }
+
+/** X's About this account answer for one person, in the fields X's About page asks for. */
+const encodeAbout = (a: EngineAbout): Json => ({
+  __typename: "User",
+  rest_id: a.userId,
+  profile_image_shape: a.avatarShape,
+  core: {
+    screen_name: a.handle,
+    name: a.name,
+    ...when(a.joinedAt !== null, () => ({ created_at_ms: Date.parse(a.joinedAt!) })),
+  },
+  avatar: a.avatarUrl === null ? {} : { image_url: a.avatarUrl },
+  about_profile: {
+    ...when(a.joinedIn !== null, () => ({
+      created_country: a.joinedIn,
+      created_country_accurate: a.joinedInAccurate,
+    })),
+    ...when(a.basedIn !== null, () => ({
+      account_based_in: a.basedIn,
+      location_accurate: a.basedInAccurate,
+    })),
+    ...when(a.affiliate !== null, () => ({ affiliate_username: a.affiliate!.handle })),
+    // X counts in a string, and sends "0" with no date for an account never renamed.
+    username_changes:
+      a.usernameChanges === null
+        ? { count: "0" }
+        : {
+            count: String(a.usernameChanges.count),
+            last_changed_at_msec: String(Date.parse(a.usernameChanges.lastAt)),
+          },
+    ...when(a.connectedVia !== null, () => ({ source: a.connectedVia })),
+  },
+  verification: {
+    is_blue_verified: a.verified,
+    ...when(a.verifiedType !== null, () => ({ verified_type: a.verifiedType })),
+  },
+  verification_info: {
+    is_identity_verified: a.idVerified,
+    ...when(a.verifiedSince !== null, () => ({
+      reason: { verified_since_msec: String(Date.parse(a.verifiedSince!)) },
+    })),
+  },
+  ...when(a.affiliate?.badgeUrl != null, () => ({
+    identity_profile_labels_highlighted_label: { label: { badge: { url: a.affiliate!.badgeUrl } } },
+  })),
+});
 
 /** A person as X's v1.1 REST calls answer (account/update_profile and its picture calls). */
 export const encodeRestUser = (u: EngineUser): Json => ({
@@ -1372,6 +1419,13 @@ export function encodeBody(
             },
           };
     }
+    case "AboutAccountQuery":
+      return {
+        data: {
+          user_result_by_screen_name:
+            batch.about == null ? {} : { result: encodeAbout(batch.about) },
+        },
+      };
     case "UserByScreenName": {
       const user = batch.users[0];
       return { data: { user: user === undefined ? {} : { result: encodeUser(user) } } };

@@ -3987,3 +3987,111 @@ describe("renderEngineBatch for the user's own X Articles", () => {
     });
   });
 });
+
+describe("renderEngineBatch for an account's About", () => {
+  // X's AboutAccountQuery answer, in the fields X's About page asks for (bundle AboutAccountQuery).
+  const about = (extra: Record<string, unknown> = {}) => ({
+    data: {
+      user_result_by_screen_name: {
+        result: {
+          __typename: "User",
+          id: "VXNlcjo1MA==",
+          rest_id: "50",
+          core: { created_at_ms: 1476321484000, screen_name: "Maker", name: "Maker" },
+          avatar: { image_url: "https://pbs.twimg.com/profile_images/50/a_normal.jpg" },
+          about_profile: {
+            created_country: "Canada",
+            created_country_accurate: true,
+            account_based_in: "Norway",
+            location_accurate: false,
+            learn_more_url: "https://help.x.com/managing-your-account/about-x-verified-accounts",
+            affiliate_username: "studio",
+            username_changes: { count: "2", last_changed_at_msec: "1700000000000" },
+            source: "Norway App Store",
+          },
+          verification: { is_blue_verified: true },
+          verification_info: {
+            is_identity_verified: true,
+            reason: { verified_since_msec: "1690000000000" },
+          },
+          identity_profile_labels_highlighted_label: {
+            label: { badge: { url: "https://pbs.twimg.com/profile_images/9/s_bigger.jpg" } },
+          },
+          ...extra,
+        },
+      },
+    },
+  });
+
+  it("reads X's rows under the handle asked for, and lists no person from it", () => {
+    const b = renderEngineBatch("AboutAccountQuery", { screenName: "Maker" }, about());
+    expect(b.key).toBe("maker");
+    // Its person carries no bio, counts or follow state: read as one, it would blank the profile.
+    expect(b.users).toEqual([]);
+    expect(hasEngineContent(b)).toBe(true);
+    expect(b.about).toEqual({
+      userId: "50",
+      handle: "maker",
+      name: "Maker",
+      avatarUrl: "https://pbs.twimg.com/profile_images/50/a_normal.jpg",
+      avatarShape: "Circle",
+      verified: true,
+      verifiedType: null,
+      joinedAt: "2016-10-13T01:18:04.000Z",
+      joinedIn: "Canada",
+      joinedInAccurate: true,
+      basedIn: "Norway",
+      basedInAccurate: false,
+      verifiedSince: "2023-07-22T04:26:40.000Z",
+      idVerified: true,
+      affiliate: {
+        handle: "studio",
+        badgeUrl: "https://pbs.twimg.com/profile_images/9/s_bigger.jpg",
+      },
+      usernameChanges: { count: 2, lastAt: "2023-11-14T22:13:20.000Z" },
+      connectedVia: "Norway App Store",
+    });
+  });
+
+  it("takes X's older date and check, and leaves out rows X sent nothing for", () => {
+    const b = renderEngineBatch(
+      "AboutAccountQuery",
+      { screenName: "maker" },
+      about({
+        core: { created_at: "Thu Oct 13 01:18:04 +0000 2016", screen_name: "maker", name: "M" },
+        about_profile: { username_changes: { count: "0" } },
+        verification: {},
+        is_blue_verified: true,
+        verification_info: {},
+        identity_profile_labels_highlighted_label: {},
+      }),
+    ).about;
+    expect(b).toMatchObject({
+      joinedAt: "2016-10-13T01:18:04.000Z",
+      verified: true,
+      joinedIn: null,
+      basedIn: null,
+      basedInAccurate: true,
+      verifiedSince: null,
+      idVerified: false,
+      affiliate: null,
+      usernameChanges: null,
+      connectedVia: null,
+    });
+  });
+
+  it("says X has no such account, and keeps an error answer out", () => {
+    const none = renderEngineBatch(
+      "AboutAccountQuery",
+      { screenName: "gone" },
+      { data: { user_result_by_screen_name: {} } },
+    );
+    expect([none.key, none.about, hasEngineContent(none)]).toEqual(["gone", null, true]);
+    const limited = renderEngineBatch(
+      "AboutAccountQuery",
+      { screenName: "maker" },
+      { errors: [{ code: 88 }] },
+    );
+    expect(limited.about).toBeUndefined();
+  });
+});

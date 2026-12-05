@@ -1,4 +1,5 @@
 import type {
+  EngineAbout,
   EngineAccountAnalytics,
   EngineActiveHour,
   EngineArticle,
@@ -498,6 +499,8 @@ export interface EngineState {
     string,
     { readonly count: number; readonly preview: NonNullable<EngineBatch["knownFollowerPreview"]> }
   >;
+  /** X's About this account by lowercased handle; null where X has no such account. */
+  readonly abouts: ReadonlyMap<string, EngineAbout | null>;
   readonly accountAnalytics: AccountAnalytics;
   /** X's news stories by trend id (see `EngineBatch.story`). */
   readonly stories: ReadonlyMap<string, EngineStory>;
@@ -675,6 +678,7 @@ export const emptyEngine: EngineState = {
   rateLimitedUntil: null,
   analytics: new Map(),
   knownFollowers: new Map(),
+  abouts: new Map(),
   accountAnalytics: {
     access: null,
     answers: new Map(),
@@ -998,6 +1002,10 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
             count: batch.knownFollowers,
             preview: batch.knownFollowerPreview ?? [],
           }),
+    abouts:
+      batch.about === undefined || batch.key === null
+        ? state.abouts
+        : new Map(state.abouts).set(batch.key, batch.about),
     accountAnalytics: mergeAccountAnalytics(state.accountAnalytics, batch),
     stories:
       batch.story === undefined || batch.key === null

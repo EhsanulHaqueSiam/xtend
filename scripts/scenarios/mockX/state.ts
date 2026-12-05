@@ -875,6 +875,38 @@ export function createMockState(options: MockOptions = {}) {
         const own = batches.find((b) => b.op === op && b.posts[0]?.postId === id);
         return own === undefined ? null : live(own);
       }
+      case "AboutAccountQuery": {
+        const asked = (s(variables, "screenName") ?? "").toLowerCase();
+        const own = fixture(op, asked);
+        if (own !== undefined) return own;
+        // The people the fixtures only name: X's About with the one row every account has.
+        const u = byHandle(asked);
+        return page(op, asked, [], {
+          top: null,
+          about:
+            u === undefined
+              ? null
+              : {
+                  userId: u.userId,
+                  handle: u.handle,
+                  name: u.name,
+                  avatarUrl: u.avatarUrl,
+                  avatarShape: u.avatarShape,
+                  verified: u.verified,
+                  verifiedType: u.verifiedType,
+                  joinedAt: u.joinedAt,
+                  joinedIn: null,
+                  joinedInAccurate: true,
+                  basedIn: null,
+                  basedInAccurate: true,
+                  verifiedSince: null,
+                  idVerified: false,
+                  affiliate: null,
+                  usernameChanges: null,
+                  connectedVia: null,
+                },
+        });
+      }
       case "UserByScreenName": {
         const u = byHandle(s(variables, "screen_name") ?? "");
         if (u === undefined) return null;

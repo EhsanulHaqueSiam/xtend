@@ -534,7 +534,7 @@ test("A news row in Explore opens X's story natively, its Latest tab is X's own 
     .toContain(leader.name);
 });
 
-test("A profile renders X's header and posts; its ... rows come from X, its bell is X's, and About opens X's page", async () => {
+test("A profile renders X's header and posts; its ... rows come from X, its bell is X's, and About draws X's answer", async () => {
   const user = e.mock.state.people[0]!;
   await go(`/u/${user.handle}`);
   const profile = e.app.locator('main [data-x="profile"]');
@@ -563,11 +563,17 @@ test("A profile renders X's header and posts; its ... rows come from X, its bell
     );
   expect(await engineHas('[data-testid="Dropdown"]')).toBe(false);
   await e.app.getByRole("menuitem", { name: "About this account", exact: true }).click();
+  // X's About page loads under Xtend's own screen, which draws its rows from X's answer.
   await expect.poll(enginePath).toBe(`/${user.handle}/about`);
-  await expect.poll(pane).toBe("main");
-  await e.engine(`document.querySelector('[data-testid="app-bar-back"]').click()`);
-  await expect.poll(pane).toBe("hidden");
-  expect(await enginePath()).toBe(`/${user.handle}`);
+  const about = e.mock.state.batchFor("AboutAccountQuery", { screenName: user.handle })!.about!;
+  const rows = e.app.getByRole("list", { name: "About this account" });
+  await rows.getByText("Connected via", { exact: true }).waitFor();
+  await rows.getByText(about.connectedVia!, { exact: true }).waitFor();
+  await rows.getByText(`An affiliate of @${about.affiliate!.handle}`).waitFor();
+  expect(await pane()).toBe("hidden");
+  await e.app.getByRole("button", { name: "Back", exact: true }).click();
+  await profile.getByText(user.bio).waitFor();
+  await expect.poll(enginePath).toBe(`/${user.handle}`);
 });
 
 test("Your own profile's Edit profile is X's dialog over the main area: closing it changes nothing, and what X saves shows natively", async () => {
