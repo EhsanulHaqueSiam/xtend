@@ -79,17 +79,19 @@ function watch(video: HTMLVideoElement, options: { readonly autoplay: boolean })
 
 /**
  * A video as X plays it in a list: with Autoplay on (Settings), muted and looping while half of it
- * is in view, one at a time, paused once scrolled away. The browser's own controls give speed,
- * picture in picture and fullscreen, muted or not; a click on a muted video turns the sound on.
+ * is in view, one at a time, paused once scrolled away. The browser's own controls give sound,
+ * speed, picture in picture and fullscreen; a click on the picture opens X's viewer at it.
  */
 export function AutoVideo({
   url,
   poster,
   fill,
+  onView,
 }: {
   readonly url: string;
   readonly poster: string;
   readonly fill: boolean;
+  readonly onView: () => void;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [muted, setMuted] = useState(true);
@@ -100,13 +102,11 @@ export function AutoVideo({
     if (video === null) return;
     return watch(video, { autoplay });
   }, [autoplay]);
+  // Clicks on the player's own bar never reach here: its controls keep them. The picture's click
+  // would toggle play; on X it opens the viewer instead.
   const onClick = (e: MouseEvent<HTMLVideoElement>) => {
-    const video = e.currentTarget;
-    if (!video.muted) return;
-    // The player would toggle play; on a muted video, X's click is for the sound.
     e.preventDefault();
-    video.muted = false;
-    if (video.paused) void video.play().catch(() => {});
+    onView();
   };
   return (
     <span className={cn("relative block bg-black", fill && "h-full")}>
@@ -122,7 +122,7 @@ export function AutoVideo({
         loop={muted}
         playsInline
         preload="metadata"
-        className={cn("block w-full bg-black object-cover", fill && "h-full")}
+        className={cn("block w-full cursor-zoom-in bg-black object-cover", fill && "h-full")}
         onClick={onClick}
         onVolumeChange={(e) => setMuted(e.currentTarget.muted)}
       />
