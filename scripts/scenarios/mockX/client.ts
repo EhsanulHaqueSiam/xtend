@@ -746,7 +746,10 @@ const SCRIPT = String.raw`
       audience = null;
       // An edit is X's create naming the version it replaces.
       const edit = el.dataset.edit ? { edit_options: { previous_tweet_id: el.dataset.edit } } : {};
-      const variables = { tweet_text: text, ...to, ...edit, ...(tags.length > 0 ? { richtext_options: { richtext_tags: tags } } : {}) };
+      // A reply names its post, as X's composer opened on ?in_reply_to= sends it.
+      const replyId = new URLSearchParams(location.search).get("in_reply_to");
+      const reply = replyId === null ? {} : { reply: { in_reply_to_tweet_id: replyId, exclude_reply_user_ids: [] } };
+      const variables = { tweet_text: text, ...to, ...edit, ...reply, ...(tags.length > 0 ? { richtext_options: { richtext_tags: tags } } : {}) };
       if (text.trim() !== "") void post("/i/api/graphql/" + window.__mockHash[op] + "/" + op, { variables }).then(() => history.back());
       return;
     }
