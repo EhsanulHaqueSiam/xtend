@@ -15,6 +15,7 @@ export const xClientStub = (overrides: Partial<XClient.XClient["Service"]>) =>
     trending: unused,
     me: unused,
     createPost: unused,
+    uploadMedia: unused,
     deletePost: unused,
     like: unused,
     repost: unused,

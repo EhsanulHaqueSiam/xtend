@@ -19,7 +19,7 @@ const enginePath = () => e.engine<string>("location.pathname + location.search")
 const presses = (from: number) =>
   e.mock.state.presses.slice(from).map((p) => `${p.kind} ${p.name} ${p.target ?? ""}`.trim());
 
-test("Update edits the user's own post through X's Edit row and composer, and the post shows X's new version", async () => {
+test("Update edits the user's own post through X's Edit row and composer, the post shows X's new version, and Last edited lists both, newest first", async () => {
   await go("/home?feed=forYou");
   await expect.poll(enginePath).toBe("/home");
   const main = e.app.locator("main");
@@ -61,4 +61,15 @@ test("Update edits the user's own post through X's Edit row and composer, and th
   const order = (name: string) => presses(before).findIndex((p) => p.startsWith(name));
   expect(order("press row:Edit post")).toBeLessThan(order("press tweetButton"));
   expect(order("press tweetButton")).toBeLessThan(order("write CreateTweet"));
+
+  // Last edited opens X's Edit History page under Xtend's own screen of it, pressing nothing.
+  const pressed = e.mock.state.presses.length;
+  const latest = main.locator("article", { hasText: "second take" }).first();
+  const latestId = await latest.getAttribute("data-post");
+  await latest.getByText(/^Last edited /).click();
+  await expect.poll(enginePath).toMatch(new RegExp(`/status/${latestId}/history$`));
+  const versions = () =>
+    main.locator("article").evaluateAll((all) => all.map((a) => a.getAttribute("data-post")));
+  await expect.poll(versions).toEqual([latestId, id]);
+  expect(presses(pressed)).toEqual([]);
 });

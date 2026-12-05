@@ -1,4 +1,4 @@
-import type { Draft, XtendEvent } from "@xtend/contracts";
+import type { Draft, EngineGif, XtendEvent } from "@xtend/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it } from "vite-plus/test";
@@ -13,6 +13,7 @@ const { draft, paid, rates, settings } = await import("../../../test/fixtures");
 const { render } = await import("../../../test/render");
 const { ComposeEditor } = await import("../../routes/compose");
 const { EngineSync } = await import("../xnative/EngineSync");
+const { markXReady, registerXWebview } = await import("../../state/x");
 
 const service = (drafts: ReadonlyArray<Draft>): FakeService => ({
   "settings.get": () => Effect.succeed({ ...settings, sessionPostingEnabled: true }),
@@ -125,4 +126,80 @@ it("posts no Community once another window queued the draft, though this one sav
     )
     .toBeVisible();
   expect(posted).toEqual([]);
+});
+
+it("posts the first post's GIF from X's own search on the click alone, never queued", async () => {
+  // The engine: X's search shows at once, and its Back leaves it at once.
+  registerXWebview({
+    executeJavaScript: () => Promise.resolve(true),
+  } as unknown as Parameters<typeof registerXWebview>[0]);
+  markXReady();
+  const posted: Array<string> = [];
+  try {
+    await using screen = await render(
+      <>
+        <EngineSync />
+        {editor("d3")}
+      </>,
+      {
+        service: {
+          ...service([draft("d3", "draft", { blocks: [{ text: "mood" }] })]),
+          "compose.postNow": (input) =>
+            Effect.sync(() => {
+              posted.push(`${input.id} sessionOnly=${String(input.sessionOnly)} ${input.gif?.id}`);
+              return draft("d3", "posted", { postIds: ["99"] });
+            }),
+        },
+      },
+    );
+    await userEvent.click(screen.getByLabelText("Post 1"));
+    await userEvent.click(screen.getByRole("button", { name: "Add a GIF" }));
+    const picker = page.getByRole("dialog", { name: "Choose a GIF" });
+    await userEvent.fill(picker.getByPlaceholder("Search for GIFs"), "cat");
+    const gif: EngineGif = {
+      id: "giphy_g1",
+      altText: "Cat Jump GIF",
+      url: "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
+      stillUrl: null,
+      width: 200,
+      height: 150,
+      provider: "GIPHY",
+    };
+    bridge.emitEngine({
+      op: "GifSearch",
+      key: "gifs:cat",
+      cursor: null,
+      top: null,
+      bottom: null,
+      posts: [],
+      users: [],
+      people: [],
+      sections: [],
+      order: [],
+      modules: [],
+      trends: [],
+      notifications: [],
+      lists: [],
+      communities: [],
+      homeTabs: null,
+      exploreTabs: null,
+      viewer: null,
+      gifs: [gif],
+    });
+    // Tests load no CSS, so Base UI's inert layer covers the picker: the click goes to the tile.
+    const tile = picker.getByRole("button", { name: "Cat Jump GIF" });
+    await expect.element(tile).toBeVisible();
+    (tile.element() as HTMLElement).click();
+
+    // As on X, the GIF stands alone on its post; and only the click posts it.
+    await expect.element(screen.getByRole("img", { name: "Cat Jump GIF" })).toBeVisible();
+    for (const name of ["Add media", "Add a GIF"])
+      await expect.element(screen.getByRole("button", { name })).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: /^Queue/ })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: /^Post now/ }));
+    await userEvent.click(page.getByRole("button", { name: "Confirm and post" }));
+    await expect.poll(() => posted).toEqual(["d3 sessionOnly=true giphy_g1"]);
+  } finally {
+    registerXWebview(null);
+  }
 });

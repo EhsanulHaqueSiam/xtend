@@ -7,13 +7,13 @@ you, and puts the tools beside it. A headless service keeps your data on your ma
 
 Releases are on GitHub under the repository's Releases page. Each one ships:
 
-| file               | what it is                                                           |
-| ------------------ | -------------------------------------------------------------------- |
-| `Xtend-*.dmg`      | the macOS app (unsigned until signing is set up: right-click, Open)  |
-| `Xtend-*.zip`      | the same macOS app, zipped                                           |
-| `Xtend-*.exe`      | the Windows installer (unsigned: SmartScreen, More info, Run anyway) |
-| `Xtend-*.AppImage` | the Linux app; make it executable and run it                         |
-| `xtend-cli-*.tgz`  | the service and CLI alone, for a server or a Mac mini                |
+| file               | what it is                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------- |
+| `Xtend-*.dmg`      | the macOS app (if macOS says it is from an unidentified developer: right-click, Open) |
+| `Xtend-*.zip`      | the same macOS app, zipped                                                            |
+| `Xtend-*.exe`      | the Windows installer (unsigned: SmartScreen, More info, Run anyway)                  |
+| `Xtend-*.AppImage` | the Linux app; make it executable and run it                                          |
+| `xtend-cli-*.tgz`  | the service and CLI alone, for a server or a Mac mini                                 |
 
 Each comes for `arm64` (Apple silicon, Arm laptops) and `x64` (Intel and AMD); the name says
 which. A macOS file without an arch in its name is the Intel one.
@@ -48,9 +48,13 @@ clock. With the app open, the app runs the service. To keep them firing with the
 xtend service install
 ```
 
-This writes a launchd agent on macOS that starts the service at login and restarts it if it
-stops. `xtend service status` shows whether it is loaded; `xtend service uninstall` removes it.
-Settings, Service, shows which one is running the service: the app, launchd, or a remote
-machine.
+This starts the service at login and restarts it if it stops: a launchd agent on macOS, a
+systemd user unit on Linux, a scheduled task on Windows. `xtend service status` shows which one
+and whether it is loaded; `xtend service uninstall` removes it. Settings, Service, shows what is
+running the service: the app, the OS service, or a remote machine.
+
+On Linux, install from the CLI package (`xtend-cli-*.tgz`), not the AppImage: the AppImage's
+files move every time it starts. A systemd user unit stops when you log out unless you run
+`loginctl enable-linger` once.
 
 See [Remote service](./remote-service.md) to run the service on another machine.

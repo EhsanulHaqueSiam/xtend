@@ -4,7 +4,7 @@ import { Leads_METHODS } from "@xtend/contracts";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { Check, Pencil, Pin, PinOff, Search, Trash2, X } from "lucide-react";
+import { Check, ImageIcon, Pencil, Pin, PinOff, Search, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { StageText } from "../components/leads/ui";
@@ -358,6 +358,8 @@ function GrokScreen() {
   const read = grok.read;
   const page = read?.page ?? null;
   const asked = useRef(false);
+  // X's older client's Focus Mode: its conversation alone, the rail out of the way.
+  const [focus, setFocus] = useState(false);
 
   // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- moves the engine (the session view) to X's Grok page or the conversation the user opened.
   useEffect(() => {
@@ -437,7 +439,7 @@ function GrokScreen() {
     <div className="flex h-full min-h-0 bg-black">
       <section aria-label="Grok" className="flex min-w-0 flex-1 flex-col">
         {page === "other" ? (
-          <GrokLegacy />
+          <GrokLegacy focus={focus} onFocus={() => setFocus(!focus)} />
         ) : read === null || page !== "xweb" ? (
           <>
             <div className="drag-region min-h-[53px]" />
@@ -456,6 +458,7 @@ function GrokScreen() {
       <MediaViewer />
       <aside
         aria-label="Grok rail"
+        hidden={focus && page === "other"}
         className="flex w-[360px] min-w-[300px] shrink-0 flex-col border-l border-border"
       >
         {page === "other" ? (
@@ -480,6 +483,13 @@ function GrokScreen() {
           <h3 className="mb-2 text-[12px] font-bold tracking-wide text-[#71767b] uppercase">
             Grok on X
           </h3>
+          <Link
+            to="/imagine"
+            className="mb-3 flex h-9 w-fit items-center gap-2 rounded-full border border-white/[0.18] px-4 text-[14px] font-bold hover:bg-white/[0.06]"
+          >
+            <ImageIcon className="size-4" />
+            Imagine
+          </Link>
           <dl className="grid grid-cols-[1fr_auto] gap-y-1.5 text-[13.5px]">
             <dt className="text-[#71767b]">Runs on</dt>
             <dd className="text-right font-mono text-[13px]">your X account</dd>

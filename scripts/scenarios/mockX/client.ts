@@ -48,6 +48,19 @@ article, .user, [data-testid="trend"], [data-testid="listCell"] { display: block
 .dialog { position: fixed; inset: 10% 20%; background: #000; border: 1px solid #333; border-radius: 16px; padding: 16px; overflow: auto; }
 .dialog.route { inset: 5% 10%; }
 .backdrop { position: fixed; inset: 0; background: #5b708366; }
+.imagine-scroller { position: relative; overflow: hidden; width: 100%; }
+.imagine-track { display: flex; }
+.imagine-item { flex: 0 0 100%; height: 280px; position: relative; display: grid; place-items: center; }
+.imagine-item img { width: 100%; height: 100%; object-fit: contain; }
+.imagine-grid { position: absolute; inset: 0; background: #16181c; }
+.imagine-pill { position: relative; padding: 8px 12px; border-radius: 999px; font-weight: 700; }
+.imagine-scroller [aria-label="Previous"], .imagine-scroller [aria-label="Next"] { position: absolute; top: 50%; }
+.imagine-scroller [aria-label="Previous"] { left: 8px; }
+.imagine-scroller [aria-label="Next"] { right: 8px; }
+.imagine-thumbs { display: flex; gap: 6px; padding: 8px 0; }
+.imagine-thumb { width: 40px; height: 40px; border-radius: 8px; background-size: cover; }
+.imagine-actions, .imagine-box { display: flex; gap: 8px; justify-content: flex-end; padding: 4px 0; }
+.imagine-box textarea { flex: 1; }
 [data-testid="toast"] { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #1d9bf0; color: #fff; padding: 12px 16px; border-radius: 6px; display: flex; gap: 12px; }
 `;
 
@@ -80,10 +93,15 @@ const SCRIPT = String.raw`
   const pageTab = (path) => {
     const kind = inPage(path);
     if (kind === "inspiration") return localStorage.getItem("mockx:tab:inspiration") || "Likes:Daily";
-    if (kind === "analytics") return localStorage.getItem("mockx:tab:analytics:" + path.split("?")[0]) || "7D";
+    if (kind === "analytics") {
+      const p = path.split("?")[0];
+      return (localStorage.getItem("mockx:tab:analytics:" + p) || "7D") + ":" + (localStorage.getItem("mockx:metric:" + p) || "Likes") + ":" + (localStorage.getItem("mockx:window:" + p) || "OneDay");
+    }
     if (kind?.startsWith("community:")) return localStorage.getItem("mockx:tab:" + kind) || "";
     if (kind === "radar") return radarTab;
-    return kind === null ? "" : localStorage.getItem("mockx:tab:" + kind) || (kind === "home" ? "forYou" : kind === "game" ? "Top" : "Likes");
+    const tab = kind === null ? "" : localStorage.getItem("mockx:tab:" + kind) || (kind === "home" ? "forYou" : kind === "game" ? "Top" : "Likes");
+    // Home's Following carries its sort, so each sort is its own page and fetch.
+    return kind === "home" && tab === "following" && localStorage.getItem("mockx:sort:following") === "popular" ? "following:popular" : tab;
   };
   const cacheKey = (path) => (inPage(path) === null ? path : path + "|" + pageTab(path));
   const json = (r) => r.json();
@@ -112,10 +130,10 @@ const SCRIPT = String.raw`
     return div;
   };
 
-  // X's Chat, in its shadow root (its events stay inside it): the passcode screen opens the chats
-  // once four digits are typed, search lists X's matches in place, and X's links open in X's router.
+  // X's Chat, in its shadow root (its events stay inside it): its passcode screens, search listing
+  // X's matches in place, and X's links opening in X's router.
   function chatRoot(root) {
-    const pins = () => [...root.querySelectorAll('[data-testid="pin-code-input-container"] input')];
+    chatPasscode(root);
     // X draws its results in place of the inbox list while a query is typed, and the list again after.
     const list = root.querySelector('[data-testid="dm-conversation-scroller"]');
     const options = root.querySelector("template[data-mock-search]");
@@ -130,11 +148,6 @@ const SCRIPT = String.raw`
     root.addEventListener("input", (event) => {
       const field = event.target;
       if (!(field instanceof HTMLInputElement)) return;
-      if (pins().includes(field)) {
-        if (pins().every((p) => /^\d$/.test(p.value)))
-          void post("/__mock/chat-unlock", {}).then(() => { log("chat:passcode"); cache.clear(); void show(); });
-        return;
-      }
       if (field.dataset.testid === "dm-search-input") search(field.value.trim().toLowerCase());
     });
     root.addEventListener("click", (event) => {
@@ -145,7 +158,7 @@ const SCRIPT = String.raw`
         if (input) input.value = "";
         return search("");
       }
-      const a = el?.closest("a[href]");
+      const a = el?.closest("a[href]:not([data-mock-info])");
       if (a) {
         event.preventDefault();
         log("chat:" + a.getAttribute("href"));
@@ -153,6 +166,94 @@ const SCRIPT = String.raw`
       }
     });
     chatControls(root);
+  }
+
+  // X's passcode screens (the embed's share-sheet-dialog), drawn as X's page draws them: on a new
+  // account its welcome, then Create Passcode and Confirm Passcode showing each digit; on one that
+  // has a passcode, Enter Passcode with a dot per digit. X's field takes a digit per input, and
+  // Backspace takes one back. Mock X's passcode is 2468; only "created" or "entered" is sent.
+  function chatPasscode(root) {
+    const box = root.querySelector("[data-mock-pin]");
+    if (!box) return;
+    let step = box.dataset.mockPin === "new" ? "welcome" : "enter";
+    let pin = "";
+    let first = "";
+    let error = "";
+    const titles = { enter: "Enter Passcode", create: "Create Passcode", confirm: "Confirm Passcode" };
+    const lines = {
+      enter: "Your passcode is required to recover your encryption keys so we can decrypt your previous messages.",
+      create: "A personal key that secures your messages.",
+      confirm: "",
+    };
+    const notes = [
+      ["icon-dms-lock", "End-to-End Encryption", "Messages are end-to-end encrypted across all your devices."],
+      ["icon-dms-shield", "State-of-the-Art Privacy", "There’s no way for anyone, including X, to read your messages."],
+      ["icon-passcode", "Set Passcode", "In order to secure your messages, you’ll need to set up a passcode."],
+    ];
+    const svg = (name) => '<svg data-icon="' + name + '"></svg>';
+    const undock = '<div class="absolute top-4 right-4 z-10"><button type="button" aria-label="Open in a new window"></button></div>';
+    const draw = () => {
+      if (step === "welcome") {
+        box.innerHTML = '<div class="flex flex-col relative w-full">' + undock + '<div class="w-full"><div class="z-10 mx-auto flex h-full max-w-sm grow flex-col items-center justify-center gap-8 px-4"><span data-testid="pin-onboarding-title">Welcome to the new X Chat</span><div class="flex flex-col gap-6">' +
+          notes.map(([icon, title, line]) => '<div class="flex flex-row items-center justify-end gap-4"><div class="h-8 w-8">' + svg(icon) + '</div><div class="flex flex-col items-start justify-center gap-1"><span>' + title + "</span><span>" + line + "</span></div></div>").join("") +
+          '</div><button type="button" data-testid="pin-onboarding-setup-now">Create Passcode</button></div></div></div>';
+        return;
+      }
+      const shown = step !== "enter";
+      const digit = (i) => '<div class="relative"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Digit ' + (i + 1) + ' of 4" data-mock-digit="' + i + '"><div class="absolute inset-0 z-0 flex items-center justify-center">' +
+        (shown ? "<span>" + (pin[i] ?? "") + "</span>" : '<div class="flex w-full items-center justify-center">' + (pin[i] ? '<div class="bg-fg-alpha-100 rounded-full"></div>' : "") + "</div>") + "</div></div>";
+      box.innerHTML = '<div class="flex flex-col w-full relative">' + undock + '<div class="mx-auto flex max-w-md grow flex-col items-center justify-center gap-6 text-center">' + svg("icon-passcode") +
+        '<div class="flex flex-col items-center justify-center gap-3"><span data-testid="pin-title">' + titles[step] + "</span>" + (lines[step] ? "<span>" + lines[step] + "</span>" : "") + "</div>" +
+        '<div class="flex flex-col items-center gap-3"><div class="mt-6 flex flex-col items-center"><div class="flex gap-6" role="group" aria-label="Passcode" data-testid="pin-code-input-container">' + [0, 1, 2, 3].map(digit).join("") + "</div></div>" +
+        (error ? '<span role="alert" data-testid="pin-error">' + error + "</span>" : "") + "</div>" +
+        (step === "enter" ? '<div class="mt-6"><button type="button" data-testid="pin-forgot-pin">Forgot passcode</button></div>' : "") + "</div></div>";
+    };
+    const unlock = (created) =>
+      void post("/__mock/chat-unlock", { created }).then(() => { log("chat:passcode"); cache.clear(); void show(); });
+    const typed = () => {
+      if (pin.length < 4) return draw();
+      if (step === "enter") {
+        if (pin === "2468") return unlock(false);
+        error = "The passcode you entered was incorrect";
+      } else if (step === "create") {
+        first = pin;
+        step = "confirm";
+        error = "";
+      } else if (pin === first) return unlock(true);
+      else {
+        error = "The passcode codes did not match. Please start over.";
+        step = "create";
+      }
+      pin = "";
+      draw();
+    };
+    box.addEventListener("input", (event) => {
+      const field = event.target;
+      if (!(field instanceof HTMLInputElement) || field.dataset.mockDigit === undefined) return;
+      const i = Number(field.dataset.mockDigit);
+      const value = field.value;
+      field.value = "";
+      if (!/^\d$/.test(value)) return;
+      pin = (pin.slice(0, i) + value + pin.slice(i + 1)).slice(0, 4);
+      typed();
+    });
+    box.addEventListener("keydown", (event) => {
+      const field = event.target;
+      if (event.key !== "Backspace" || !(field instanceof HTMLInputElement) || field.dataset.mockDigit === undefined) return;
+      const i = Number(field.dataset.mockDigit);
+      pin = pin[i] === undefined ? pin.slice(0, i - 1) + pin.slice(i) : pin.slice(0, i) + pin.slice(i + 1);
+      draw();
+    });
+    box.addEventListener("click", (event) => {
+      const button = event.target instanceof Element ? event.target.closest("button[data-testid]") : null;
+      if (!button) return;
+      log("chat:" + button.dataset.testid);
+      if (button.dataset.testid === "pin-onboarding-setup-now") {
+        step = "create";
+        draw();
+      }
+    });
+    draw();
   }
 
   // X's controls in a conversation (pin-page-rweb): a message's hover bar once the pointer is over
@@ -229,6 +330,36 @@ const SCRIPT = String.raw`
     });
     root.addEventListener("input", (event) => {
       if (field && event.target === field) swapSend();
+      // X's Nickname turns its Save on once the field holds a nickname other than the one kept.
+      const nickname = event.target instanceof HTMLInputElement ? event.target.dataset.mockNickname : undefined;
+      const save = root.querySelector('[data-mock-info="save"]');
+      if (nickname !== undefined && save) save.disabled = event.target.value.trim() === "" || event.target.value === nickname;
+    });
+    // X's conversation info: its pages switch in place (X keeps the page in its route's state), its
+    // More shows X's list of the rest, and what a row or X's confirm changes goes to mock X.
+    root.addEventListener("click", (event) => {
+      const el = event.target instanceof Element ? event.target.closest("[data-mock-info]") : null;
+      if (!el) return;
+      event.preventDefault();
+      const [kind, arg] = el.dataset.mockInfo.split(/:(.*)/);
+      log("chat:info:" + el.dataset.mockInfo);
+      const redraw = (body) => void write(body).then(show);
+      const page = root.querySelector("[data-mock-info-dialog] [data-mock-info=\"back\"]")?.closest(".h-16") ? "sub" : "info";
+      if (kind === "back")
+        return page === "sub" ? redraw({ kind: "info-page", page: "info" }) : go(location.pathname.replace(/\/info$/, ""), false);
+      if (kind === "page") return redraw({ kind: "info-page", page: arg });
+      if (kind === "more") {
+        const open = root.querySelector("[data-mock-list]");
+        el.setAttribute("aria-expanded", String(!open));
+        if (open) return open.remove();
+        return root.append(root.querySelector("template[data-mock-info-list]").content.firstElementChild.cloneNode(true));
+      }
+      if (kind === "confirm") return redraw({ kind: "confirm", open: true });
+      if (kind === "cancel") return redraw({ kind: "confirm", open: false });
+      if (kind === "ttl") return redraw({ kind: "ttl", text: arg });
+      if (kind === "save") return redraw({ kind: "nickname", text: root.querySelector("[data-mock-nickname]").value });
+      if (kind === "remove-nickname") return redraw({ kind: "nickname", text: "" });
+      if (kind === "verify" || kind === "block" || kind === "mute") return redraw({ kind });
     });
     root.addEventListener("click", (event) => {
       const button = event.target instanceof Element ? event.target.closest('button, [role="menuitem"]') : null;
@@ -294,7 +425,7 @@ const SCRIPT = String.raw`
         return dialog("Delete conversation?", "Are you sure you want to delete this conversation? This action cannot be undone.", [["Cancel"], ["Delete", () => void write({ kind: "decline" }).then(() => go("/i/chat/requests", true))]]);
       if (testid === "dm-conversation-more-button") {
         log("chat:info");
-        go(location.pathname + "/info", false);
+        void write({ kind: "info-page", page: "info" }).then(() => go(location.pathname + "/info", false));
       }
     });
   }
@@ -330,9 +461,11 @@ const SCRIPT = String.raw`
     // X's composer opens anew each time, for the post its route's state names when it edits one.
     if (path.startsWith("/compose/post")) cache.delete(key);
     const editing = path === "/compose/post" ? history.state?.state?.previousTweetId : undefined;
+    // X's Imagine draws what it holds now, for the source its route state names.
+    if (path === "/i/imagine") cache.delete(key);
     let entry = cache.get(key);
     if (!entry) {
-      const view = await load(editing ? path + "?edit=" + editing : path);
+      const view = await load(editing ? path + "?edit=" + editing : path === "/i/imagine" ? imaginePath() : path);
       if (mine !== token) return;
       // X's Redirect: the path it sends this one to replaces it.
       if (view.redirect) {
@@ -352,6 +485,8 @@ const SCRIPT = String.raw`
     }
     column.append(entry.el);
     shown = entry;
+    const sentinel = entry.el.querySelector("[data-x-sentinel]");
+    if (sentinel) sentinels.observe(sentinel);
     document.title = entry.title;
     scrollTo(0, entry.scroll);
     drawTrends();
@@ -373,7 +508,8 @@ const SCRIPT = String.raw`
   function more() {
     const entry = shown;
     if (loadingMore) return loadingMore;
-    if (!entry || !entry.next) return Promise.resolve();
+    // A list in a box of its own pages by its sentinel, never by the page's scroll.
+    if (!entry || !entry.next || entry.el.querySelector("[data-x-sentinel]")) return Promise.resolve();
     if (innerHeight + scrollY < document.documentElement.scrollHeight - 300) return Promise.resolve();
     loadingMore = (async () => {
       const view = await load(entry.path, entry.next);
@@ -383,6 +519,19 @@ const SCRIPT = String.raw`
     return loadingMore;
   }
   addEventListener("scroll", () => { drawTrends(); void more(); }, { passive: true });
+  // X's Space analytics list scrolls in its own box and asks for its next page as the row under
+  // it comes into view, as X's IntersectionObserver does; its last page takes that row away.
+  const sentinels = new IntersectionObserver((seen) => {
+    const sentinel = seen.at(-1);
+    const entry = shown;
+    if (!sentinel?.isIntersecting || !entry?.el.contains(sentinel.target) || !entry.next || loadingMore) return;
+    loadingMore = (async () => {
+      const view = await load(entry.path, entry.next);
+      entry.el.querySelector("[data-list]")?.append(...fragment(view.html).childNodes);
+      entry.next = view.next;
+      if (!entry.next) sentinel.target.remove();
+    })().finally(() => { loadingMore = null; });
+  }, { rootMargin: "100px" });
   // X's list checks its end again as its cells resize: parked at its end, it fetches by itself. A
   // test resizes cells through this, once any page in flight has landed, and X then checks.
   window.__mockCellsResized = async (resize) => {
@@ -424,6 +573,74 @@ const SCRIPT = String.raw`
     void searchGifs(shown, field.value);
   });
   addEventListener("popstate", () => void show());
+
+  // X's search dropdown under its box (Search and Explore): focused and empty, X's recent searches,
+  // which X keeps on the device; with text, after X's 250 ms debounce, its typeahead call. Rows are
+  // options of a listbox the box controls: a search, a person (face, name, @handle), and "Go to
+  // @<text>" last. X draws it in its layers and drops it when the box loses focus.
+  const SEARCH_BOX = '[data-testid="SearchBox_Search_Input"]';
+  let typeaheadRun = 0;
+  // X keeps the box's focus in its own state, from the box's focus events.
+  let focusedBox = null;
+  const option = (...lines) => {
+    const row = document.createElement("div");
+    row.setAttribute("role", "option");
+    row.dataset.testid = "typeaheadResult";
+    for (const line of lines) {
+      const div = document.createElement("div");
+      if (line instanceof Node) div.append(line);
+      else div.textContent = line;
+      row.append(div);
+    }
+    return row;
+  };
+  const personRow = (u) => {
+    const face = document.createElement("img");
+    face.className = "avatar";
+    face.src = u.profile_image_url_https;
+    return option(face, u.name, "@" + u.screen_name);
+  };
+  async function drawTypeahead(box) {
+    const run = ++typeaheadRun;
+    const q = box.value.trim();
+    let rows;
+    if (q === "") {
+      const recent = await fetch("/__mock/recent-searches").then(json);
+      rows = [...recent.queries.map((text) => option(text)), ...recent.users.map(personRow)];
+    } else {
+      await new Promise((r) => setTimeout(r, 250));
+      if (run !== typeaheadRun) return;
+      const params = new URLSearchParams({ include_ext_is_blue_verified: "1", q, src: "search_box", result_type: "events,users,topics" });
+      const found = await fetch("/i/api/1.1/search/typeahead.json?" + params).then(json);
+      rows = [...found.topics.map((t) => option(t.topic)), ...found.users.map(personRow), ...(/^\w{1,15}$/.test(q) ? [option("Go to @" + q)] : [])];
+    }
+    if (run !== typeaheadRun || focusedBox !== box) return;
+    let list = document.getElementById("typeaheadDropdown-1");
+    if (!list) {
+      list = document.createElement("div");
+      list.id = "typeaheadDropdown-1";
+      list.setAttribute("role", "listbox");
+      layers.append(list);
+    }
+    box.setAttribute("aria-controls", list.id);
+    box.setAttribute("aria-expanded", "true");
+    list.replaceChildren(...rows);
+  }
+  document.addEventListener("focusin", (event) => {
+    if (!(event.target instanceof HTMLInputElement) || !event.target.matches(SEARCH_BOX)) return;
+    focusedBox = event.target;
+    void drawTypeahead(event.target);
+  });
+  document.addEventListener("input", (event) => {
+    if (event.target instanceof HTMLInputElement && event.target.matches(SEARCH_BOX)) void drawTypeahead(event.target);
+  });
+  document.addEventListener("focusout", (event) => {
+    if (!(event.target instanceof HTMLInputElement) || !event.target.matches(SEARCH_BOX)) return;
+    typeaheadRun++;
+    focusedBox = null;
+    event.target.setAttribute("aria-expanded", "false");
+    document.getElementById("typeaheadDropdown-1")?.remove();
+  });
 
   // X's router keeps a route's state beside its key, as its history library does.
   const go = (path, replace, state) => {
@@ -548,6 +765,10 @@ const SCRIPT = String.raw`
     if (step.dialog) dialog(step.dialog);
     if (step.go) go(step.go, false, step.state);
     if (step.replace) go(step.replace, true);
+    if (step.followingSort !== undefined) {
+      localStorage.setItem("mockx:sort:following", step.followingSort);
+      void show();
+    }
   }
 
   /** X's dropdown under the trigger: a mask beside the menu closes it, as on x.com. */
@@ -623,6 +844,16 @@ const SCRIPT = String.raw`
     // Menus and dialogs handle their own clicks; the path is taken at dispatch, so a close button
     // that removed its layer still counts as inside it.
     if (!target || event.composedPath().includes(layers)) return;
+    // X's buttons under a thread's replies: the cell goes, X's page of replies and its next button come.
+    const showReplies = target.closest("[data-mock-show-replies]");
+    if (showReplies) {
+      const entry = shown;
+      const cursor = showReplies.dataset.mockShowReplies;
+      log("show-replies", cursor);
+      showReplies.closest('[data-testid="cellInnerDiv"]').remove();
+      void load(entry.path, cursor).then((view) => entry.el.querySelector("[data-list]")?.append(...fragment(view.html).childNodes));
+      return;
+    }
     const el = target.closest("[data-testid], [data-menu], [data-home-tab], [data-vote], [data-bell], [data-subscribe], [data-community-join], [data-community-pin], [data-href], a[href], [data-toggle-translation]");
     if (!el) return;
     const testid = el.dataset.testid ?? "";
@@ -744,8 +975,18 @@ const SCRIPT = String.raw`
       }
       // Past 280 (Premium's longer posts) X sends a long post too.
       const op = tags.length > 0 || [...text].length > 280 ? "CreateNoteTweet" : "CreateTweet";
+      // Attached files go by their upload's media id. Each description goes first, through X's
+      // media/metadata/create, as X's composer sends it: synchronous, so X has it before the create.
+      const tiles = [...document.querySelectorAll('[role="dialog"] [data-testid="attachments"] [data-media]')];
+      for (const t of tiles.filter((t) => (t.dataset.alt ?? "") !== "")) {
+        const meta = new XMLHttpRequest();
+        meta.open("POST", "/i/api/1.1/media/metadata/create.json", false);
+        meta.setRequestHeader("content-type", "application/json");
+        meta.send(JSON.stringify({ media_id: t.dataset.media, alt_text: { text: t.dataset.alt } }));
+      }
+      const media = tiles.length === 0 ? {} : { media: { media_entities: tiles.map((t) => ({ media_id: t.dataset.media, tagged_users: [] })), possibly_sensitive: false } };
       // A Community audience rides the post as X's composer sends it, with its share toggle.
-      const to = audience === null ? {} : {
+      const to = audience === null ? media : { ...media,
         conversation_control: { mode: "Community" },
         semantic_annotation_ids: [{ entity_id: audience.id, group_id: "8", domain_id: "31" }],
         broadcast: document.querySelector("[data-share] input")?.checked === true,
@@ -753,7 +994,10 @@ const SCRIPT = String.raw`
       audience = null;
       // An edit is X's create naming the version it replaces.
       const edit = el.dataset.edit ? { edit_options: { previous_tweet_id: el.dataset.edit } } : {};
-      const variables = { tweet_text: text, ...to, ...edit, ...(tags.length > 0 ? { richtext_options: { richtext_tags: tags } } : {}) };
+      // A reply names its post, as X's composer opened on ?in_reply_to= sends it.
+      const replyId = new URLSearchParams(location.search).get("in_reply_to");
+      const reply = replyId === null ? {} : { reply: { in_reply_to_tweet_id: replyId, exclude_reply_user_ids: [] } };
+      const variables = { tweet_text: text, ...to, ...edit, ...reply, ...(tags.length > 0 ? { richtext_options: { richtext_tags: tags } } : {}) };
       if (text.trim() !== "") void post("/i/api/graphql/" + window.__mockHash[op] + "/" + op, { variables }).then(() => history.back());
       return;
     }
@@ -865,6 +1109,46 @@ const SCRIPT = String.raw`
     if (el === null) return;
     log("range:" + el.dataset.range);
     localStorage.setItem("mockx:tab:analytics:" + location.pathname, el.dataset.range);
+    void show();
+  });
+  // X's audience metric dropdown: its trigger opens the options in a popup, and an option picks
+  // the metric, which X asks its Active times for unless its store already holds them.
+  document.addEventListener("click", (event) => {
+    const el = event.target instanceof Element ? event.target : null;
+    const select = el?.closest("[data-metric-select]");
+    if (select) {
+      const options = select.parentElement?.querySelector("template[data-metric-options]");
+      if (!options) return;
+      const box = document.createElement("div");
+      box.setAttribute("role", "listbox");
+      box.append(options.content.cloneNode(true));
+      return void layers.replaceChildren(box);
+    }
+    const option = el?.closest("[data-metric]");
+    if (!option) return;
+    log("metric:" + option.dataset.metric);
+    localStorage.setItem("mockx:metric:" + location.pathname, option.dataset.metric);
+    layers.replaceChildren();
+    void show();
+  });
+  // X's Active followers window dropdown (a Base UI Menu): its trigger opens the radio items, and
+  // one picks the window, which X's tile asks for.
+  document.addEventListener("click", (event) => {
+    const el = event.target instanceof Element ? event.target : null;
+    const select = el?.closest("[data-window-select]");
+    if (select) {
+      const options = select.parentElement?.querySelector("template[data-window-options]");
+      if (!options) return;
+      const box = document.createElement("div");
+      box.setAttribute("role", "menu");
+      box.append(options.content.cloneNode(true));
+      return void layers.replaceChildren(box);
+    }
+    const option = el?.closest("[data-window]");
+    if (!option) return;
+    log("window:" + option.dataset.window);
+    localStorage.setItem("mockx:window:" + location.pathname, option.dataset.window);
+    layers.replaceChildren();
     void show();
   });
   // X's bookmark folder dialogs on their own routes (Create, Edit, Add to Folder): each button
@@ -1054,6 +1338,54 @@ const SCRIPT = String.raw`
         ],
       });
   }, true);
+  // X's Imagine (bundle.Imagine): Edit profile's Edit with Imagine opens it with the user's photo
+  // and a way back in X's route state; Enter in its box makes two pictures (shown as Preparing...
+  // until mock X finishes them), Previous and Next move between them, and X's button hands the
+  // shown one to Edit profile (Update Profile, then back) or X's composer (Compose post).
+  const imaginePath = () => "/i/imagine" + (history.state?.state?.source ? "?source=" + history.state.state.source : "");
+  async function imagineWrite(body) {
+    const answer = await post("/__mock/imagine", body);
+    const entry = shown;
+    if (!entry || location.pathname !== "/i/imagine") return answer;
+    const view = await load(imaginePath());
+    entry.el.replaceChildren(...fragment(view.html).childNodes);
+    return answer;
+  }
+  const imagineGenerate = (box) => {
+    if (box.value.trim() === "") return;
+    log("imagine:generate");
+    void imagineWrite({ kind: "generate", prompt: box.value }).then(() => setTimeout(() => void imagineWrite({ kind: "finish" }), 600));
+  };
+  document.addEventListener("keydown", (event) => {
+    const box = event.target;
+    if (!(box instanceof HTMLTextAreaElement) || !box.closest("[data-mock-imagine-page]") || event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    imagineGenerate(box);
+  }, true);
+  document.addEventListener("click", (event) => {
+    const el = event.target instanceof Element ? event.target.closest("[data-mock-imagine]") : null;
+    if (!el || el.disabled || el.getAttribute("aria-disabled") === "true") return;
+    event.stopPropagation();
+    const kind = el.dataset.mockImagine;
+    if (kind === "edit") {
+      log("imagine:edit");
+      return void post("/__mock/imagine", { kind: "open", photo: el.dataset.photo }).then(() =>
+        go("/i/imagine", false, { callbackId: "grok-imagine-1", initialImageUrl: el.dataset.photo, source: "profile" }));
+    }
+    if (kind === "submit") return imagineGenerate(el.closest("[data-mock-imagine-page]").querySelector("textarea"));
+    if (kind === "download") return void log("imagine:download");
+    if (kind === "previous" || kind === "next") return void imagineWrite({ kind });
+    if (kind !== "hand") return;
+    const source = history.state?.state?.source ?? null;
+    log("imagine:" + el.textContent.trim());
+    void post("/__mock/imagine", { kind: "hand", source }).then((r) => {
+      if (!r.ok) return;
+      // Edit profile draws anew with the picture X handed it.
+      cache.clear();
+      if (source === "profile") history.back();
+      else go("/compose/post", true);
+    });
+  }, true);
   // X's Edit profile: a picture picked waits for Save, which sends it by its upload's media id
   // beside the text fields' call, and X goes back once that one answers, as bundle.SettingsProfile.
   document.addEventListener("click", (event) => {
@@ -1064,7 +1396,9 @@ const SCRIPT = String.raw`
     if (el.dataset.pick) return void (box.dataset[el.dataset.pick] = el.dataset.pick === "avatar" ? "1950000000000000001" : "1950000000000000002");
     log("Profile_Save_Button");
     const value = (name) => box.querySelector('[name="' + name + '"]').value;
-    if (box.dataset.avatar) void post("/i/api/1.1/account/update_profile_image.json", { media_id: box.dataset.avatar, return_user: true });
+    // A picture Imagine handed Edit profile counts as picked.
+    const avatar = box.dataset.avatar ?? box.querySelector("[data-imagine-picked]")?.dataset.imaginePicked;
+    if (avatar) void post("/i/api/1.1/account/update_profile_image.json", { media_id: avatar, return_user: true }).then(() => post("/__mock/imagine", { kind: "saved" }));
     if (box.dataset.banner) void post("/i/api/1.1/account/update_profile_banner.json", { media_id: box.dataset.banner, return_user: true });
     void post("/i/api/1.1/account/update_profile.json", { name: value("displayName"), description: value("description"), location: value("location"), url: value("url") }).then(() => history.back());
   });
@@ -1132,15 +1466,30 @@ const SCRIPT = String.raw`
   // close the page; X's dock then sits beside X's main column across X's routes, until Leave, End
   // or the page unloads. Its controls carry X's labels (it has no test ids).
   const space = (body) => post("/__mock/space", body);
+  // X's Guests view (Manage Space) is its page's own state: it stays open as X redraws the dock.
+  function showGuests(dock) {
+    const view = dock.querySelector("template[data-guests]");
+    if (!view) return;
+    dock.dataset.guests = "";
+    dock.replaceChildren(...view.content.cloneNode(true).childNodes);
+  }
   async function drawDock() {
     const view = await fetch("/__mock/space-dock").then(json);
-    document.querySelector("[data-mock-dock]")?.remove();
-    if (view.html) document.getElementById("react-root").append(fragment(view.html).firstElementChild);
+    const old = document.querySelector("[data-mock-dock]");
+    const guests = old?.dataset.guests !== undefined;
+    old?.remove();
+    if (view.html) {
+      const dock = fragment(view.html).firstElementChild;
+      document.getElementById("react-root").append(dock);
+      if (guests) showGuests(dock);
+    }
     await Promise.all(view.graphql.map(graphql));
     // X's player pages its recording's captions in from X's recording chat while they are on.
     if (view.replayChat) await fetch(view.replayChat).then((r) => r.text()).catch(() => {});
   }
   addEventListener("beforeunload", () => navigator.sendBeacon("/__mock/space", JSON.stringify({ kind: "unload" })));
+  // X's dock follows its roster live; the mock redraws it when a scenario changed it.
+  window.__mockDrawDock = drawDock;
   // X's Space cards on the page shown poll their Spaces, as X's do.
   setInterval(() => {
     const ids = [...new Set([...(shown?.el.querySelectorAll("[data-space-card]") ?? [])].map((a) => a.dataset.spaceCard))];
@@ -1177,7 +1526,7 @@ const SCRIPT = String.raw`
     return el;
   };
   document.addEventListener("click", (event) => {
-    const el = event.target instanceof Element ? event.target.closest("[data-space-listen], [data-space-play], [data-space-start-now], [data-space-close], [data-space-word], [data-space-request], [data-space-mic], [data-space-more], [data-space-react], [data-space-share], [data-space-toggle], [data-space-skip], [data-space-seek], [data-space-speed], [data-space-captions]") : null;
+    const el = event.target instanceof Element ? event.target.closest("[data-space-listen], [data-space-play], [data-space-start-now], [data-space-close], [data-space-word], [data-space-request], [data-space-mic], [data-space-more], [data-space-react], [data-space-share], [data-space-toggle], [data-space-skip], [data-space-seek], [data-space-speed], [data-space-captions], [data-space-remind], [data-space-manage], [data-space-back], [data-space-guest], [data-space-answer]") : null;
     if (!el) return;
     event.stopPropagation();
     const dock = document.querySelector("[data-mock-dock]");
@@ -1201,6 +1550,32 @@ const SCRIPT = String.raw`
       return void space({ kind: "start", title }).then(drawDock).then(() => history.back());
     }
     if (el.dataset.spaceClose !== undefined) return void history.back();
+    // X flips its reminder button as it asks, as its store does.
+    if (el.dataset.spaceRemind !== undefined) {
+      const on = el.getAttribute("aria-pressed") !== "true";
+      log("space:" + el.textContent, el.dataset.spaceRemind);
+      return void space({ kind: on ? "remind" : "unremind", id: el.dataset.spaceRemind }).then(({ ok }) => {
+        if (!ok) return;
+        el.setAttribute("aria-pressed", String(on));
+        el.textContent = on ? "Reminder set" : "Set reminder";
+      });
+    }
+    if (el.dataset.spaceManage !== undefined) return void (log("space:Manage Space", id), showGuests(dock));
+    if (el.dataset.spaceBack !== undefined) {
+      delete dock.dataset.guests;
+      return void drawDock();
+    }
+    if (el.dataset.spaceAnswer !== undefined) {
+      log("space:" + el.dataset.spaceAnswer, el.dataset.handle);
+      return void space({ kind: "answer", id, answer: el.dataset.spaceAnswer, handle: el.dataset.handle }).then(drawDock);
+    }
+    if (el.dataset.spaceGuest !== undefined) {
+      const handle = el.dataset.spaceGuest;
+      return void spaceLayer("menu", el.dataset.rows.split("|").map((row) => {
+        if (row === "Invited to speak") return Object.assign(item("menuitem", "", row, () => {}), { ariaDisabled: "true" });
+        return item("menuitem", "", row, () => (log("space:" + row, handle), space({ kind: "guest", id, row, handle }).then(drawDock)));
+      }));
+    }
     if (el.dataset.spaceWord !== undefined) {
       log("space:" + el.textContent);
       if (el.textContent === "Leave" || el.textContent === "Close") return void space({ kind: "leave", id }).then(drawDock);
@@ -1388,6 +1763,68 @@ const SCRIPT = String.raw`
     if (kind === "delete-confirm") return void grokWrite({ kind: "delete", conversation: id });
     if (kind === "cancel") return void grokRedraw();
   }, true);
+  // X's older Grok client (bundle.Grok): Focus Mode is X's view alone; the model menu and its
+  // "Models" submenu, Private, and the History drawer's More, Rename (saved when its field loses
+  // focus) and Delete (at once) write to mock X, and the page draws anew, its open drawer too.
+  const legacyTemplate = (name) => shown.el.querySelector("template[data-mock-legacy-" + name + "]").content.firstElementChild.cloneNode(true);
+  const legacyMenus = () => { for (const m of layers.querySelectorAll("[data-mock-legacy-menu]")) m.remove(); };
+  async function legacyWrite(body) {
+    await post("/__mock/grok", body);
+    const entry = shown;
+    if (!entry || location.pathname !== "/i/grok") return;
+    cache.clear();
+    const view = await load(here());
+    entry.el.replaceChildren(...fragment(view.html).childNodes);
+    const drawer = layers.querySelector("[data-mock-legacy-drawer]");
+    drawer?.replaceWith(legacyTemplate("history"));
+  }
+  document.addEventListener("click", (event) => {
+    const el = event.target instanceof Element ? event.target.closest("[data-mock-legacy], [data-mock-legacy-model], [data-mock-legacy-menu] a[href], [data-mock-legacy-drawer] a[href]") : null;
+    if (!el) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const kind = el.dataset.mockLegacy;
+    if (kind === "focus") return void el.setAttribute("aria-label", el.getAttribute("aria-label") === "Focus Mode" ? "Exit Focus Mode" : "Focus Mode");
+    if (kind === "models") {
+      if (layers.querySelector("[data-mock-legacy-menu]")) return legacyMenus();
+      return void layers.append(legacyTemplate("models"));
+    }
+    if (kind === "models-more") return void layers.append(legacyTemplate("more"));
+    if (el.dataset.mockLegacyModel) {
+      legacyMenus();
+      log("grok:model");
+      return void legacyWrite({ kind: "model", title: el.dataset.mockLegacyModel });
+    }
+    if (kind === "private") return void legacyWrite({ kind: "private" });
+    if (kind === "history") {
+      if (!layers.querySelector("[data-mock-legacy-drawer]")) layers.append(legacyTemplate("history"));
+      return;
+    }
+    if (kind === "close") return void layers.querySelector("[data-mock-legacy-drawer]")?.remove();
+    if (kind === "row-more") {
+      legacyMenus();
+      const menu = legacyTemplate("row");
+      menu.dataset.for = el.closest("[data-mock-legacy-slot]").dataset.mockLegacySlot;
+      return void layers.append(menu);
+    }
+    if (kind === "rename" || kind === "delete") {
+      const id = el.closest("[data-mock-legacy-menu]").dataset.for;
+      legacyMenus();
+      if (kind === "delete") return void legacyWrite({ kind: "delete", conversation: id });
+      const slot = layers.querySelector('[data-mock-legacy-slot="' + CSS.escape(id) + '"]');
+      const field = document.createElement("textarea");
+      field.value = slot.querySelector("a span").textContent;
+      slot.replaceChildren(field);
+      field.focus();
+      field.addEventListener("blur", () => void legacyWrite({ kind: "rename", conversation: id, title: field.value }), { once: true });
+      return;
+    }
+    // A model's upsell link, or a chat in the drawer: X's router goes there.
+    legacyMenus();
+    layers.querySelector("[data-mock-legacy-drawer]")?.remove();
+    log("grok:" + el.getAttribute("href"));
+    return go(el.getAttribute("href"), false);
+  }, true);
   // X's Articles: its pen makes a draft and opens X's editor. The editor saves its title, and its
   // content a moment after each change (Publish stays off meanwhile); a cover goes up through X's
   // crop dialog's Apply; Publish opens X's dialog, whose Publish publishes and opens the post.
@@ -1463,6 +1900,50 @@ const SCRIPT = String.raw`
       .map((el) => ({ type: el.tagName === "LI" ? (el.parentElement.tagName === "OL" ? "ordered-list-item" : "unordered-list-item") : BLOCK_TYPES[el.tagName] ?? "unstyled", text: el.textContent }));
     save("ArticleEntityUpdateContent", { article_entity: articleId(), content_state: { blocks, entityMap: [] } });
   }, true);
+  // X's composer: each picked file drawn in its attachments, under its upload's media id, with
+  // its Edit and ✕. Edit opens X's media editor, whose ALT tab holds the Description and Save
+  // (Mobbin's "Adding a description").
+  let mediaIds = 0;
+  document.addEventListener("change", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.dataset.testid !== "fileInput") return;
+    const box = [...document.querySelectorAll('[data-testid="attachments"]')].at(-1);
+    for (const file of input.files) {
+      const id = String(1_900_000_000_000_000_000n + BigInt(++mediaIds));
+      log("media", file.name);
+      const tile = document.createElement("div");
+      tile.dataset.media = id;
+      tile.innerHTML = '<button type="button">Edit</button><button type="button" aria-label="Remove media">✕</button>';
+      box?.append(tile);
+    }
+  });
+  document.addEventListener("click", (event) => {
+    const el = event.target instanceof Element ? event.target.closest("button") : null;
+    const tile = el?.closest("[data-media]");
+    const editor = el?.closest("[data-media-editor]");
+    if (tile && !editor && el.getAttribute("aria-label") === "Remove media") return tile.remove();
+    if (tile && !editor && el.textContent === "Edit") {
+      const sheet = document.createElement("div");
+      sheet.setAttribute("role", "dialog");
+      sheet.dataset.mediaEditor = tile.dataset.media;
+      sheet.style.cssText = "position: fixed; inset: 10% 20%; z-index: 20; background: #000; border: 1px solid #333; padding: 8px";
+      sheet.innerHTML = '<h2>Edit image description</h2><div role="tablist"><button type="button" role="tab">Crop</button><button type="button" role="tab">ALT</button></div><div data-pane></div><button type="button">Save</button>';
+      document.body.append(sheet);
+      return;
+    }
+    if (!editor) return;
+    if (el.getAttribute("role") === "tab" && el.textContent === "ALT") {
+      const pane = editor.querySelector("[data-pane]");
+      pane.innerHTML = '<textarea placeholder="Description" maxlength="1000"></textarea>';
+      pane.firstChild.value = document.querySelector('[data-media="' + editor.dataset.mediaEditor + '"]')?.dataset.alt ?? "";
+    } else if (el.textContent === "Save") {
+      const alt = editor.querySelector("textarea")?.value;
+      const described = document.querySelector('[data-media="' + editor.dataset.mediaEditor + '"]');
+      if (alt !== undefined && described) described.dataset.alt = alt;
+      log("altSave", editor.dataset.mediaEditor);
+      editor.remove();
+    }
+  });
   document.addEventListener("change", (event) => {
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || input.type !== "file" || !input.closest("[data-article-cover]")) return;
@@ -1525,6 +2006,65 @@ const SCRIPT = String.raw`
     const ask = JSON.parse(box.dataset.mockConfirm);
     dialog({ sheet: true, title: ask.title, body: ask.body, buttons: [{ label: ask.yes, testid: "confirmationSheetConfirm" }, { label: "Cancel", testid: "confirmationSheetCancel" }] });
     document.querySelector('[data-testid="confirmationSheetConfirm"]').addEventListener("click", () => save(true));
+  });
+  // X's typing pages (settings.ts): X checks a username as it is typed, a search filters its list
+  // (a typeahead shows none until something is typed), a pick enables the step's button, and a save
+  // goes to mock X, which says where X's page goes next.
+  document.addEventListener("input", (event) => {
+    const el = event.target;
+    const form = el instanceof HTMLInputElement ? el.closest("[data-mock-form]") : null;
+    if (!form) return;
+    if (el.dataset.mockUsername !== undefined) {
+      const name = el.value.trim();
+      const taken = el.dataset.mockTaken.split(",").includes(name.toLowerCase());
+      form.querySelector("[data-mock-error]").hidden = !taken;
+      form.querySelector("[data-mock-submit]").disabled = taken || name === "" || name === el.dataset.mockUsername;
+    }
+    if (el.dataset.mockFilter !== undefined) {
+      const q = el.value.trim().toLowerCase();
+      for (const item of form.querySelectorAll("[data-mock-item]")) {
+        const row = item.closest("label") ?? item;
+        row.hidden = (el.dataset.mockFilter === "typeahead" && q === "") || !row.textContent.toLowerCase().includes(q);
+      }
+    }
+  }, true);
+  document.addEventListener("change", (event) => {
+    const el = event.target;
+    if (!(el instanceof HTMLInputElement) || el.type !== "radio") return;
+    const submit = el.closest("[data-mock-form]")?.querySelector("[data-mock-submit]");
+    if (submit) submit.disabled = false;
+  }, true);
+  document.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const open = target.closest("[data-mock-open]");
+    if (open) {
+      const template = document.querySelector('template[data-mock-dialog="' + open.dataset.mockOpen + '"]');
+      layers.replaceChildren(template.content.cloneNode(true));
+      return;
+    }
+    const to = target.closest("[data-mock-go]");
+    if (to) return go(to.dataset.mockGo, false);
+    const form = target.closest("[data-mock-form]");
+    if (!form) return;
+    if (target.closest('[data-testid="app-bar-close"]')) return closeLayers();
+    const option = target.closest('[role="option"]');
+    if (option) {
+      for (const o of form.querySelectorAll('[role="option"]')) o.setAttribute("aria-selected", String(o === option));
+      form.querySelector("[data-mock-submit]").disabled = false;
+      return;
+    }
+    const button = target.closest("[data-mock-submit]");
+    if (!button || button.disabled) return;
+    const fields = {};
+    for (const f of form.querySelectorAll("input[name]")) if (f.type !== "radio" || f.checked) fields[f.name] = f.value.trim();
+    const picked = form.querySelector('[role="option"][aria-selected="true"]');
+    if (picked) fields.picked = picked.dataset.value;
+    void post("/__mock/account", { name: button.dataset.mockSubmit, fields }).then((r) => {
+      cache.clear();
+      if (r.next) go(r.next, false);
+      else void show();
+    });
   });
 
   void show();
