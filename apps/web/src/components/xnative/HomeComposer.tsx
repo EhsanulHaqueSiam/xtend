@@ -23,7 +23,7 @@ import {
   Image,
   ImagePlay,
   ListChecks,
-  ListPlus,
+  Plus,
   Smile,
   UserCheck,
   X,
@@ -40,6 +40,7 @@ import {
   sessionPostNowAtom,
 } from "../../state/compose";
 import { canFormatAtom, engineAtom, youFollow } from "../../state/engine";
+import { scheduleAtom, unscheduleAtom } from "../../state/plan";
 import { settingsAtom, usePostLimit, useSessionLane } from "../../state/settings";
 import { xGifIdle } from "../../state/x";
 import { failText } from "../compose/AssistPanel";
@@ -52,6 +53,7 @@ import { GifPicker } from "./GifPicker";
 import { Popover } from "../ui/popover";
 import { toastAtom } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { HomeSchedule, sendsOn } from "./HomeSchedule";
 import { mentionAt, mentionMatches } from "./mentions";
 import { Avatar } from "./XPostView";
 
@@ -76,6 +78,7 @@ interface Attached {
 
 interface BoxPost {
   readonly text: string;
+  readonly replies?: ReadonlyArray<string>;
   readonly quoteUrl?: string | null;
   readonly replySettings?: ReplySettings;
   readonly poll?: DraftPoll | null;
@@ -98,6 +101,7 @@ const useBoxDraft = () => {
   const remove = useAtomSet(deleteDraftAtom, { mode: "promiseExit" });
   return async ({
     text,
+    replies = [],
     quoteUrl = null,
     replySettings = "everyone",
     poll = null,
@@ -105,7 +109,14 @@ const useBoxDraft = () => {
     styles = [],
   }: BoxPost) => {
     let draft = await create({
-      blocks: [{ text, ...(styles.length === 0 ? {} : { styles }) }],
+      blocks: [
+        { text, ...(styles.length === 0 ? {} : { styles }) },
+        // The box's reply limit sits with the first post, so later posts keep X's default.
+        ...replies.map((text) => ({
+          text,
+          ...(replySettings === "everyone" ? {} : { replySettings: "everyone" as const }),
+        })),
+      ],
       quoteUrl,
       ...(replySettings === "everyone" ? {} : { replySettings }),
       ...(poll === null ? {} : { poll }),
@@ -129,27 +140,34 @@ const useBoxDraft = () => {
 };
 
 /**
- * One post through the user's own session, free, for their click on Post: its media or GIF, poll
- * and who-can-reply set in X's own composer, and `quoteUrl` under the text, where X makes it a quote.
- * Resolves true once X has it, otherwise says why and resolves false. The service refuses it
- * rather than take the paid API lane when the session cannot post.
+ * Posts through the user's own session, free, for their click on Post, never the paid API lane.
+ * Resolves true once X has it, otherwise says why and resolves false; a thread that fails goes to
+ * `openSavedThread`, since some of its posts may be on X already.
  */
 export const useSessionPost = () => {
   const boxDraft = useBoxDraft();
   const postNow = useAtomSet(sessionPostNowAtom, { mode: "promiseExit" });
   const setToast = useAtomSet(toastAtom);
-  return async (post: BoxPost) => {
+  return async (post: BoxPost, openSavedThread?: (id: string) => void) => {
     // X's composer opens in the same page: a GIF picker's Back must be done before it does.
     await xGifIdle();
     const draft = await boxDraft(post);
-    const exit = Exit.isSuccess(draft)
-      ? await postNow({ id: draft.value.id, gif: post.gif, community: post.community })
-      : draft;
-    if (Exit.isFailure(exit))
-      return (setToast({ text: `Not posted: ${failText(exit.cause)}` }), false);
+    if (Exit.isFailure(draft))
+      return (setToast({ text: `Not posted: ${failText(draft.cause)}` }), false);
+    const id = draft.value.id;
+    const exit = await postNow({ id, gif: post.gif, community: post.community });
+    if (Exit.isFailure(exit) || exit.value.status !== "posted") {
+      const reason = Exit.isFailure(exit)
+        ? failText(exit.cause)
+        : (exit.value.error ?? exit.value.status);
+      if (openSavedThread !== undefined) {
+        // Keep the same draft so Compose can resume after any posts that already reached X.
+        setToast({ text: `Thread saved in Compose. ${reason}` });
+        openSavedThread(id);
+      } else setToast({ text: `Not posted: ${reason}` });
+      return false;
+    }
     // The publisher answers with the draft: only "posted" means X has it; the text stays otherwise.
-    if (exit.value.status !== "posted")
-      return (setToast({ text: `Not posted: ${exit.value.error ?? exit.value.status}` }), false);
     setToast({ text: "Posted on X" });
     return true;
   };
@@ -209,10 +227,10 @@ function Tool({
 }
 
 /**
- * X's "What's happening?" at the top of Home. Post is one click through the user's own session,
- * free, X's own composer setting the poll, the GIF and the reply limit; mentions come from people
- * the engine already saw. With session actions off, on the web alone, or over the account's limit, the box moves
- * to Compose as a draft, where the lane and its price are shown.
+ * X's "What's happening?" at the top of Home. Post (Post all for a thread) goes through the user's
+ * session, free. Schedule queues the box in Plan, which posts it through the X API at its time,
+ * priced before Confirm. With session actions off, on the web alone, or over the account's limit,
+ * Post moves the box to Compose as a draft.
  */
 export function HomeComposer() {
   const avatarUrl = useOwnAvatar();
@@ -223,8 +241,13 @@ export function HomeComposer() {
   const session = useSessionLane();
   const sessionPost = useSessionPost();
   const boxDraft = useBoxDraft();
+  const schedule = useAtomSet(scheduleAtom, { mode: "promiseExit" });
+  const unschedule = useAtomSet(unscheduleAtom, { mode: "promise" });
   const setToast = useAtomSet(toastAtom);
   const [text, setText] = useState("");
+  const [replies, setReplies] = useState<ReadonlyArray<{ id: number; text: string }>>([]);
+  const nextReplyId = useRef(0);
+  const lastReply = useRef<HTMLTextAreaElement>(null);
   // The runs as the box shows and posts them: X leaves mentions and links plain, so they never hold one.
   const [styles, setRuns] = useState<ReadonlyArray<TextStyle>>([]);
   const setStyles = (next: ReadonlyArray<TextStyle>, under = text) =>
@@ -257,12 +280,14 @@ export function HomeComposer() {
     };
   }, []);
 
-  const length = charCount(text);
-  const tooLong = length > limit;
+  const length = charCount(text.trim());
+  const tooLong = length > limit || replies.some((r) => charCount(r.text.trim()) > limit);
   const video = files.some((f) => f.kind === "video");
   const blank = text.trim() === "" && files.length === 0 && gif === null;
+  const incomplete = blank || replies.some((r) => r.text.trim() === "");
   const pollBlank = poll !== null && poll.options.some((o) => o.trim() === "");
   const plain =
+    replies.length === 0 &&
     files.length === 0 &&
     poll === null &&
     gif === null &&
@@ -286,12 +311,24 @@ export function HomeComposer() {
   const clear = () => {
     for (const f of files) free(f.url);
     setText("");
+    setReplies([]);
     setStyles([]);
     setFiles([]);
     setPoll(null);
     setGif(null);
     setReply("everyone");
     setCommunity(null);
+  };
+
+  const addReply = () => {
+    const id = nextReplyId.current++;
+    flushSync(() => setReplies((previous) => [...previous, { id, text: "" }]));
+    lastReply.current?.focus();
+  };
+
+  const removeReply = (id: number) => {
+    flushSync(() => setReplies((previous) => previous.filter((r) => r.id !== id)));
+    (lastReply.current ?? box.current)?.focus();
   };
 
   const addFiles = (picked: ReadonlyArray<File>) => {
@@ -339,12 +376,17 @@ export function HomeComposer() {
   const lead = text.length - text.trimStart().length;
   const post = {
     text: text.trim(),
+    replies: replies.map((r) => r.text.trim()),
     styles: sliceStyles(styles, lead, lead + text.trim().length),
     replySettings: reply,
     poll,
     files,
     gif: gif === null ? undefined : { query: gif.query, id: gif.gif.id },
     community: community ?? undefined,
+  };
+  const openDraft = (id: string) => {
+    clear();
+    void navigate({ href: `/compose?draft=${encodeURIComponent(id)}` });
   };
   const handOff = async () => {
     if (plain) return void navigate({ href: `/compose?text=${encodeURIComponent(text)}` });
@@ -358,17 +400,47 @@ export function HomeComposer() {
     setBusy(true);
     const draft = await boxDraft(post).finally(() => setBusy(false));
     if (Exit.isFailure(draft)) return setToast({ text: `Not moved: ${failText(draft.cause)}` });
-    clear();
-    void navigate({ href: `/compose?draft=${draft.value.id}` });
+    openDraft(draft.value.id);
   };
 
+  // A failed thread opens its draft in Compose, which resumes after the posts already on X.
   const send = async () => {
-    if (blank || busy || pollBlank) return;
+    if (incomplete || busy || pollBlank) return;
     if (!session || tooLong) return handOff();
     setReplyOpen(false);
     setBusy(true);
-    const posted = await sessionPost(post).finally(() => setBusy(false));
+    const posted = await sessionPost(post, replies.length === 0 ? undefined : openDraft).finally(
+      () => setBusy(false),
+    );
     if (posted) clear();
+  };
+
+  const scheduleBlock =
+    files.length > 0 || gif !== null || styles.length > 0 || community !== null
+      ? "Media, GIFs, formatting and Community posts need Post now."
+      : null;
+  const schedulePost = async (at: Date) => {
+    if (busy || incomplete || tooLong || pollBlank || scheduleBlock !== null) return;
+    setReplyOpen(false);
+    setBusy(true);
+    try {
+      const draft = await boxDraft(post);
+      if (Exit.isFailure(draft))
+        return setToast({ text: `Could not save the draft. ${failText(draft.cause)}` });
+      const id = draft.value.id;
+      const queued = await schedule({ id, at: at.toISOString() });
+      if (Exit.isFailure(queued)) {
+        setToast({ text: `Check the schedule in Compose. ${failText(queued.cause)}` });
+        return openDraft(id);
+      }
+      clear();
+      setToast({
+        text: `Your post will be sent on ${sendsOn(settings?.timeZone, at)}`,
+        undo: () => unschedule(id),
+      });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const hint = session
@@ -384,7 +456,7 @@ export function HomeComposer() {
       className="grid grid-cols-[40px_minmax(0,1fr)] gap-x-3 border-b border-border px-4 pt-3"
     >
       <Avatar url={avatarUrl} size={40} />
-      {/* Frozen while Post or a handoff sends, so nothing added meanwhile is lost to clear(). */}
+      {/* Frozen while Post, Schedule or a handoff sends, so nothing added meanwhile is lost to clear(). */}
       <fieldset disabled={busy} className="relative m-0 min-w-0 border-0 p-0">
         {/* X's audience above the text once the box is open; only X's composer posts to one. */}
         {opened && session ? (
@@ -585,6 +657,54 @@ export function HomeComposer() {
             </Popover>
           </div>
         ) : null}
+        {replies.length === 0 ? null : (
+          <div className="w-full min-w-0 divide-y divide-border border-b border-border">
+            {replies.map((added, index) => (
+              <div key={added.id} className="relative py-2">
+                <textarea
+                  ref={index === replies.length - 1 ? lastReply : undefined}
+                  aria-label={`Post ${index + 2} text`}
+                  placeholder="Add another post"
+                  rows={added.text === "" ? 1 : 2}
+                  className="block w-full resize-none bg-transparent pr-8 text-xl leading-6 outline-hidden placeholder:text-[#71767b]"
+                  value={added.text}
+                  onChange={(e) => {
+                    const text = e.currentTarget.value;
+                    setReplies((previous) =>
+                      previous.map((item) => (item.id === added.id ? { ...item, text } : item)),
+                    );
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault();
+                      void send();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  aria-label={`Remove post ${index + 2}`}
+                  className="absolute top-1 right-0 grid size-8 cursor-pointer place-items-center rounded-full text-muted-foreground hover:bg-white/10"
+                  onClick={() => removeReply(added.id)}
+                >
+                  <X className="size-4" />
+                </button>
+                {added.text === "" ? null : (
+                  <span
+                    className={cn(
+                      "font-mono text-xs tabular-nums",
+                      charCount(added.text.trim()) > limit
+                        ? "text-error-foreground"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    {charCount(added.text.trim())}/{limit.toLocaleString("en")}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
         <div className="flex items-center gap-3.5 py-2.5">
           <input
             ref={picker}
@@ -642,11 +762,21 @@ export function HomeComposer() {
               className={tool}
             />
           ) : null}
-          <Tool label="Schedule in Compose" onClick={() => void handOff()}>
-            <CalendarClock className="size-[18px]" />
-          </Tool>
-          <Tool label="Make a thread in Compose" onClick={() => void handOff()}>
-            <ListPlus className="size-[18px]" />
+          <HomeSchedule
+            zone={settings?.timeZone}
+            blocked={scheduleBlock}
+            disabled={busy}
+            complete={!incomplete && !tooLong && !pollBlank}
+            posts={[post.text, ...post.replies]}
+            onSchedule={(at) => void schedulePost(at)}
+            trigger={
+              <button type="button" aria-label="Schedule" className={tool} disabled={busy}>
+                <CalendarClock className="size-[18px]" />
+              </button>
+            }
+          />
+          <Tool label="Add another post" onClick={addReply} disabled={incomplete || tooLong}>
+            <Plus className="size-[18px]" />
           </Tool>
           <span className="ml-auto font-mono text-xs text-muted-foreground tabular-nums">
             {[hint, text === "" ? null : `${length}/${limit.toLocaleString("en")}`]
@@ -655,11 +785,15 @@ export function HomeComposer() {
           </span>
           <button
             type="button"
-            disabled={blank || busy || pollBlank}
+            disabled={incomplete || busy || pollBlank}
             className="h-9 cursor-pointer rounded-full bg-foreground px-4 text-[15px] font-bold text-background transition-opacity duration-150 disabled:cursor-default disabled:opacity-50"
             onClick={() => void send()}
           >
-            {session && !tooLong ? "Post" : "Continue in Compose"}
+            {session && !tooLong
+              ? replies.length === 0
+                ? "Post"
+                : "Post all"
+              : "Continue in Compose"}
           </button>
         </div>
       </fieldset>
