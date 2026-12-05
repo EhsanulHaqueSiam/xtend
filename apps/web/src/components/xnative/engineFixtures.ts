@@ -2256,6 +2256,237 @@ export function synth(): Readonly<Record<string, Fixture>> {
       ),
     ],
   };
+  const baseballBase = {
+    ...game(31, "IN_PROGRESS", 0, side("HRN", "Harbor Herons", 5), side("CYN", "Red Canyons", 4)),
+    league: "mlb",
+    halftime: null,
+  } as const;
+  const baseballPlayer = (
+    n: number,
+    name: string,
+    position: string | null,
+    stats: EngineStatLine,
+  ) => ({
+    playerId: String(900_000_510_060 + n),
+    name,
+    position,
+    stats,
+  });
+  const baseball: EngineGame = {
+    ...baseballBase,
+    away: { ...baseballBase.away, hits: 8, errors: 0 },
+    home: { ...baseballBase.home, hits: 7, errors: 1 },
+    period: 7,
+    mlbSituation: {
+      inning: 7,
+      half: "TOP",
+      halfOver: false,
+      balls: 1,
+      strikes: 2,
+      outs: 2,
+      bases: ["second"],
+      batter: "Jo Arden",
+      pitcher: "Rin Alvarez",
+      pitchCount: 79,
+    },
+    lineScore: [
+      [1, 0],
+      [0, 2],
+      [2, 0],
+      [0, 0],
+      [0, 1],
+      [2, 1],
+    ].map(([away, home], i) => ({
+      period: i + 1,
+      periodType: "INNING",
+      away: away ?? null,
+      home: home ?? null,
+    })),
+    mlbBoxScore: {
+      away: {
+        batting: [
+          baseballPlayer(1, "Jo Arden", "SS", {
+            hits: 3,
+            at_bats: 4,
+            rbi: 2,
+            runs: 1,
+            strikeouts: 1,
+            walks: 0,
+            home_runs: 1,
+            doubles: 1,
+            left_on_base: 1,
+            total_bases: 7,
+            stolen_bases: 0,
+          }),
+        ],
+        pitching: [
+          {
+            ...baseballPlayer(2, "Mara Bell", null, {
+              innings_pitched: 6.2,
+              hits_allowed: 7,
+              runs_allowed: 4,
+              earned_runs: 4,
+              strikeouts: 8,
+              walks: 2,
+              home_runs_allowed: 1,
+              pitches: 92,
+              strikes: 61,
+            }),
+            decision: null,
+          },
+        ],
+        teamBatting: { home_runs: 2, total_bases: 15, walks: 3, strikeouts: 5, avg: 0.267 },
+        leftOnBase: 5,
+      },
+      home: {
+        batting: [
+          baseballPlayer(3, "Tala Reyes", "CF", {
+            hits: 2,
+            at_bats: 3,
+            rbi: 1,
+            runs: 2,
+            home_runs: 1,
+          }),
+        ],
+        pitching: [
+          {
+            ...baseballPlayer(4, "Rin Alvarez", null, {
+              innings_pitched: 6.2,
+              hits_allowed: 8,
+              runs_allowed: 5,
+              earned_runs: 4,
+              strikeouts: 5,
+              walks: 3,
+              home_runs_allowed: 2,
+              pitches: 79,
+              strikes: 52,
+            }),
+            decision: null,
+          },
+        ],
+        teamBatting: { home_runs: 1, total_bases: 11, walks: 2, strikeouts: 8, avg: 0.25 },
+        leftOnBase: 4,
+      },
+    },
+    venue: { name: "Red Bluff Ballpark", city: "Juniper Crossing" },
+  };
+  const baseballSparse: EngineGame = {
+    ...game(31, "IN_PROGRESS", 0, side("", "", null), side("", "", null)),
+    league: "mlb",
+    status: null,
+    startsAt: null,
+    away: { ...baseballBase.away, abbreviation: null, name: null, points: null },
+    home: { ...baseballBase.home, abbreviation: null, name: null, points: null },
+    halftime: null,
+  };
+  const baseballFinal: EngineGame = {
+    ...baseballBase,
+    gameId: "900000500032",
+    status: "COMPLETED",
+    away: { ...baseball.away, points: 3 },
+    home: { ...baseball.home, points: 2, errors: 0 },
+    period: 10,
+    lineScore: [
+      [0, 0],
+      [1, 0],
+      [0, 0],
+      [0, 1],
+      [0, 1],
+      [1, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [1, 0],
+    ].map(([away, home], i) => ({
+      period: i + 1,
+      periodType: "INNING",
+      away: away ?? null,
+      home: home ?? null,
+    })),
+    mlbDecisions: [
+      { kind: "win", name: "Lina Orr", wins: 3, losses: 1, era: 2.71 },
+      { kind: "loss", name: "Deon Moss", wins: 1, losses: 4, era: 4.3 },
+      { kind: "save", name: "Isla Grey", saves: 7, era: 1.7 },
+    ],
+    venue: baseball.venue,
+  };
+  const mlb: Fixture = {
+    meta: meta("mlb", "Live MLB game and a final in extra innings", [
+      `/mlb/game/${baseball.gameId}?tab=stats`,
+      `/mlb/game/${baseballFinal.gameId}?tab=stats`,
+    ]),
+    batches: [
+      batch("MLBSchedule", null, [], {
+        top: null,
+        bottom: null,
+        games: [
+          baseballBase,
+          {
+            ...baseballBase,
+            gameId: baseballFinal.gameId,
+            status: "COMPLETED",
+            away: baseballFinal.away,
+            home: baseballFinal.home,
+            period: 10,
+          },
+        ],
+      }),
+      batch("MLBGameHydrate", baseball.gameId, [], { top: null, bottom: null, games: [baseball] }),
+      batch("MLBGameHydrate", baseballFinal.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [baseballFinal],
+      }),
+      batch("MLBLiveGame", baseball.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [
+          {
+            ...baseballSparse,
+            period: 7,
+            mlbSituation: {
+              inning: 7,
+              half: "BOTTOM",
+              halfOver: false,
+              balls: 2,
+              strikes: 1,
+              outs: 1,
+              bases: ["first", "third"],
+              batter: "Tala Reyes",
+              pitcher: "Mara Bell",
+              pitchCount: 92,
+            },
+          },
+        ],
+      }),
+      batch("MLBGameOdds", baseball.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [
+          {
+            ...baseballSparse,
+            odds: {
+              away: { spread: { title: "-1.5", subTitle: "+135" }, total: null, moneyLine: null },
+              home: { spread: { title: "+1.5", subTitle: "-145" }, total: null, moneyLine: null },
+              url: null,
+            },
+          },
+        ],
+      }),
+      batch(
+        "SportsGameTopTimeline",
+        baseball.gameId,
+        [
+          {
+            ...fans[0]!,
+            postId: "700000000931",
+            text: "The Herons put two more on the board.",
+          },
+        ],
+        { users: PEOPLE },
+      ),
+    ],
+  };
   const sports: Fixture = {
     meta: meta("sports", "A team's schedule, live NBA game stats, and a pregame matchup", [
       `/u/${team.handle}`,
@@ -2665,6 +2896,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
     news,
     sports,
     nhl,
+    mlb,
     spaces,
     edits,
   };

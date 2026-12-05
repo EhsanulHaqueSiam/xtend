@@ -31,6 +31,9 @@ import type {
   EngineLink,
   EngineList,
   EngineMedia,
+  EngineMlbBoxSide,
+  EngineMlbDecision,
+  EngineMlbSituation,
   EngineModule,
   EngineNbaMatchup,
   EngineNbaMatchupSide,
@@ -1094,6 +1097,7 @@ function readGame(game: Json): EngineGame | undefined {
 }
 
 const NHL_GAME_CALLS = /^(NHLGameHydrate|NHLLiveGame|NHLGameOdds|NHLSchedule)$/;
+const MLB_GAME_CALLS = /^(MLBGameHydrate|MLBLiveGame|MLBGameOdds|MLBSchedule)$/;
 
 function readNhlGame(game: Json, gameId: string): EngineGame {
   const summary = record(game.summary);
@@ -1149,6 +1153,151 @@ function readNhlGames(op: string, variables: Json, data: Json): ReadonlyArray<En
   }
   return [game.summary, game.live, game.line_score, game.boxscore].some(isRecord)
     ? [readNhlGame(game, id)]
+    : [];
+}
+
+function readMlbSituation(live: Json): EngineMlbSituation | undefined {
+  const outs = asCount(live.outs);
+  const halfOver = live.half_over === true || (outs !== null && outs >= 3);
+  const lastPlay = record(live.last_play);
+  const lastInning = asCount(lastPlay.inning);
+  const useLast = halfOver && lastInning !== null && lastPlay.half != null;
+  const inning = useLast ? lastInning : asCount(live.inning);
+  const half = useLast ? lastPlay.half : live.half;
+  if (inning === null || inning < 1 || (half !== "TOP" && half !== "BOTTOM")) return;
+  const bases = (["first", "second", "third"] as const).filter(
+    (base) => !halfOver && live[`on_${base}`] != null,
+  );
+  return {
+    inning,
+    half,
+    halfOver,
+    balls: asCount(live.balls),
+    strikes: asCount(live.strikes),
+    outs,
+    bases,
+    batter: nonblank(record(live.batter).name),
+    pitcher: nonblank(record(live.pitcher).name),
+    pitchCount: asCount(record(live.pitcher).pitch_count),
+  };
+}
+
+function readMlbBoxSide(side: Json): EngineMlbBoxSide {
+  const player = (row: Json) => {
+    const playerId = asString(record(row.player).rest_id);
+    const name = nonblank(row.name);
+    return playerId !== undefined && X_ID.test(playerId) && name !== null
+      ? { playerId, name, position: nonblank(row.position), stats: statLine(row.stats) }
+      : undefined;
+  };
+  return {
+    batting: arr(side.batting)
+      .filter(isRecord)
+      .flatMap((row) => player(row) ?? []),
+    pitching: arr(side.pitching)
+      .filter(isRecord)
+      .flatMap((row) => {
+        const pitcher = player(row);
+        return pitcher === undefined ? [] : [{ ...pitcher, decision: nonblank(row.decision) }];
+      }),
+    teamBatting: statLine(side.team_batting),
+    leftOnBase: asCount(side.left_on_base),
+  };
+}
+
+function readMlbGame(game: Json, gameId: string): EngineGame {
+  const summary = record(game.summary);
+  const live = record(game.live);
+  const line = record(game.line_score);
+  const box = record(game.boxscore);
+  const side = (at: "away" | "home"): EngineGameTeam => {
+    const team = record(summary[at]);
+    const teamId = asString(record(team.team).rest_id);
+    const total = (stat: "runs" | "hits" | "errors") =>
+      asCount(live[`${at}_${stat}`]) ??
+      asCount(team[stat]) ??
+      asCount(record(line[at])[stat]) ??
+      asCount(record(box[at])[stat]);
+    const hits = total("hits");
+    const errors = total("errors");
+    return {
+      ...(teamId !== undefined && X_ID.test(teamId) ? { teamId } : {}),
+      abbreviation: nonblank(team.abbreviation),
+      name: nonblank(team.name),
+      points: total("runs"),
+      ...(hits === null ? {} : { hits }),
+      ...(errors === null ? {} : { errors }),
+      timeouts: null,
+      bonus: null,
+    };
+  };
+  const situation = readMlbSituation(live);
+  const decisions = record(game.decisions);
+  return {
+    ...unknownGame(gameId),
+    ...readGameInfo(game),
+    league: "mlb",
+    status: nonblank(live.status) ?? nonblank(summary.status),
+    startsAt:
+      summary.status === "TBD" ? null : (sportsDate(summary.scheduled_ms)?.toISOString() ?? null),
+    away: side("away"),
+    home: side("home"),
+    period: asCount(live.final_inning) ?? situation?.inning ?? asCount(live.inning),
+    lineScore: Array.isArray(line.innings)
+      ? line.innings.filter(isRecord).flatMap((row) => {
+          const period = asCount(row.inning);
+          return period === null || period < 1
+            ? []
+            : [
+                {
+                  period,
+                  periodType: "INNING",
+                  away: asCount(row.away_runs),
+                  home: asCount(row.home_runs),
+                },
+              ];
+        })
+      : null,
+    ...(isRecord(box.away) && isRecord(box.home)
+      ? { mlbBoxScore: { away: readMlbBoxSide(box.away), home: readMlbBoxSide(box.home) } }
+      : {}),
+    ...(situation === undefined ? {} : { mlbSituation: situation }),
+    ...(isRecord(game.decisions)
+      ? {
+          mlbDecisions: (["win", "loss", "save"] as const).flatMap(
+            (kind): ReadonlyArray<EngineMlbDecision> => {
+              const row = record(decisions[kind]);
+              const name = nonblank(row.name);
+              if (name === null) return [];
+              const era = typeof row.era === "number" && Number.isFinite(row.era) ? row.era : null;
+              return kind === "save"
+                ? [{ kind, name, era, saves: asCount(row.saves) }]
+                : [{ kind, name, era, wins: asCount(row.wins), losses: asCount(row.losses) }];
+            },
+          ),
+        }
+      : {}),
+  };
+}
+
+function readMlbGames(op: string, variables: Json, data: Json): ReadonlyArray<EngineGame> {
+  if (op === "MLBSchedule")
+    return arr(record(data.mlb_schedule).games)
+      .filter(isRecord)
+      .flatMap((game) => {
+        const id = asString(game.rest_id);
+        return id !== undefined && X_ID.test(id) ? [readMlbGame(game, id)] : [];
+      });
+  const id = asString(variables.rest_id);
+  if (id === undefined || !X_ID.test(id)) return [];
+  const game = record(data.mlb_game);
+  if (game.rest_id != null && game.rest_id !== id) return [];
+  if (op === "MLBGameOdds") {
+    const odds = readOdds(game.betting_odds_v2);
+    return odds === null ? [] : [{ ...unknownGame(id), league: "mlb", odds }];
+  }
+  return [game.summary, game.live, game.line_score, game.boxscore, game.decisions].some(isRecord)
+    ? [readMlbGame(game, id)]
     : [];
 }
 
@@ -1844,7 +1993,8 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
     op === "NBAGameHydrate" ||
     op === "NBALiveGame" ||
     op === "NBAGameOdds" ||
-    (op !== "NHLSchedule" && NHL_GAME_CALLS.test(op))
+    (op !== "NHLSchedule" && NHL_GAME_CALLS.test(op)) ||
+    (op !== "MLBSchedule" && MLB_GAME_CALLS.test(op))
   )
     return s("rest_id") ?? null;
   if (op === "SportsGameTopTimeline" || op === "SportsGameLatestTimeline")
@@ -2206,6 +2356,8 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   const data = record(record(body).data);
   const nhl = NHL_GAME_CALLS.test(op);
   if (nhl) for (const game of readNhlGames(op, variables, data)) games.set(game.gameId, game);
+  if (MLB_GAME_CALLS.test(op))
+    for (const game of readMlbGames(op, variables, data)) games.set(game.gameId, game);
   let prompt: EnginePrompt | undefined;
   const replyMore: Array<EngineReplyMore> = [];
   let top: string | null = null;
@@ -2305,6 +2457,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
         });
     } else if (
       !nhl &&
+      !op.startsWith("MLB") &&
       isRecord(record(node.summary).away) &&
       isRecord(record(node.summary).home) &&
       typeof node.rest_id === "string" &&

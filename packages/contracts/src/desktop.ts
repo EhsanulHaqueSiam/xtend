@@ -700,6 +700,8 @@ export interface EngineGameTeam {
   readonly name: string | null;
   readonly points: number | null;
   readonly shots?: number;
+  readonly hits?: number;
+  readonly errors?: number;
   /** X's "N of 7 timeouts remaining". */
   readonly timeouts: number | null;
   /** X's "Bonus". */
@@ -776,6 +778,36 @@ export interface EngineBoxSide {
   readonly team: EngineStatLine | null;
 }
 
+export type EngineMlbBoxPlayer = Pick<EngineBoxPlayer, "playerId" | "name" | "position" | "stats">;
+
+export interface EngineMlbBoxSide {
+  readonly batting: ReadonlyArray<EngineMlbBoxPlayer>;
+  readonly pitching: ReadonlyArray<EngineMlbBoxPlayer & { readonly decision: string | null }>;
+  readonly teamBatting: EngineStatLine | null;
+  readonly leftOnBase: number | null;
+}
+
+export interface EngineMlbSituation {
+  readonly inning: number;
+  readonly half: "TOP" | "BOTTOM";
+  readonly halfOver: boolean;
+  readonly balls: number | null;
+  readonly strikes: number | null;
+  readonly outs: number | null;
+  readonly bases: ReadonlyArray<"first" | "second" | "third">;
+  readonly batter: string | null;
+  readonly pitcher: string | null;
+  readonly pitchCount: number | null;
+}
+
+export type EngineMlbDecision = {
+  readonly name: string;
+  readonly era: number | null;
+} & (
+  | { readonly kind: "win" | "loss"; readonly wins: number | null; readonly losses: number | null }
+  | { readonly kind: "save"; readonly saves: number | null }
+);
+
 /** One market in X's odds card: the line and its price as X words them ("-5.5", "-110"). */
 export interface EngineOddsMarket {
   readonly title: string | null;
@@ -805,7 +837,7 @@ export interface EngineGameOdds {
 export interface EngineGame {
   readonly gameId: string;
   /** Earlier batches and NBA batches omit this. */
-  readonly league?: "nhl";
+  readonly league?: "nhl" | "mlb";
   /** X's status: "COMPLETED", "IN_PROGRESS", or one before tip-off. */
   readonly status: string | null;
   readonly startsAt: string | null;
@@ -822,6 +854,9 @@ export interface EngineGame {
   /** X's line score, a column per period played, in X's order. */
   readonly lineScore: ReadonlyArray<EngineGamePeriod> | null;
   readonly boxScore: { readonly away: EngineBoxSide; readonly home: EngineBoxSide } | null;
+  readonly mlbBoxScore?: Readonly<Record<"away" | "home", EngineMlbBoxSide>>;
+  readonly mlbSituation?: EngineMlbSituation;
+  readonly mlbDecisions?: ReadonlyArray<EngineMlbDecision>;
   /** Where X says it is played: the arena, then its city. */
   readonly venue: { readonly name: string | null; readonly city: string | null } | null;
   /** The networks X lists under Watch, in X's order. */

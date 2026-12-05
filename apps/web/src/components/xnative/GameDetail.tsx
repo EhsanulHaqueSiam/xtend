@@ -40,15 +40,18 @@ const periodLabel = (p: EngineGamePeriod, regulation: number) => {
 
 const lineScoreColumns = (game: EngineGame) => {
   const played = (game.lineScore ?? []).toSorted((a, b) => a.period - b.period);
-  const regulation = game.league === "nhl" ? 3 : 4;
+  const regulation = game.league === "mlb" ? 9 : game.league === "nhl" ? 3 : 4;
   const periods = [...played];
-  for (let n = played.length + 1; n <= regulation; n++)
-    periods.push({ period: n, periodType: null, away: null, home: null });
-  const columns = periods.map((p) => ({
-    label: periodLabel(p, regulation),
-    away: p.away,
-    home: p.home,
-  }));
+  for (let n = 1; n <= regulation; n++)
+    if (!played.some((p) => p.period === n))
+      periods.push({ period: n, periodType: null, away: null, home: null });
+  const columns = periods
+    .sort((a, b) => a.period - b.period)
+    .map((p) => ({
+      label: game.league === "mlb" ? String(p.period) : periodLabel(p, regulation),
+      away: p.away,
+      home: p.home,
+    }));
   const total = (at: Side) => game[at].points ?? played.reduce((sum, p) => sum + (p[at] ?? 0), 0);
   return { columns, total: { away: total("away"), home: total("home") } };
 };
@@ -227,8 +230,14 @@ const abbr = (game: EngineGame, at: Side) => game[at].abbreviation ?? game[at].n
 export function LineScore({ game }: { readonly game: EngineGame }) {
   const { columns, total } = lineScoreColumns(game);
   const shots = game.away.shots !== undefined || game.home.shots !== undefined;
+  const baseball = game.league === "mlb";
   return (
-    <section data-x="line-score" className="overflow-x-auto border-b border-border">
+    <section
+      data-x="line-score"
+      aria-label={baseball ? "Inning scores" : undefined}
+      tabIndex={baseball ? 0 : undefined}
+      className="overflow-x-auto border-b border-border"
+    >
       <table className="w-full border-collapse">
         <thead>
           <tr className="text-[13px] text-[#71767b]">
@@ -238,7 +247,13 @@ export function LineScore({ game }: { readonly game: EngineGame }) {
                 {c.label}
               </th>
             ))}
-            <th className={cn(cell, "pr-4 font-normal")}>T</th>
+            <th className={cn(cell, "pr-4 font-normal")}>{baseball ? "R" : "T"}</th>
+            {baseball ? (
+              <>
+                <th className={cn(cell, "font-normal")}>H</th>
+                <th className={cn(cell, "pr-4 font-normal")}>E</th>
+              </>
+            ) : null}
             {shots ? <th className={cn(cell, "pr-4 font-normal")}>SOG</th> : null}
           </tr>
         </thead>
@@ -254,6 +269,12 @@ export function LineScore({ game }: { readonly game: EngineGame }) {
                 </td>
               ))}
               <td className={cn(cell, "pr-4 font-bold")}>{total[at]}</td>
+              {baseball ? (
+                <>
+                  <td className={cell}>{game[at].hits ?? "-"}</td>
+                  <td className={cn(cell, "pr-4")}>{game[at].errors ?? "-"}</td>
+                </>
+              ) : null}
               {shots ? <td className={cn(cell, "pr-4")}>{game[at].shots ?? "-"}</td> : null}
             </tr>
           ))}

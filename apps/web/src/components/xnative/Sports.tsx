@@ -14,28 +14,58 @@ import { engineAtom, gameKey } from "../../state/engine";
 const DAY = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
 const TIME = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" });
 
+const mlbInning = (game: EngineGame) => {
+  const situation = game.mlbSituation;
+  if (situation === undefined) return "";
+  const { inning, half, halfOver } = situation;
+  const label = half === "TOP" ? (halfOver ? "Mid" : "Top") : halfOver ? "End" : "Bot";
+  return `${label} ${inning}`;
+};
+
 /** Where a game is, as X's cards and pages tell it apart. */
-export const phase = (g: EngineGame) =>
-  g.status === "COMPLETED"
-    ? "final"
-    : g.status === "IN_PROGRESS" || (g.league === "nhl" && g.status === "DELAYED")
-      ? "live"
-      : "upcoming";
+export function phase(g: EngineGame) {
+  if (g.status === "COMPLETED" || (g.league === "mlb" && g.status === "CANCELLED")) return "final";
+  if (
+    g.status === "IN_PROGRESS" ||
+    (g.league !== undefined && g.status === "DELAYED") ||
+    (g.league === "mlb" && g.status === "SUSPENDED")
+  )
+    return "live";
+  return "upcoming";
+}
 
 /** "Q3", "OT", or "Half" at halftime; "" before X names a period. */
 const periodOf = (g: EngineGame) =>
-  g.halftime === true
-    ? "Half"
-    : g.period === null
-      ? ""
-      : g.periodType === "SHOOTOUT"
-        ? "SO"
-        : /OVERTIME/.test(g.periodType ?? "")
-          ? "OT"
-          : `${g.league === "nhl" ? "P" : "Q"}${g.period}`;
+  g.league === "mlb"
+    ? mlbInning(g)
+    : g.halftime === true
+      ? "Half"
+      : g.period === null
+        ? ""
+        : g.periodType === "SHOOTOUT"
+          ? "SO"
+          : /OVERTIME/.test(g.periodType ?? "")
+            ? "OT"
+            : `${g.league === "nhl" ? "P" : "Q"}${g.period}`;
 
 /** X's two lines above a game's teams: "Final", "LIVE / Q3 00:00", "Nov 3 / 9:00 AM". */
 const statusLines = (g: EngineGame): readonly [string, string] => {
+  if (g.league === "mlb") {
+    switch (g.status) {
+      case "COMPLETED":
+        return [g.period !== null && g.period > 9 ? `Final/${g.period}` : "Final", ""];
+      case "CANCELLED":
+        return ["Cancelled", ""];
+      case "POSTPONED":
+        return ["Postponed", ""];
+      case "DELAYED":
+        return ["Delayed", mlbInning(g)];
+      case "SUSPENDED":
+        return ["Suspended", mlbInning(g)];
+      case "TBD":
+        return ["Time TBD", ""];
+    }
+  }
   const when = phase(g);
   if (when === "final") return ["Final", ""];
   if (when === "live")
@@ -133,14 +163,23 @@ export function TeamSchedule({ userId }: { readonly userId: string }) {
 /** One strip entry as X words it: "BOS Final 108-97 ORL", "LAC Q4 GSW", "MIA 9:00 AM LAL". */
 const stripText = (g: EngineGame) => {
   const when = phase(g);
+  const [status, detail] = statusLines(g);
   const middle =
-    when === "final"
-      ? `Final ${g.away.points ?? ""}-${g.home.points ?? ""}`
-      : when === "live"
-        ? periodOf(g) || "LIVE"
-        : g.startsAt === null
-          ? ""
-          : TIME.format(new Date(g.startsAt));
+    g.league === "mlb"
+      ? g.status === "COMPLETED"
+        ? `${status} ${g.away.points ?? "-"}-${g.home.points ?? "-"}`
+        : g.status === "IN_PROGRESS"
+          ? detail || status
+          : detail && when === "upcoming"
+            ? detail
+            : status
+      : when === "final"
+        ? `Final ${g.away.points ?? ""}-${g.home.points ?? ""}`
+        : when === "live"
+          ? periodOf(g) || "LIVE"
+          : g.startsAt === null
+            ? ""
+            : TIME.format(new Date(g.startsAt));
   return [abbr(g.away), middle, abbr(g.home)].filter((part) => part !== "").join(" ");
 };
 
@@ -165,7 +204,7 @@ export function ScoreStrip({
       {day.map((g) => (
         <Link
           key={g.gameId}
-          to={league === "nhl" ? "/nhl/game/$id" : "/nba/game/$id"}
+          to={league === undefined ? "/nba/game/$id" : `/${league}/game/$id`}
           params={{ id: g.gameId }}
           aria-current={g.gameId === gameId ? "page" : undefined}
           className="shrink-0 px-4 py-2.5 text-[13px] whitespace-nowrap text-[#71767b] transition-colors duration-150 hover:bg-white/[0.03] aria-[current=page]:font-bold aria-[current=page]:text-foreground"
