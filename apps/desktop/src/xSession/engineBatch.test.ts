@@ -4724,6 +4724,85 @@ describe("renderEngineBatch for the user's own X Articles", () => {
   });
 });
 
+it("reads NHL goals, shots, and goalies without treating the live poll as an NBA game", () => {
+  const hydrate = renderEngineBatch(
+    "NHLGameHydrate",
+    { rest_id: "51" },
+    {
+      data: {
+        nhl_game: {
+          rest_id: "51",
+          summary: {
+            away: { name: "Foxes", goals: 2, shots: 21 },
+            home: { name: "Owls", goals: 1, shots: 18 },
+          },
+          line_score: {
+            periods: [{ period: 1, period_type: "PERIOD", away_goals: 0, home_goals: 1 }],
+            away: { shots: 22 },
+            home: { shots: 18 },
+          },
+          boxscore: {
+            away: {
+              skaters: [],
+              goalies: [
+                {
+                  player: { rest_id: "81" },
+                  name: "Mina Stahl",
+                  played: true,
+                  stats: { saves: 17 },
+                },
+              ],
+              team_stats: { powerplay_goals: 1 },
+            },
+            home: { skaters: [], goalies: [] },
+          },
+        },
+      },
+    },
+  );
+  expect(hydrate).toMatchObject({
+    key: "51",
+    games: [
+      {
+        gameId: "51",
+        league: "nhl",
+        away: { points: 2, shots: 22 },
+        lineScore: [{ period: 1, periodType: "PERIOD", away: 0, home: 1 }],
+        boxScore: {
+          away: {
+            players: [],
+            goalies: [{ name: "Mina Stahl", played: true, stats: { saves: 17 } }],
+            team: { powerplay_goals: 1 },
+          },
+        },
+      },
+    ],
+  });
+  const live = renderEngineBatch(
+    "NHLLiveGame",
+    { rest_id: "51" },
+    {
+      data: { nhl_game: { live: { away_goals: 3, home_goals: 1, period: 3, clock: "04:20" } } },
+    },
+  );
+  expect(live.games?.[0]).toMatchObject({
+    gameId: "51",
+    league: "nhl",
+    period: 3,
+    clock: "04:20",
+    away: { points: 3 },
+    boxScore: null,
+  });
+  const mismatched = renderEngineBatch(
+    "NHLGameHydrate",
+    { rest_id: "51" },
+    {
+      data: { nhl_game: { rest_id: "52", summary: { away: { goals: 2 }, home: { goals: 1 } } } },
+    },
+  );
+  expect(mismatched.games).toBeUndefined();
+});
+
 describe("renderEngineBatch for an account's About", () => {
   // X's AboutAccountQuery answer, in the fields X's About page asks for (bundle AboutAccountQuery).
   const about = (extra: Record<string, unknown> = {}) => ({

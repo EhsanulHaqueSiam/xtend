@@ -20,6 +20,7 @@ import type {
   EngineSpace,
   EngineSpaceRow,
   EngineSpacePerson,
+  EngineStatLine,
   EngineTrend,
   EngineUser,
   EngineViewer,
@@ -2144,6 +2145,117 @@ export function synth(): Readonly<Record<string, Fixture>> {
     say(5, "Rays need a timeout here, three straight turnovers.", 7),
     say(3, "Best home crowd of the season tonight.", 11),
   ];
+  const hockeyBase = {
+    ...game(21, "IN_PROGRESS", 0, side("HFX", "Harbor Foxes", 2), side("PNO", "Pine Owls", 1)),
+    league: "nhl",
+    halftime: null,
+  } as const;
+  const hockeySkater = (n: number, name: string, position: string, stats: EngineStatLine) => ({
+    playerId: String(900_000_510_030 + n),
+    name,
+    position,
+    jersey: String(n),
+    starter: false,
+    played: true,
+    stats,
+  });
+  const hockey = {
+    ...hockeyBase,
+    away: { ...hockeyBase.away, shots: 19 },
+    home: { ...hockeyBase.home, shots: 13 },
+    period: 2,
+    periodType: "PERIOD",
+    clock: "04:20",
+    lineScore: [
+      { period: 1, periodType: "PERIOD", away: 1, home: 0 },
+      { period: 2, periodType: "PERIOD", away: 1, home: 1 },
+    ],
+    boxScore: {
+      away: {
+        players: [
+          hockeySkater(1, "Nika Vale", "C", {
+            goals: 2,
+            assists: 0,
+            points: 2,
+            plus_minus: 1,
+            shots: 4,
+            time_on_ice: "12:35",
+          }),
+          hockeySkater(2, "Tess Morrow", "LD", {
+            goals: 0,
+            assists: 1,
+            points: 1,
+            blocked_shots: 2,
+          }),
+        ],
+        goalies: [
+          hockeySkater(3, "Mina Stahl", "G", {
+            shots_against: 13,
+            goals_against: 1,
+            saves: 12,
+            save_pct: 12 / 13,
+            time_on_ice: "35:40",
+          }),
+        ],
+        team: { hits: 18, faceoffs_won: 17, faceoffs: 30, powerplay_goals: 1, powerplays: 3 },
+      },
+      home: {
+        players: [
+          hockeySkater(4, "Rowan Voss", "RW", { goals: 1, assists: 0, points: 1, shots: 3 }),
+        ],
+        goalies: [
+          hockeySkater(5, "Oona Bell", "G", {
+            shots_against: 19,
+            goals_against: 2,
+            saves: 17,
+            save_pct: 17 / 19,
+          }),
+        ],
+        team: { hits: 14, faceoffs_won: 13, faceoffs: 30, powerplay_goals: 0, powerplays: 2 },
+      },
+    },
+    venue: { name: "Pine Ice Hall", city: "Pine Crossing" },
+    broadcasts: ["North Sports"],
+  };
+  const hockeySparse = {
+    ...game(21, "IN_PROGRESS", 0, side("", "", null), side("", "", null)),
+    league: hockeyBase.league,
+    status: null,
+    startsAt: null,
+    away: { ...hockeyBase.away, abbreviation: null, name: null, points: null },
+    home: { ...hockeyBase.home, abbreviation: null, name: null, points: null },
+    halftime: null,
+  };
+  const hockeyBatch = (op: string, game: EngineGame) =>
+    batch(op, game.gameId, [], { top: null, bottom: null, games: [game] });
+  const nhl: Fixture = {
+    meta: meta("nhl", "Live NHL game and odds", [`/nhl/game/${hockey.gameId}?tab=stats`]),
+    batches: [
+      batch("NHLSchedule", null, [], { top: null, bottom: null, games: [hockeyBase] }),
+      hockeyBatch("NHLGameHydrate", hockey),
+      hockeyBatch("NHLLiveGame", { ...hockeySparse, clock: "04:19" }),
+      hockeyBatch("NHLGameOdds", {
+        ...hockeySparse,
+        odds: {
+          away: { spread: { title: "-1.5", subTitle: "-110" }, total: null, moneyLine: null },
+          home: { spread: { title: "+1.5", subTitle: "-110" }, total: null, moneyLine: null },
+          url: null,
+        },
+      }),
+      batch(
+        "SportsGameTopTimeline",
+        hockey.gameId,
+        [
+          {
+            ...fans[0]!,
+            postId: "700000000921",
+            text: "The Foxes take the lead on the power play.",
+          },
+        ],
+        { users: PEOPLE },
+      ),
+    ],
+  };
   const sports: Fixture = {
     meta: meta("sports", "A team's schedule, live NBA game stats, and a pregame matchup", [
       `/u/${team.handle}`,
@@ -2552,6 +2664,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
     accountAnalytics,
     news,
     sports,
+    nhl,
     spaces,
     edits,
   };

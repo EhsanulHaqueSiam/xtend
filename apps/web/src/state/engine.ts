@@ -214,6 +214,8 @@ export const profileSurface = (tab: ProfileTab, userId: string) =>
 /** A game page's post tabs: X switches them in place, each its own call. */
 export type GameTab = "Top" | "Latest";
 export const gameSurface = (gameId: string, tab: GameTab) => `sportsGame:${tab}:${gameId}` as const;
+export const gameKey = (gameId: string, league?: EngineGame["league"]) =>
+  league === undefined ? gameId : `${league}:${gameId}`;
 /** X's Inspiration filters, as its timelineId names them: Likes, Daily, en. */
 export interface Inspiration {
   readonly engagement: string;
@@ -1602,6 +1604,8 @@ function mergeXArticles(known: XArticles, batch: EngineBatch): XArticles {
 }
 
 const keepTeam = (known: EngineGameTeam, fresh: EngineGameTeam): EngineGameTeam => ({
+  ...known,
+  ...fresh,
   ...(fresh.teamId !== undefined
     ? { teamId: fresh.teamId }
     : known.teamId !== undefined
@@ -1652,13 +1656,14 @@ function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
       : state;
   const games = new Map(state.games);
   for (const g of fresh) {
-    const known = games.get(g.gameId);
+    const key = gameKey(g.gameId, g.league);
+    const known = games.get(key);
     games.set(
-      g.gameId,
+      key,
       known === undefined
         ? g
         : {
-            gameId: g.gameId,
+            ...known,
             status: g.status ?? known.status,
             startsAt: g.startsAt ?? known.startsAt,
             away: keepTeam(known.away, g.away),
@@ -1677,7 +1682,7 @@ function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
           },
     );
   }
-  const ids = fresh.map((g) => g.gameId);
+  const ids = fresh.map((g) => gameKey(g.gameId, g.league));
   return {
     ...state,
     games,
@@ -1686,7 +1691,7 @@ function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
         ? new Map(state.schedules).set(batch.key, ids)
         : state.schedules,
     gameDays:
-      batch.op === "NBASchedule"
+      batch.op === "NBASchedule" || batch.op === "NHLSchedule"
         ? new Map([...state.gameDays, ...ids.map((id) => [id, ids] as const)])
         : state.gameDays,
     nbaDay: batch.op === "NBASchedule" ? ids : state.nbaDay,

@@ -785,11 +785,11 @@ export function createMockState(options: MockOptions = {}) {
   };
 
   // The NBA games the fixtures name, by id: a team's schedule, the day's scoreboard, one game.
-  // A game's odds call says nothing else of it, so its fixture answers that call alone.
   const games = new Map(
     batches
       .filter((b) => b.op !== "NBAGameOdds")
       .flatMap((b) => b.games ?? [])
+      .filter((g) => g.league === undefined)
       .map((g) => [g.gameId, g]),
   );
 
@@ -1228,12 +1228,16 @@ export function createMockState(options: MockOptions = {}) {
       case "UserSportsProfile":
         return fixture(op, s(variables, "rest_id") ?? "") ?? null;
       case "NBASchedule":
+      case "NHLSchedule":
       case "NBAStandings":
       case "NBALeaders":
         return fixture(op, null) ?? null;
       case "AiTrendByRestId":
         return fixture(op, s(variables, "trendId") ?? "") ?? null;
       case "NBAGameOdds":
+      case "NHLGameHydrate":
+      case "NHLLiveGame":
+      case "NHLGameOdds":
         return fixture(op, s(variables, "rest_id") ?? "") ?? null;
       case "NBAMatchup": {
         const matchup = fixture(

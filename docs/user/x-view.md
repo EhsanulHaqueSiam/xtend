@@ -58,6 +58,10 @@ until the game is over; X's sportsbook link opens in the browser. Highlights, Pl
 in the panel. **NBA** on a game opens the league page: the day's games, the
 standings by conference, and the stat leaders for the stat you pick.
 
+NHL game links open in Xtend on desktop. **Stats** shows goals by period, shots on goal,
+team stats, skater and goalie box scores, game leaders, and broadcast information when X has it.
+**Odds** appears while X offers a market. **Open on X** opens the original game page in the panel.
+
 A news row in Explore opens its story: X's headline, when X last updated it, Grok's summary with
 X's caveat, and the story's posts in X's tabs (Top, Latest). Saving, reporting and sharing a story
 stay on x.com.
