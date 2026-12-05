@@ -546,6 +546,14 @@ describe("Publisher", () => {
         yield* publisher.post(scheduled.id, { purpose: "plan.scheduler", retry: false });
         expect(calls.map((c) => c.text)).toEqual(["later"]);
 
+        // The CLI's or an agent's Post now is no click in the app: the API, never the session.
+        const scripted = yield* drafts.create({ blocks: [{ text: "from a script" }] });
+        yield* publisher
+          .post(scripted.id, { ...postNow, clicked: true })
+          .pipe(Effect.provideService(SessionPosting.Unattended, true));
+        expect(calls.map((c) => c.text)).toEqual(["later", "from a script"]);
+        expect(desktopCalls).toHaveLength(2);
+
         // X's own composer sets a poll and who can reply as part of the click, so both stay free.
         const poll = yield* drafts.create({
           blocks: [{ text: "which?" }],
@@ -569,7 +577,7 @@ describe("Publisher", () => {
           poll: { options: ["a", "b"], durationMinutes: 60 },
         });
         yield* publisher.post(later.id, { purpose: "plan.scheduler", retry: false });
-        expect(calls.map((c) => c.text)).toEqual(["later", "vote later"]);
+        expect(calls.map((c) => c.text)).toEqual(["later", "from a script", "vote later"]);
         expect(desktopCalls).toHaveLength(1);
       }).pipe(Effect.provide(layerTest)),
   );

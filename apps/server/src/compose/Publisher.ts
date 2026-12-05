@@ -382,11 +382,13 @@ const make = Effect.gen(function* () {
         operation: "post",
         detail: "Draft is already posting or posted",
       });
+    // Read here, not in the forked publish: only the caller's fiber knows it was a click in the app.
+    const clicked = options.clicked === true && !(yield* SessionPosting.Unattended);
     // The publish lives in the service's scope, not the caller's: closing the tab or dropping the
     // socket mid-thread must not stop it halfway. Anything that still stops it (a defect, a store
     // error, shutdown) leaves it failed with the ids so far, so a retry resumes instead of the
     // draft sitting in `posting` until a restart.
-    const fiber = yield* publish(id, options).pipe(
+    const fiber = yield* publish(id, { ...options, clicked }).pipe(
       Effect.onError((cause) =>
         drafts
           .setOutcome(id, {
