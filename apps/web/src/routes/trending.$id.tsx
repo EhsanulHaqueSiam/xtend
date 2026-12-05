@@ -47,6 +47,7 @@ function StoryScreen() {
   return (
     <Timeline
       surface={`explore:${tab?.timelineId ?? ""}`}
+      keepPlace
       header={<XTitle title="News" onBack={() => router.history.back()} />}
       top={
         story === undefined ? null : (
