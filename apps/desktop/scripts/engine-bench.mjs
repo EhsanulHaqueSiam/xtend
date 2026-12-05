@@ -1258,7 +1258,12 @@ const benchmarks = [
       await app(
         `[...document.querySelectorAll('main [role="tab"]')].find((t) => t.textContent.trim() === ${JSON.stringify(other)})?.click(), true`,
       );
-      const second = first && (await xTab(other)) && (await ourTab(other)) && (await same());
+      const switched = first && [await xTab(other), await ourTab(other)];
+      const second = switched && switched.every(Boolean) && (await same());
+      if (first && !second)
+        console.log(
+          `  Community ${id}: to ${other}: X's tab ${switched[0]}, ours ${switched[1]}, same ${second}`,
+        );
       const top = second && `${opened} ${first}, ${other} ${second}`;
       // As Xtend presses it (communityButton in apps/web/src/state/x.ts): in the header that
       // links into this Community alone.
