@@ -807,7 +807,9 @@ export function synth(): Readonly<Record<string, Fixture>> {
     // X's thread with more behind its button; one page, so no cursor to scroll for more.
     batches: [
       batch("TweetDetail", focal.postId, [focal, ...replies], {
-        users: PEOPLE,
+        users: PEOPLE.map((user) =>
+          user.userId === focal.author.userId ? { ...user, offersSubscriptions: true } : user,
+        ),
         bottom: null,
         replyMore: [{ cursor: "show-more-replies", label: "Show more replies" }],
       }),
@@ -895,7 +897,15 @@ export function synth(): Readonly<Record<string, Fixture>> {
     ],
   };
 
-  const profileUser = PEOPLE[0]!;
+  const profileUser: EngineUser = {
+    ...PEOPLE[0]!,
+    offersSubscriptions: true,
+    canMessage: true,
+    profileDetails: {
+      category: "Writer",
+      birthday: { month: 6, day: 12, year: 1994, visibility: "Public", yearVisibility: "Self" },
+    },
+  };
   const pinned = say(
     0,
     "Start here: everything I learned growing an account from zero to 48k.",
@@ -914,6 +924,17 @@ export function synth(): Readonly<Record<string, Fixture>> {
         users: [{ ...profileUser, pinnedPostId: pinned.postId }],
       }),
       batch("UserTweets", profileUser.userId, own, { users: PEOPLE }),
+      batch("FriendsFollowingList", profileUser.userId, [], {
+        top: null,
+        bottom: null,
+        knownFollowers: 5,
+        knownFollowerPreview: PEOPLE.slice(3, 6).map(({ userId, handle, name, avatarUrl }) => ({
+          userId,
+          handle,
+          name,
+          avatarUrl,
+        })),
+      }),
     ],
   };
 

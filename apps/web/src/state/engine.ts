@@ -492,8 +492,11 @@ export interface EngineState {
   readonly rateLimitedUntil: string | null;
   /** X's Post Analytics per post id, as X last counted them (see `EngineBatch.analytics`). */
   readonly analytics: ReadonlyMap<string, Readonly<Record<string, number>>>;
-  /** How many people the viewer follows follow each user, by user id (see `EngineBatch.knownFollowers`). */
-  readonly knownFollowers: ReadonlyMap<string, number>;
+  /** How many people the viewer follows follow each user, and the first few (see `EngineBatch.knownFollowers`). */
+  readonly knownFollowers: ReadonlyMap<
+    string,
+    { readonly count: number; readonly preview: NonNullable<EngineBatch["knownFollowerPreview"]> }
+  >;
   readonly accountAnalytics: AccountAnalytics;
   /** X's news stories by trend id (see `EngineBatch.story`). */
   readonly stories: ReadonlyMap<string, EngineStory>;
@@ -829,9 +832,8 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
   if (batch.users.length > 0) {
     const next = new Map(users);
     for (const user of batch.users) {
-      // A response that does not say whether they offer Subscriptions keeps an earlier one's word.
-      const offers = user.offersSubscriptions ?? next.get(user.userId)?.offersSubscriptions;
-      next.set(user.userId, offers === undefined ? user : { ...user, offersSubscriptions: offers });
+      // Timeline responses can omit fields X already sent about this person.
+      next.set(user.userId, { ...next.get(user.userId), ...user });
     }
     users = next;
     const agreed = batch.users.filter((u) => asked.get(u.userId) === u.youFollow);
@@ -967,7 +969,10 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
     knownFollowers:
       batch.knownFollowers === undefined || batch.key === null
         ? state.knownFollowers
-        : new Map(state.knownFollowers).set(batch.key, batch.knownFollowers),
+        : new Map(state.knownFollowers).set(batch.key, {
+            count: batch.knownFollowers,
+            preview: batch.knownFollowerPreview ?? [],
+          }),
     accountAnalytics: mergeAccountAnalytics(state.accountAnalytics, batch),
     stories:
       batch.story === undefined || batch.key === null

@@ -428,6 +428,7 @@ describe("renderEngineBatch around posts", () => {
         verifiedType: null,
         avatarShape: "Circle",
         affiliate: null,
+        profileDetails: { category: null, birthday: null },
       },
     ]);
     // The observation path reads the same followers count.
@@ -2182,12 +2183,18 @@ describe("renderEngineBatch around posts", () => {
     const url = (id: string) =>
       `https://x.com/i/api/1.1/friends/following/list.json?include_profile_interstitial_type=1&user_id=${id}&count=3`;
     const known = renderKnownFollowers(url("5"), {
-      users: [{ id_str: "11", screen_name: "amy" }],
+      users: [
+        { id_str: "11", screen_name: "amy", name: "Amy" },
+        { id_str: "not-an-id", screen_name: "broken" },
+      ],
       next_cursor: 0,
       previous_cursor: 0,
       total_count: 75,
     })!;
     expect([known.key, known.knownFollowers, hasEngineContent(known)]).toEqual(["5", 75, true]);
+    expect(known.knownFollowerPreview).toEqual([
+      { userId: "11", handle: "amy", name: "Amy", avatarUrl: null },
+    ]);
     expect(renderKnownFollowers(url("6"), { users: [], total_count: 0 })?.knownFollowers).toBe(0);
     expect(renderKnownFollowers(url("5"), { errors: [{ code: 88 }] })).toBeNull();
   });
@@ -2750,6 +2757,35 @@ describe("renderEngineBatch GIF search", () => {
 });
 
 describe("renderEngineBatch for a profile's Subs", () => {
+  it("reads profile details and action availability from the user's own result", () => {
+    const result = user("50", "maker", {
+      super_following: true,
+      dm_permissions: { can_dm: true },
+      professional: { category: [{ id: 1, name: "Writer", icon_name: "IconBriefcaseStroke" }] },
+      legacy_extended_profile: {
+        birthdate: { month: 2, day: 29, visibility: "Public", year_visibility: "Self" },
+      },
+    });
+    const profile = renderEngineBatch(
+      "UserByScreenName",
+      { screen_name: "maker" },
+      {
+        data: { user: { result } },
+      },
+    ).users[0];
+    expect(profile).toMatchObject({
+      subscribed: true,
+      canMessage: true,
+      profileDetails: {
+        category: "Writer",
+        birthday: { month: 2, day: 29, year: null, visibility: "Public", yearVisibility: "Self" },
+      },
+    });
+    const lite = renderEngineBatch("TweetDetail", {}, { result }).users[0];
+    expect(lite?.subscribed).toBe(true);
+    expect(lite?.profileDetails).toBeUndefined();
+  });
+
   it("names a creator who offers Subscriptions, and reads X's subscribe prompt in place of posts", () => {
     const header = (eligible?: boolean) =>
       renderEngineBatch(
