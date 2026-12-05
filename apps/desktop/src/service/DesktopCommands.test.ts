@@ -632,14 +632,15 @@ it("loads X's composer once X's last one has gone, and types only once X's page 
     if (method === "Input.insertText") log.push(now < 3_000 ? "typing on Home" : "typing");
     return page.cdp(method, params);
   };
+  const creates = createRequests();
   const posting = postThroughComposer(
     {
       loadURL: async (url) =>
         void log.push(`load ${url}${at() < 2_000 ? " over X's composer" : ""}`),
     },
-    cdp,
+    answering(cdp, creates, () => "42", "41"),
     { ...post("second"), replyToPostId: "41" },
-    async () => "42",
+    creates,
     T0 + 60_000,
   );
   await vi.runAllTimersAsync();

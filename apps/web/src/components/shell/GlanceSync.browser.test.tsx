@@ -20,6 +20,7 @@ const settings = {
   dailyLibraryJobs: false,
   poolSharing: true,
   longPosts: null,
+  hidePromoted: false,
   videoAutoplay: true,
   voiceNotes: "",
   keywords: [],
