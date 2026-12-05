@@ -2180,7 +2180,7 @@ describe("renderEngineBatch around posts", () => {
     expect([realtime("Hour").key, realtime("Hour").postAnalytics]).toEqual([null, undefined]);
   });
 
-  it("reads X's Live analytics: the first page of the user's broadcasts and whether X has more, one broadcast's numbers, and one X no longer has", () => {
+  it("reads X's Live analytics: each page of the user's broadcasts, one broadcast's numbers and hours, and one X no longer has", () => {
     const broadcast = {
       broadcast_id: "1yNGaQLqqwdJj",
       state: "Ended",
@@ -2236,6 +2236,7 @@ describe("renderEngineBatch around posts", () => {
       "live",
       {
         kind: "list",
+        first: true,
         more: true,
         broadcasts: [
           row,
@@ -2254,14 +2255,19 @@ describe("renderEngineBatch around posts", () => {
         ],
       },
     ]);
-    // An empty offset is X's end; X's next pages, as its own list scrolls, are not read.
+    // An empty offset is X's end.
     expect(page(null, [broadcast], "").liveAnalytics).toEqual({
       kind: "list",
+      first: true,
       more: false,
       broadcasts: [row],
     });
-    const next = page({ offset: "MTc5NTUwMDAwMDAwMA" }, [broadcast]);
-    expect([next.key, next.liveAnalytics]).toEqual([null, undefined]);
+    // X's next pages, asked with X's offset as its own list scrolls, add to the first.
+    const next = page({ offset: "MTc5NTUwMDAwMDAwMA" }, [broadcast], "");
+    expect([next.key, next.liveAnalytics]).toEqual([
+      null,
+      { kind: "list", first: false, more: false, broadcasts: [row] },
+    ]);
     // X's own page reads the user's answer without its list as no broadcasts; an error alone,
     // with no user, says nothing.
     const listless = renderEngineBatch(
@@ -2271,9 +2277,19 @@ describe("renderEngineBatch around posts", () => {
         data: { viewer_v2: { user_results: { result: { __typename: "User", broadcasts: null } } } },
       },
     );
-    expect(listless.liveAnalytics).toEqual({ kind: "list", broadcasts: [], more: false });
+    expect(listless.liveAnalytics).toEqual({
+      kind: "list",
+      first: true,
+      broadcasts: [],
+      more: false,
+    });
     // Nor does X's cursor beside a missing list say there are more.
-    expect(page(null, null).liveAnalytics).toEqual({ kind: "list", broadcasts: [], more: false });
+    expect(page(null, null).liveAnalytics).toEqual({
+      kind: "list",
+      first: true,
+      broadcasts: [],
+      more: false,
+    });
     expect(
       renderEngineBatch("liveOverviewProviderQuery", { cursor: null }, { errors: [{}] })
         .liveAnalytics,
@@ -2293,7 +2309,10 @@ describe("renderEngineBatch around posts", () => {
             },
             demographic_counts: {
               total_demographic_counts: {
-                views_by_country: [{ key: "BD", value: "800" }],
+                views_by_country: [
+                  { key: "BD", value: "800" },
+                  { key: null, value: "3" },
+                ],
                 views_by_device: [{ key: "iPhone", value: "700" }],
               },
             },
@@ -2306,9 +2325,69 @@ describe("renderEngineBatch around posts", () => {
       "1yNGaQLqqwdJj",
       {
         kind: "broadcast",
-        broadcast: { ...row, concurrent: [0, 40, 120, 88] },
+        broadcast: {
+          ...row,
+          concurrent: [0, 40, 120, 88],
+          live: { views: 900, viewers: 300, minutesWatched: 3000 },
+          replay: { views: 384, viewers: 102, minutesWatched: 910 },
+          countries: [{ key: "BD", views: 800 }],
+          devices: [{ key: "iPhone", views: 700 }],
+        },
       },
     ]);
+    // A broadcast X counted nothing for yet: no split, no countries, no devices.
+    expect(
+      renderEngineBatch(
+        "liveDetailsQuery",
+        { broadcastId: "1yNGaQLqqwdJj" },
+        { data: { broadcast_by_rest_id: { ...broadcast, counts: null } } },
+      ).liveAnalytics,
+    ).toMatchObject({
+      broadcast: {
+        views: 0,
+        live: { views: 0, viewers: 0, minutesWatched: 0 },
+        countries: [],
+        devices: [],
+      },
+    });
+    // X's range asks for the broadcast's hours from its start: 48H, two days of them.
+    const hours = renderEngineBatch(
+      "liveDetailsTimeSeriesQuery",
+      { broadcastId: "1yNGaQLqqwdJj", startTime: 1795500000000, endTime: 1795672800000 },
+      {
+        data: {
+          broadcast_by_rest_id: {
+            counts_time_series: [
+              { timestamp: 1795500000000, total_counts: { views: "40", minutes_watched: "95" } },
+              { timestamp: 1795503600000, total_counts: { views: 12 } },
+              { total_counts: { views: "1" } },
+            ],
+            id: "QnJvYWRjYXN0OjF5TkdhUUxxcXdkSmo=",
+          },
+        },
+      },
+    );
+    expect([hours.key, hours.liveAnalytics]).toEqual([
+      "1yNGaQLqqwdJj:2",
+      {
+        kind: "hours",
+        broadcastId: "1yNGaQLqqwdJj",
+        from: "2026-11-24T06:00:00.000Z",
+        days: 2,
+        hours: [
+          { at: "2026-11-24T06:00:00.000Z", views: 40, minutesWatched: 95 },
+          { at: "2026-11-24T07:00:00.000Z", views: 12, minutesWatched: 0 },
+        ],
+      },
+    ]);
+    // X's page draws an answer without hours, or an error, as none.
+    expect(
+      renderEngineBatch(
+        "liveDetailsTimeSeriesQuery",
+        { broadcastId: "1yNGaQLqqwdJj", startTime: 1795500000000, endTime: 1796104800000 },
+        { errors: [{}] },
+      ).liveAnalytics,
+    ).toMatchObject({ kind: "hours", days: 7, hours: [] });
     // A broadcast X no longer has (deleted): X answers with none.
     const gone = renderEngineBatch(
       "liveDetailsQuery",

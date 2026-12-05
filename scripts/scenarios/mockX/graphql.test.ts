@@ -75,6 +75,7 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
   ["/i/account_analytics/spaces/900000700003"],
   ["/i/account_analytics/live"],
   ["/i/account_analytics/live/900000800001"],
+  ["/i/account_analytics/live/900000800001", "live:7D"],
   ["/i/account_analytics/live/900000800002"],
 ];
 

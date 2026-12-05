@@ -4,7 +4,9 @@ import type {
   EngineArticle,
   EngineBatch,
   EngineBookmarkFolder,
+  EngineBroadcastCounts,
   EngineBroadcastRow,
+  EngineBroadcastViews,
   EngineCommunity,
   EngineCommunityAdmin,
   EngineEntities,
@@ -1348,6 +1350,16 @@ export const encodeFolder = (f: EngineBookmarkFolder): Json => ({
  * it; `everyone` names the authors the batch does not, and `variables` are the request's. Calls no
  * screen lists answer `{ data: {} }`.
  */
+/** A broadcast's counts in one of X's columns; X sends them as strings. */
+const encodeBroadcastCounts = (c: EngineBroadcastCounts): Json => ({
+  views: String(c.views),
+  unique_viewers: String(c.viewers),
+  minutes_watched: String(c.minutesWatched),
+});
+const encodeBroadcastViews = (v: EngineBroadcastViews): Json => ({
+  key: v.key,
+  value: String(v.views),
+});
 /** One of the user's broadcasts as X's Live analytics answer it. */
 const encodeBroadcast = (b: EngineBroadcastRow): Json => {
   const ms = (iso: string | null) => (iso === null ? null : Date.parse(iso));
@@ -1360,13 +1372,7 @@ const encodeBroadcast = (b: EngineBroadcastRow): Json => {
     scheduled_start_time: ms(b.scheduledStart),
     image_url: b.imageUrl,
     private_chat: false,
-    counts: {
-      total_counts: {
-        views: String(b.views),
-        unique_viewers: String(b.viewers),
-        minutes_watched: String(b.minutesWatched),
-      },
-    },
+    counts: { total_counts: encodeBroadcastCounts(b) },
     id: btoa(`Broadcast:${b.broadcastId}`),
   };
 };
@@ -1565,7 +1571,7 @@ export function encodeBody(
             broadcasts: {
               broadcasts: a.broadcasts.map(encodeBroadcast),
               // X's empty offset is its end.
-              cursor: { offset: a.more ? String(a.broadcasts.length) : "" },
+              cursor: { offset: a.more ? (batch.bottom ?? String(a.broadcasts.length)) : "" },
             },
           });
     }
@@ -1579,7 +1585,37 @@ export function encodeBody(
             data: {
               broadcast_by_rest_id: {
                 ...encodeBroadcast(a.broadcast),
+                counts: {
+                  total_counts: encodeBroadcastCounts(a.broadcast),
+                  live_counts: encodeBroadcastCounts(a.broadcast.live),
+                  replay_counts: encodeBroadcastCounts(a.broadcast.replay),
+                },
+                demographic_counts: {
+                  total_demographic_counts: {
+                    views_by_country: a.broadcast.countries.map(encodeBroadcastViews),
+                    views_by_device: a.broadcast.devices.map(encodeBroadcastViews),
+                  },
+                },
                 concurrent_viewers_time_series: a.broadcast.concurrent,
+              },
+            },
+          };
+    }
+    case "liveDetailsTimeSeriesQuery": {
+      const a = batch.liveAnalytics;
+      return a?.kind !== "hours"
+        ? { data: {} }
+        : {
+            data: {
+              broadcast_by_rest_id: {
+                counts_time_series: a.hours.map((h) => ({
+                  timestamp: Date.parse(h.at),
+                  total_counts: {
+                    views: String(h.views),
+                    minutes_watched: String(h.minutesWatched),
+                  },
+                })),
+                id: btoa(`Broadcast:${a.broadcastId}`),
               },
             },
           };

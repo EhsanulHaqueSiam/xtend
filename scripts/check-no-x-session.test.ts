@@ -135,6 +135,12 @@ it("passes the committed engine fixtures and fails one that was not scrubbed", (
   ).toMatch(/id/);
   const big = "1999999999999999999";
   expect(problem(recorded, text(ranged(`${big}:7`, big, 7)))).toMatch(/id/);
+  // A broadcast's hours are keyed by the made-up broadcast and the days of X's range.
+  const hours = (key: string, broadcastId: string, days = 2) =>
+    `{"op":"liveDetailsTimeSeriesQuery","key":"${key}","liveAnalytics":{"kind":"hours","broadcastId":"${broadcastId}","days":${days}}}`;
+  expect(problem(recorded, text(hours("900000800001:2", "900000800001")))).toBeUndefined();
+  expect(problem(recorded, text(hours(`${big}:2`, big)))).toMatch(/id/);
+  expect(problem(recorded, text(hours("900000800001:4419", "900000800001", 4419)))).toMatch(/id/);
   for (const [real, why] of [
     [fake.replace("900000000001", "1985123456789012345"), /id "1985123456789012345"/],
     [fake.replace("900000000002", "44196397"), /id "44196397"/],

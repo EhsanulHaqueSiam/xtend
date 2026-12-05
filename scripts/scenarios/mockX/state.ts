@@ -781,6 +781,8 @@ export function createMockState(options: MockOptions = {}) {
 
   /** X's cursor for its GIF search's second page, as read live. */
   const GIF_NEXT = "go50c50";
+  /** Mock X's offset for the second page of the user's broadcasts in X's Live analytics. */
+  const LIVE_NEXT = "MTc5MzA4MDAwMDAwMA";
   /** Mock X's cursor for the second page of the user's Spaces in X's Space analytics. */
   const SPACES_NEXT = "spaces-2";
 
@@ -869,11 +871,47 @@ export function createMockState(options: MockOptions = {}) {
       }
       case "spacesDetailsProviderQuery":
         return fixture(op, s(variables, "id") ?? "") ?? null;
-      // X's Live analytics the same way: its first page, and a broadcast's own numbers.
-      case "liveOverviewProviderQuery":
-        return variables.cursor === null ? (fixture(op, "live") ?? null) : null;
+      // X's Live analytics: the fixture is X's first page; its next, asked with X's `{ offset }`
+      // cursor, is three older broadcasts made up here. A broadcast's numbers, and its hours for
+      // a range the fixture has.
+      case "liveOverviewProviderQuery": {
+        const b = fixture(op, "live");
+        const a = b?.liveAnalytics;
+        if (b === undefined || a?.kind !== "list") return null;
+        const asked = variables.cursor;
+        const offset =
+          typeof asked === "object" && asked !== null && "offset" in asked
+            ? String(asked.offset)
+            : undefined;
+        if (offset === undefined) return a.more ? { ...b, bottom: LIVE_NEXT } : b;
+        if (offset !== LIVE_NEXT) return null;
+        const last = a.broadcasts.at(-1)!;
+        const before = (iso: string | null, weeks: number) =>
+          iso === null ? null : new Date(Date.parse(iso) - weeks * 7 * 86_400_000).toISOString();
+        return {
+          ...b,
+          key: null,
+          bottom: null,
+          liveAnalytics: {
+            ...a,
+            first: false,
+            more: false,
+            broadcasts: [1, 2, 3].map((n) => ({
+              ...last,
+              broadcastId: `${last.broadcastId}${n}`,
+              title: `Older broadcast ${n}`,
+              startedAt: before(last.startedAt, n),
+              endedAt: before(last.endedAt, n),
+            })),
+          },
+        };
+      }
       case "liveDetailsQuery":
         return fixture(op, s(variables, "broadcastId") ?? "") ?? null;
+      case "liveDetailsTimeSeriesQuery": {
+        const days = (Number(variables.endTime) - Number(variables.startTime)) / 86_400_000;
+        return fixture(op, `${s(variables, "broadcastId") ?? ""}:${Math.round(days)}`) ?? null;
+      }
       case "AudioSpaceById": {
         const id = s(variables, "id") ?? "";
         const space = spaces.space(id);

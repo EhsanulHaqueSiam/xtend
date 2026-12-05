@@ -548,12 +548,14 @@ export interface EngineState {
   /** Spaces X answered with no Space (see `EngineBatch.spaceUnavailable`), until X sends one. */
   readonly spacesUnavailable: ReadonlySet<string>;
   /**
-   * X's Live analytics: the user's latest broadcasts once X listed them (its first page), whether X
-   * has more, and each broadcast's numbers (null for one X no longer has).
+   * X's Live analytics: the user's broadcasts once X listed them (its pages so far), whether X
+   * has more, each broadcast's numbers (null for one X no longer has), and its hours per range
+   * by `<broadcastId>:<days>`.
    */
   readonly broadcastList: ReadonlyArray<EngineBroadcastRow> | null;
   readonly broadcastMore: boolean;
   readonly broadcastStats: ReadonlyMap<string, EngineBroadcastStats | null>;
+  readonly broadcastHours: ReadonlyMap<string, BroadcastHours>;
   /** Each video's own page of X's analytics as X last sent it, and the posts X says carry it. */
   readonly videoStats: ReadonlyMap<string, EngineVideoStats>;
   readonly videoPosts: ReadonlyMap<string, ReadonlyArray<EngineAnalyticsPost>>;
@@ -567,6 +569,9 @@ interface PostStats {
   readonly audience?: ReadonlyArray<EngineAudienceRow>;
   readonly realtime?: EngineRealtime;
 }
+
+/** A broadcast's hours over the days X's range asked for. */
+export type BroadcastHours = Extract<EngineBatch["liveAnalytics"], { kind: "hours" }>;
 
 /** X's claim for its account analytics (GetUserClaims), Premium. */
 export const ANALYTICS_CLAIM = "subscriptions_feature_account_analytics";
@@ -744,6 +749,7 @@ export const emptyEngine: EngineState = {
   broadcastList: null,
   broadcastMore: false,
   broadcastStats: new Map(),
+  broadcastHours: new Map(),
   videoStats: new Map(),
   videoPosts: new Map(),
   postStats: new Map(),
@@ -1252,19 +1258,32 @@ function mergeSpaceList(
   };
 }
 
-/** X's broadcasts with this answer's: X's first page is its list now. */
+/** X's broadcasts with this answer's: X's first page starts the list, a later one adds to it. */
 function mergeLive(
   state: EngineState,
   batch: EngineBatch,
-): Pick<EngineState, "broadcastList" | "broadcastMore" | "broadcastStats"> {
-  const { broadcastList, broadcastMore, broadcastStats } = state;
+): Pick<EngineState, "broadcastList" | "broadcastMore" | "broadcastStats" | "broadcastHours"> {
+  const { broadcastList, broadcastMore, broadcastStats, broadcastHours } = state;
   const live = batch.liveAnalytics;
-  if (live === undefined) return { broadcastList, broadcastMore, broadcastStats };
-  if (live.kind === "list")
-    return { broadcastList: live.broadcasts, broadcastMore: live.more, broadcastStats };
+  const kept = { broadcastList, broadcastMore, broadcastStats, broadcastHours };
+  if (live === undefined) return kept;
+  if (live.kind === "list") {
+    const before = live.first ? [] : (broadcastList ?? []);
+    // X lists a broadcast once, where it first listed it.
+    const seen = new Set(before.map((b) => b.broadcastId));
+    return {
+      ...kept,
+      broadcastList: [...before, ...live.broadcasts.filter((b) => !seen.has(b.broadcastId))],
+      broadcastMore: live.more,
+    };
+  }
+  if (live.kind === "hours")
+    return {
+      ...kept,
+      broadcastHours: new Map(broadcastHours).set(`${live.broadcastId}:${live.days}`, live),
+    };
   return {
-    broadcastList,
-    broadcastMore,
+    ...kept,
     broadcastStats: new Map(broadcastStats).set(
       live.kind === "broadcast" ? live.broadcast.broadcastId : live.broadcastId,
       live.kind === "broadcast" ? live.broadcast : null,
