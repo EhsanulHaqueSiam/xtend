@@ -110,6 +110,11 @@ const answerFor = (call: TregCall, posted: Array<string>, nextPostId: () => stri
     posted.push(nextPostId());
     return { status: 201, cost: CHARGE.post, body: { data: { id: posted.at(-1) } } };
   }
+  // An image in one request; queued media posts upload through it.
+  if (method === "POST" && endpoint === "x/2/media/upload")
+    return ok({ data: { id: "1990000000000000900", media_key: "3_1990000000000000900" } }, 0.015);
+  if (method === "POST" && endpoint === "x/2/media/metadata")
+    return ok({ data: { id: "1990000000000000900" } }, 0.005);
   if (endpoint === "anyapi.x.search.posts")
     return ok(
       { output: { data: { items: [SEARCH_HIT, ...morePosts()], nextCursor: null } } },

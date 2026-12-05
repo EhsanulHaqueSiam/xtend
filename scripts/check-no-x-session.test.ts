@@ -123,6 +123,16 @@ it("passes the committed engine fixtures and fails one that was not scrubbed", (
   expect(problem(recorded, text(ranged("overview:44196397")))).toMatch(/id 44196397/);
   // Only X's own kinds and ranges, even when the answer names the same.
   expect(problem(recorded, text(ranged("overview:44196397", "overview", 44196397)))).toMatch(/id/);
+  // A made-up video's page is keyed by its media key, an id synth builds from a time alone; a real
+  // one carries X's worker and sequence bits.
+  const videoPage = (key: string) =>
+    `{"op":"videoDetailsProviderQuery","key":"${key}","videoAnalytics":{"kind":"video","video":{"mediaKey":"${key}"}}}`;
+  const madeUp = `13_${7_390_000_000_000n << 22n}`;
+  expect(problem(recorded, text(videoPage(madeUp)))).toBeUndefined();
+  expect(problem(recorded, text(videoPage("13_1985123456789012345")))).toMatch(/id/);
+  expect(
+    problem(recorded, text(videoPage(madeUp).replace(`"mediaKey":"${madeUp}"`, '"mediaKey":"x"'))),
+  ).toMatch(/id/);
   const big = "1999999999999999999";
   expect(problem(recorded, text(ranged(`${big}:7`, big, 7)))).toMatch(/id/);
   // A broadcast's hours are keyed by the made-up broadcast and the days of X's range.
@@ -154,6 +164,13 @@ it("passes the committed engine fixtures and fails one that was not scrubbed", (
       fake.replace(
         '"text":"https://t.co/s12"',
         '"url":"https://x.com/i/trending/1985123456789012345"',
+      ),
+      /real link/,
+    ],
+    [
+      fake.replace(
+        '"text":"https://t.co/s12"',
+        '"url":"https://x.com/i/events/1985123456789012345"',
       ),
       /real link/,
     ],

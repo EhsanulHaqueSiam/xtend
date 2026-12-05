@@ -1,4 +1,4 @@
-import type { Mark, ReplyTone } from "@xtend/contracts";
+import type { Mark, ReplyTone, ServiceSupervisor } from "@xtend/contracts";
 
 /** IPC between the main process, the app window's preload and the x.com webview's overlay preload. */
 
@@ -68,7 +68,7 @@ export interface SessionDownload {
 /** What the main process tells the app about its service and the x.com session at load time. */
 export interface BridgeInfo {
   readonly serviceToken: string;
-  readonly serviceMode: "child" | "launchd" | "remote" | "none";
+  readonly serviceMode: ServiceSupervisor | "remote";
   readonly remote: { readonly url: string; readonly token: string } | null;
   readonly accountId: number;
   /** This desktop as the service's device list knows it. */

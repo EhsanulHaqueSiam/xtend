@@ -58,21 +58,31 @@ app, free. X shows them only to Premium accounts: without Premium these sections
 paywall, and **Upgrade** opens X's own Premium page.
 
 - **X overview**: X's numbers for the range with their change on the range before, and one of
-  them by day as bars or a line. X's ranges are 7D, 2W, 4W, 3M and 1Y; X shows them, and the
-  numbers beside followers, once you have 50 followers.
+  them by day as bars or a line. X's ranges are 7D, 2W, 4W, 3M and 1Y, and 48H by the hour where
+  X offers it; X shows them, and the numbers beside followers, once you have 50 followers.
+  **Followers** has your verified followers and **Active followers**: how many followers were
+  active on X in the last hour, 3 hours, 6 hours or 24 hours. Picking a window picks it on X's
+  page too, and the count is X's latest answer for it.
 - **X content**: your posts in the range with X's impressions, likes, replies and reposts, by
-  type and sortable by column. A post opens its own Post Analytics.
-- **X video**: views, watch time, completion rate and average watch time, then your videos.
+  type and sortable by column. A post opens its page of X's analytics: X's totals for it, its last
+  hour by the minute (updated whenever X's page asks again, about every ten seconds while it is
+  open), and who engaged by gender, age, country, device and following, for one engagement at a
+  time.
+- **X video**: views, watch time, completion rate and average watch time, one of them by day,
+  **Video Completion** (how many views reached each quarter of a video), then your videos. A
+  video opens its own page on X's All time: its numbers, its views or watch time to date, its
+  Video Completion, the posts that carry it, and where and on what it was watched.
 - **X live**: your broadcasts with their status, date, minutes watched, views and viewers,
   filtered as X filters them (All, Live, Scheduled, Ended), more of them as you scroll down. A
   broadcast opens X's numbers for it split into Live, Replay and Total, its viewers by the minute
   once it is over, its views and watch time for 48H, 7D, 2W or 4W from its start, and where its
   views came from by country and device.
 - **X audience**: who engaged by gender, age, country, device and whether they follow you, for one
-  engagement at a time, and **Active times**: the hours of the week your audience engaged over
-  the last 28 days. Active times counts the engagement X's page asked about, Likes unless you
-  changed it on x.com, and says so when it differs from the one picked here.
-- **X Spaces**: the Spaces you hosted with their state, length, listeners, replays and speakers.
+  engagement at a time, and **Active times**: the hours of the week your audience engaged with it
+  over the last 28 days. Country lists your top five countries and then Other. Picking an
+  engagement here picks it on X's page too.
+- **X Spaces**: the Spaces you hosted with their state, length, listeners, replays and speakers,
+  more of them as you scroll down.
   A Space opens X's numbers for it (total participants, peak listeners at once, replays), its
   listeners over time and its speakers; a recorded one opens its recording.
 

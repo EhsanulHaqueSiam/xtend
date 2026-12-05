@@ -11,9 +11,10 @@ import type {
   EngineUser,
 } from "@xtend/contracts";
 
+import { EXPLORE_EVENT } from "../../../apps/web/src/components/xnative/engineFixtures.ts";
 import { articlesPage } from "./articles.ts";
 import { chatPage } from "./chat.ts";
-import { grokHistoryPage, grokPage } from "./grok.ts";
+import { grokHistoryPage, grokLegacyPage, grokPage } from "./grok.ts";
 import { settingsPage } from "./settings.ts";
 import {
   type GraphqlRequest,
@@ -51,12 +52,18 @@ const shortDate = (iso: string) =>
 /** A row of tabs as X draws them: links, or Home's buttons that switch its timeline. */
 const tabs = (
   label: string,
-  items: ReadonlyArray<{ label: string; href?: string; tab?: string; on: boolean }>,
+  items: ReadonlyArray<{
+    label: string;
+    href?: string;
+    tab?: string;
+    on: boolean;
+    menu?: string | undefined;
+  }>,
 ) =>
   `<nav role="tablist" aria-label="${esc(label)}" class="tabs">${items
     .map(
       (t) =>
-        `<${t.href === undefined ? "div" : `a href="${esc(t.href)}"`} role="tab" aria-selected="${t.on}" ${t.tab === undefined ? "" : `data-home-tab="${esc(t.tab)}"`} tabindex="0"><span>${esc(t.label)}</span></${t.href === undefined ? "div" : "a"}>`,
+        `<${t.href === undefined ? "div" : `a href="${esc(t.href)}"`} role="tab" aria-selected="${t.on}" ${t.tab === undefined ? "" : `data-home-tab="${esc(t.tab)}"`} tabindex="0"><span>${esc(t.label)}</span>${t.menu ?? ""}</${t.href === undefined ? "div" : "a"}>`,
     )
     .join("")}</nav>`;
 
@@ -175,7 +182,9 @@ const followButton = (u: EngineUser) =>
     : `<button data-testid="${u.userId}-follow" aria-label="Follow @${esc(u.handle)}" data-handle="${esc(u.handle)}">Follow</button>`;
 
 const trendRow = (t: EngineTrend, i: number) =>
-  `<div data-testid="trend" data-trend="${esc(t.name)}" role="link" tabindex="0" data-href="${esc(new URL(t.url).pathname + new URL(t.url).search)}"><div class="muted">${i + 1} · ${esc(t.context ?? "Trending")}</div><div style="font-weight:700"><span>${esc(t.name)}</span></div><button data-testid="caret" aria-label="More" aria-haspopup="menu" aria-expanded="false" data-menu="trend:${esc(t.name)}">…</button></div>`;
+  t.kind === "event"
+    ? `<a href="${esc(new URL(t.url).pathname)}">${esc(t.name)}</a>`
+    : `<div data-testid="trend" data-trend="${esc(t.name)}" role="link" tabindex="0" data-href="${esc(new URL(t.url).pathname + new URL(t.url).search)}"><div class="muted">${i + 1} · ${esc(t.context ?? "Trending")}</div><div style="font-weight:700"><span>${esc(t.name)}</span></div><button data-testid="caret" aria-label="More" aria-haspopup="menu" aria-expanded="false" data-menu="trend:${esc(t.name)}">…</button></div>`;
 
 const notificationRow = (n: EngineNotification, state: MockState) =>
   n.kind === "post"
@@ -223,6 +232,15 @@ const COMMUNITY_TABS = [
  * A page's list body: its posts in X's order, with what the capture lists around them, or the
  * tiles of X's GIF search.
  */
+/** X's buttons under a thread's replies, each a cell of its own as X draws its cursors. */
+const replyButtons = (b: EngineBatch | null) =>
+  (b?.replyMore ?? [])
+    .map(
+      (m) =>
+        `<div data-testid="cellInnerDiv"><div role="button" tabindex="0" data-mock-show-replies="${esc(m.cursor)}"><span>${esc(m.label)}</span></div></div>`,
+    )
+    .join("");
+
 export const postsOf = (b: EngineBatch | null, state: MockState) =>
   b === null
     ? ""
@@ -246,13 +264,16 @@ const gifTile = (g: EngineGif) =>
 const editor = (state: MockState, placeholder: string, text = "") =>
   `<div data-testid="tweetTextarea_0RichTextInputContainer" style="${state.formats ? "min-height: 24px" : "max-height: 720px; overflow-y: auto"}"><div data-testid="tweetTextarea_0" contenteditable="true" role="textbox" aria-label="Post text" data-placeholder="${placeholder}">${esc(text)}</div></div>`;
 
-/** X's composer toolbar: its GIF button opens X's GIF search, then `post` (Post or Reply). */
+/**
+ * X's composer toolbar: its file input (client.ts draws each file in the composer's attachments),
+ * its GIF button that opens X's GIF search, then `post` (Post or Reply).
+ */
 // X's audience button ("Everyone"), as live only on /compose/post, never Home's composer; kept out
 // of the flow so the page keeps its height.
 const AUDIENCE =
   '<button aria-label="Choose audience" style="position: absolute; top: 0; right: 0"><span>Everyone</span></button>';
 const toolBar = (post: string, audience = false) =>
-  `<div data-testid="toolBar" style="position: relative">${audience ? AUDIENCE : ""}<button data-testid="gifSearchButton" aria-label="Add a GIF">GIF</button>${post}</div>`;
+  `<div data-testid="toolBar" style="position: relative">${audience ? AUDIENCE : ""}<input type="file" data-testid="fileInput" multiple accept="image/*,video/*" hidden><button data-testid="gifSearchButton" aria-label="Add a GIF">GIF</button>${post}</div>`;
 /** X's Who to follow among a timeline's posts: header, people with Follow, Show more. */
 const whoToFollow = (m: EngineModule, b: EngineBatch) =>
   `<aside aria-label="${esc(m.title)}"><h2>${esc(m.title)}</h2>${m.userIds
@@ -288,12 +309,32 @@ const ANALYTICS_TABS = [
   ["spaces", "Spaces"],
 ] as const;
 const ANALYTICS_RANGES: Readonly<Record<string, ReadonlyArray<string>>> = {
-  overview: ["7D", "2W", "4W", "3M", "1Y"],
+  // 48H while X's hourly overview is on (rweb_analytics_hourly_overview_enabled).
+  overview: ["48H", "7D", "2W", "4W", "3M", "1Y"],
   content: ["7D", "2W", "4W", "3M"],
   video: ["7D", "2W", "4W", "3M", "1Y"],
   audience: ["7D", "28D", "3M"],
 };
+/** X's audience metric dropdown (bundle.AccountAnalytics), by X's metric id, in X's order. */
+const AUDIENCE_METRICS = [
+  ["Likes", "Likes"],
+  ["Impressions", "Impressions"],
+  ["Bookmark", "Bookmarks"],
+  ["Share", "Shares"],
+  ["Follows", "New follows"],
+  ["Replies", "Replies"],
+  ["Retweets", "Reposts"],
+  ["ProfileVisits", "Profile visits"],
+] as const;
+/** X's Active followers windows, by X's id, in X's order, with the trigger's short word. */
+const ACTIVE_WINDOWS = [
+  ["OneHour", "Last hour", "1h"],
+  ["ThreeHours", "Last 3 hours", "3h"],
+  ["SixHours", "Last 6 hours", "6h"],
+  ["OneDay", "Last 24 hours", "24h"],
+] as const;
 const ANALYTICS_DAYS: Readonly<Record<string, number>> = {
+  "48H": 2,
   "7D": 7,
   "2W": 14,
   "4W": 28,
@@ -509,6 +550,9 @@ export function route(
   const lower = first.toLowerCase();
 
   if (lower === "i" && second === "radar" && fourth === undefined) return radarPage(state, third);
+  // X's reply intent (the desktop's way into a reply) opens the composer on the post it names.
+  if (lower === "intent" && second === "post")
+    return { title: "X", requests: [], redirect: `/compose/post${url.search}`, render: () => "" };
   // X's Spaces (bundle.AudioSpacePeek, AudioSpaceStart): /i/spaces/<id> opens its peek.
   if (lower === "i" && second === "spaces" && third !== undefined) {
     if (third === "start")
@@ -526,6 +570,21 @@ export function route(
     const page = grokHistoryPage(state.grok);
     return { title: page.title, requests: [], render: () => page.html };
   }
+  // X's Imagine (bundle.Imagine), a route X opens as a dialog; its source rides in X's route state.
+  if (lower === "i" && second === "imagine" && third === undefined)
+    return {
+      title: "Imagine / X",
+      requests: [],
+      render: () => routeDialog("Imagine", state.imagine.page(q.get("source")), state.compact),
+    };
+  if (lower === "i" && second === "grok" && third === undefined && state.grok.legacy) {
+    const page = grokLegacyPage(state.grok, q.get("conversation"));
+    return {
+      title: page.title,
+      requests: [{ op: "GrokHistory", variables: {} }],
+      render: () => page.html,
+    };
+  }
   if (lower === "i" && second === "grok" && (third === undefined || third === "c")) {
     const page = grokPage(state.grok, url.pathname, q.get("conversation"));
     return { title: page.title, requests: [], render: () => page.html };
@@ -541,15 +600,19 @@ export function route(
     return { title: "Settings / X", requests: [], render: () => settings };
   if (lower === "i" && second === "chat") {
     const page = chatPage(state.chat, url.pathname);
-    return { title: page.title, requests: [], render: () => page.html };
+    return { title: page.title, requests: [r("ViewerBadgeCounts", {})], render: () => page.html };
   }
   if (url.pathname === "/home") {
+    // Following's sort rides on its tab (client.ts): X keeps it, Recent until the user picks.
+    const popular = homeTab === "following:popular";
+    const open = popular ? "following" : homeTab;
     const feed =
-      homeTab === "following"
+      open === "following"
         ? r("HomeLatestTimeline", {
             count: 20,
             includePromotedContent: true,
             latestControlAvailable: true,
+            enableRanking: popular,
           })
         : homeTab.startsWith("tag:")
           ? r("HomeTimeline", { count: 20, tag: homeTab.slice(4) })
@@ -580,7 +643,15 @@ export function route(
       render: ([, b]) =>
         `${tabs(
           "Home timeline",
-          all.map((t) => ({ ...t, on: t.tab === homeTab })),
+          all.map((t) => ({
+            ...t,
+            on: t.tab === open,
+            // X's arrow after the open Following tab's name opens its sort menu.
+            menu:
+              t.tab === open && open === "following"
+                ? `<button aria-haspopup="menu" aria-expanded="false" aria-label="Sort Following" data-menu="following"></button>`
+                : undefined,
+          })),
         )}
         <div class="composer">${editor(state, "What's happening?")}${toolBar('<button data-testid="tweetButtonInline" disabled>Post</button>')}</div>
         <section data-list>${postsOf(b ?? null, state)}</section>`,
@@ -705,14 +776,14 @@ export function route(
       ],
       paged: tab.id === "for_you" ? 0 : undefined,
       render: ([b]) =>
-        `<div class="bar"><input aria-label="Search query" placeholder="Search"><a href="/settings/explore" aria-label="Settings">⚙</a></div>${tabs(
+        `<div class="bar"><input data-testid="SearchBox_Search_Input" aria-label="Search query" placeholder="Search"><a href="/settings/explore" aria-label="Settings">⚙</a></div>${tabs(
           "Explore",
           state.exploreTabs.map((t) => ({
             label: t.label,
             href: t.id === "for_you" ? "/explore" : `/explore/tabs/${t.id}`,
             on: t.id === tab.id,
           })),
-        )}${tab.id === "trending" ? `<div class="banner">Global Trending</div>` : ""}<section data-list>${(
+        )}${tab.id === "trending" ? `<a class="banner" href="/i/jf/global-trending/home">Global Trending</a>` : ""}<section data-list>${(
           b?.trends ?? []
         )
           .map((t, i) => `<div data-trend-slot style="height:120px">${trendRow(t, i)}</div>`)
@@ -742,7 +813,7 @@ export function route(
             href: `/search?q=${encodeURIComponent(query)}&src=typed_query${t.f === null ? "" : `&f=${t.f}`}`,
             on: t.product === tab.product,
           })),
-        )}<section data-list>${tab.product === "People" ? peopleOf(b ?? null) : postsOf(b ?? null, state)}</section>`,
+        )}<section data-list>${tab.product === "People" ? peopleOf(b ?? null) : tab.product === "Lists" ? (b?.lists ?? []).map(listRow).join("") : postsOf(b ?? null, state)}</section>`,
     };
   }
   if (lower === "i" && second === "connect_people") {
@@ -865,21 +936,28 @@ export function route(
           }`;
         },
       };
+    // X lists them in a box of their own, as cards with X's buttons, and asks for its next page
+    // as a row under the list comes into view (`data-x-sentinel`).
+    const spaceRows = (b: EngineBatch | null) => {
+      const a = b?.spaceAnalytics;
+      return (a?.kind === "list" ? a.spaces : [])
+        .map(
+          (sp) =>
+            `<div data-testid="space-analytics-row" style="padding:32px 16px"><a href="/i/account_analytics/spaces/${esc(sp.spaceId)}"><b>${esc(sp.title)}</b></a> <span>${esc(sp.state)}</span> <button type="button" title="View Space Analytics">↗</button></div>`,
+        )
+        .join("");
+    };
     return {
       title: "Analytics / X",
       requests: [r("spacesOverviewProviderQuery", { cursor: null, limit: 30 })],
+      paged: 0,
+      more: spaceRows,
       render: ([b]) => {
         const a = b?.spaceAnalytics;
-        const rows = a?.kind === "list" ? a.spaces : [];
         return `${header("Analytics")}<div role="button" aria-label="Filter spaces">All</div>${
-          rows.length === 0
+          a?.kind !== "list" || a.spaces.length === 0
             ? "<p>No spaces available for the selected filter</p>"
-            : rows
-                .map(
-                  (sp) =>
-                    `<a href="/i/account_analytics/spaces/${esc(sp.spaceId)}" data-testid="space-analytics-row"><b>${esc(sp.title)}</b> <span>${esc(sp.state)}</span></a>`,
-                )
-                .join("")
+            : `<div style="height:calc(100vh - 60px);overflow-y:auto"><div data-list>${spaceRows(b ?? null)}</div>${a.more ? '<div data-x-sentinel style="padding:16px"></div>' : ""}</div>`
         }`;
       },
     };
@@ -951,6 +1029,63 @@ export function route(
       },
     };
   }
+  // A video's own page and a post's page of X's analytics (bundle.AccountAnalytics), as X's lists
+  // open them; X's paywall without Premium.
+  if (
+    lower === "i" &&
+    second === "account_analytics" &&
+    (third === "video" || third === "content") &&
+    fourth !== undefined
+  ) {
+    if (!state.premium) return route(state, "/i/account_analytics", homeTab);
+    const id = decodeURIComponent(fourth);
+    if (third === "video")
+      return {
+        title: "Analytics / X",
+        requests: [
+          r("videoDetailsProviderQuery", { id, end_time_ms: Date.now(), granularity: null }),
+          r("videoDetailsProviderMediaPostsQuery", { id }),
+        ],
+        render: ([b]) =>
+          `${header("Analytics")}<button type="button" aria-label="Back to videos">←</button>${
+            b?.videoAnalytics?.kind === "video"
+              ? `<h2>${esc(b.videoAnalytics.video.name || "Untitled")}</h2><h2>Video Completion</h2>`
+              : ""
+          }`,
+      };
+    // X's realtime chart asks for the hour up to now; here the fixture's now.
+    const realtime = state.fixture("postDetailsProviderRealtimeDataQuery", id)?.postAnalytics;
+    const to = realtime?.kind === "realtime" ? Date.parse(realtime.realtime.to) : Date.now();
+    return {
+      title: "Analytics / X",
+      requests: [
+        r("postDetailsProviderMetricsTotalQuery", {
+          rest_id: id,
+          requested_metrics: ["Impressions", "Likes", "Replies", "Retweets", "Bookmark", "Share"],
+          from_time: new Date(to - 30 * DAY_MS).toISOString(),
+          to_time: new Date(to).toISOString(),
+        }),
+        r("postDetailsProviderAudienceQuery", {
+          rest_id: id,
+          dimensions: ["Age", "Gender", "EngagementType", "ClientAppId", "IsInNetwork"],
+          from_time_incl: to - 30 * DAY_MS,
+          to_time_excl: to,
+        }),
+        r("postDetailsProviderRealtimeDataQuery", {
+          restId: id,
+          fromTimestamp: to - 3_600_000,
+          toTimestamp: to,
+          granularity: "OneMinute",
+        }),
+      ],
+      render: ([b]) =>
+        `${header("Analytics")}<button type="button" aria-label="Back to content">←</button><h2>Post Analytics</h2>${
+          b?.postAnalytics?.kind === "totals"
+            ? `<div data-testid="analytics-tile"><span>Impressions</span> <span>${b.postAnalytics.metrics.Impressions ?? 0}</span></div>`
+            : ""
+        }`,
+    };
+  }
   if (lower === "i" && second === "account_analytics") {
     const page = third ?? "overview";
     const labels = ANALYTICS_RANGES[page];
@@ -972,7 +1107,12 @@ export function route(
             ? `${header("Analytics")}${nav}`
             : `${header("Analytics")}<div role="dialog" data-testid="analytics-paywall"><h2>Advanced analytics with Plus</h2><p>See your profile analytics, understand your audience and more. Upgrade to continue.</p><a href="/i/premium_sign_up">Upgrade</a><button type="button">Maybe later</button></div>`,
       };
-    const range = labels.includes(homeTab) ? homeTab : "7D";
+    // The page's tab is its range, then on Audience the metric its dropdown shows, then on the
+    // overview the window its Active followers tile shows.
+    const [rangeTab = "", metricTab = "", windowTab = ""] = homeTab.split(":");
+    const activeWindow = ACTIVE_WINDOWS.find(([id]) => id === windowTab) ?? ACTIVE_WINDOWS[3];
+    const range = labels.includes(rangeTab) ? rangeTab : "7D";
+    const metric = AUDIENCE_METRICS.find(([id]) => id === metricTab) ?? AUDIENCE_METRICS[0];
     const days = ANALYTICS_DAYS[range]!;
     // X's analytics end with today, here the made-up overview's last day; ranges start at midnight.
     const week = state.fixture("accountOverviewDailyQuery", "overview:7")!.accountAnalytics!;
@@ -988,38 +1128,55 @@ export function route(
     const tile = (label: string, value: string) =>
       `<div data-testid="analytics-tile"><span>${esc(label)}</span> <span>${esc(value)}</span></div>`;
     const top = (title: string) => `${header("Analytics")}${nav}<h2>${title}</h2>${buttons}`;
-    if (page === "overview")
+    if (page === "overview") {
+      const ranged = {
+        current_from: from,
+        current_from_iso: iso(from),
+        current_to: end,
+        current_to_iso: iso(end),
+        prev_from: from - days * DAY_MS,
+        prev_from_iso: iso(from - days * DAY_MS),
+        prev_to: from,
+        prev_to_iso: iso(from),
+        show_realtime_active_followers: true,
+        show_verified_followers: true,
+      };
+      // X's 48H asks by the hour; its tile asks for any window but the day the overview carries.
+      const [windowId, windowLabel, windowShort] = activeWindow;
       return {
         title: "Analytics / X",
         requests: [
-          r("accountOverviewDailyQuery", {
-            current_from: from,
-            current_from_iso: iso(from),
-            current_to: end,
-            current_to_iso: iso(end),
-            prev_from: from - days * DAY_MS,
-            prev_from_iso: iso(from - days * DAY_MS),
-            prev_to: from,
-            prev_to_iso: iso(from),
-            backfill_from: end - 2 * DAY_MS,
-            backfill_to: end,
-            show_realtime_active_followers: false,
-            show_verified_followers: true,
-          }),
+          range === "48H"
+            ? r("accountOverviewHourlyQuery", ranged)
+            : r("accountOverviewDailyQuery", {
+                ...ranged,
+                backfill_from: end - 2 * DAY_MS,
+                backfill_to: end,
+              }),
+          ...(windowId === "OneDay" ? [] : [r("activeFollowersTileQuery", { window: windowId })]),
         ],
-        render: ([b]) => {
+        render: ([b, w]) => {
           const a = b?.accountAnalytics;
           if (a?.kind !== "overview") return top("Account overview");
           const total = (m: string) => a.daily.reduce((n, d) => n + (d[m] ?? 0), 0);
           const engagements = ANALYTICS_ENGAGING.reduce((n, m) => n + total(m), 0);
+          const active = windowId === "OneDay" ? a.activeFollowers : w?.activeFollowers;
+          // X's window dropdown is a Base UI Menu: its radio items drawn only while it is open.
           return `${top("Account overview")}<div class="tiles">${[
             tile("Impressions", total("Impressions").toLocaleString("en")),
             tile("Engagements", engagements.toLocaleString("en")),
             tile("Likes", total("Likes").toLocaleString("en")),
             tile("Reposts", total("Retweets").toLocaleString("en")),
-          ].join("")}</div>`;
+          ].join("")}</div><h2>Followers</h2>${tile(
+            "Active followers",
+            active === undefined || active === null ? "–" : active.count.toLocaleString("en"),
+          )}<button type="button" aria-label="Active window: ${windowLabel}" data-window-select>${windowShort}</button><template data-window-options>${ACTIVE_WINDOWS.map(
+            ([id, label]) =>
+              `<div role="menuitemradio" aria-checked="${id === windowId}" data-window="${id}">${label}</div>`,
+          ).join("")}</template>`;
         },
       };
+    }
     if (page === "content")
       return {
         title: "Analytics / X",
@@ -1081,10 +1238,15 @@ export function route(
           to_time_excl: end - 1,
           heatmap_from_time_incl: iso(end - 28 * DAY_MS),
           heatmap_to_time_excl: iso(end - 1),
-          requested_metrics: ["Likes"],
+          requested_metrics: [metric[0]],
         }),
       ],
-      render: () => `${top("Audience")}<section>Gender</section><section>Age</section>`,
+      // X's metric dropdown is Base UI's Select: a combobox showing the pick, its options drawn
+      // in a popup only while open.
+      render: () =>
+        `${top("Audience")}<button type="button" role="combobox" aria-haspopup="listbox" data-metric-select>${metric[1]}</button><template data-metric-options>${AUDIENCE_METRICS.map(
+          ([id, label]) => `<div role="option" data-metric="${id}">${label}</div>`,
+        ).join("")}</template><section>Gender</section><section>Age</section>`,
     };
   }
   if (url.pathname === "/i/jf/creators/inspiration/top_posts") {
@@ -1508,6 +1670,20 @@ export function route(
         ),
     };
   }
+  if (url.pathname === new URL(EXPLORE_EVENT.url).pathname) {
+    return {
+      title: `${EXPLORE_EVENT.name} on X`,
+      requests: [],
+      render: () =>
+        `${header("Event")}<div class="bar"><h1>${esc(EXPLORE_EVENT.name)}</h1><p>${esc(EXPLORE_EVENT.context)}</p></div>`,
+    };
+  }
+  if (url.pathname === "/i/jf/global-trending/home")
+    return {
+      title: "Global Trending / X",
+      requests: [],
+      render: () => header("Global Trending"),
+    };
   // X's news story: its summary, then the posts of the tab `?timeline=` names (the first, without).
   if (lower === "i" && second === "trending" && third !== undefined && fourth === undefined) {
     const story = state.batchFor("AiTrendByRestId", { trendId: third })?.story;
@@ -1655,10 +1831,15 @@ export function route(
           title: "Messages / X",
           requests: [],
           render: () =>
-            routeDialog(
-              "Send post",
-              `<input aria-label="Search people" placeholder="Search people"><button disabled>Send</button>`,
-            ),
+            q.has("recipient_id")
+              ? routeDialog(
+                  "New message",
+                  `<p>@${esc(state.user(q.get("recipient_id") ?? "")?.handle ?? "")}</p><textarea aria-label="Message"></textarea><button disabled>Send</button>`,
+                )
+              : routeDialog(
+                  "Send post",
+                  `<input aria-label="Search people" placeholder="Search people"><button disabled>Send</button>`,
+                ),
         }
       : {
           title: "Chat / X",
@@ -1690,7 +1871,7 @@ export function route(
       render: () =>
         routeDialog(
           "Edit profile",
-          `<button data-testid="Profile_Save_Button">Save</button><button aria-label="Add banner photo" data-pick="banner">📷</button><button aria-label="Add avatar photo" data-pick="avatar">📷</button>${field("Name", "displayName", u.name)}<label>Bio <textarea name="description">${esc(u.bio)}</textarea></label>${field("Location", "location", u.location ?? "")}${field("Website", "url", u.website?.url ?? "")}`,
+          `<button data-testid="Profile_Save_Button">Save</button><button aria-label="Add banner photo" data-pick="banner">📷</button><button aria-label="Add avatar photo" data-pick="avatar">📷</button><button aria-label="Edit with Imagine" data-mock-imagine="edit" data-photo="${esc(u.avatarUrl ?? "")}">✦</button>${state.imagine.picked === null ? "" : `<span hidden data-imagine-picked="${state.imagine.picked}"></span>`}${field("Name", "displayName", u.name)}<label>Bio <textarea name="description">${esc(u.bio)}</textarea></label>${field("Location", "location", u.location ?? "")}${field("Website", "url", u.website?.url ?? "")}`,
         ),
     };
   }
@@ -1705,7 +1886,7 @@ export function route(
         routeDialog(
           "",
           editing === undefined
-            ? `${editor(state, "What's happening?")}${toolBar('<button data-testid="tweetButton">Post</button>', true)}`
+            ? `${editor(state, "What's happening?")}<div data-testid="attachments"></div>${toolBar('<button data-testid="tweetButton">Post</button>', true)}`
             : `${editor(state, "What's happening?", editing.text)}${toolBar(`<button data-testid="tweetButton" data-edit="${editing.postId}">Update</button>`)}`,
         ),
     };
@@ -1789,6 +1970,15 @@ export function route(
               .join("")}</div>`,
         };
       }
+      if (fourth === "hidden")
+        return {
+          title: "Hidden replies / X",
+          requests: [
+            r("ModeratedTimeline", { rootTweetId: id, count: 20, includePromotedContent: false }),
+          ],
+          render: ([b]) =>
+            `${header("Hidden replies")}<section data-list>${postsOf(b ?? null, state)}</section>`,
+        };
       if (fourth === "quotes" || fourth === "retweets" || fourth === "likes") {
         const tab = fourth;
         return {
@@ -1811,6 +2001,15 @@ export function route(
             ])}<section data-list>${tab === "quotes" ? postsOf(b ?? null, state) : peopleOf(b ?? null)}</section>`,
         };
       }
+      if (fourth === "history")
+        return {
+          title: "Edit History / X",
+          requests: [
+            r("TweetEditHistory", { tweetId: id, withQuickPromoteEligibilityTweetFields: true }),
+          ],
+          render: ([b]) =>
+            `${header("Edit History")}<section data-list>${postsOf(b ?? null, state)}</section>`,
+        };
       const sort = (q.get("sort_replies") ?? "relevance") as keyof typeof SORTS;
       const mode = MODES[sort] ?? "Relevance";
       return {
@@ -1839,8 +2038,11 @@ export function route(
             )
             .join(
               "",
-            )}</section><div data-testid="inline_reply_offscreen">${editor(state, "Post your reply")}<button data-testid="tweetButtonInline" disabled>Reply</button></div>`;
+            )}${replyButtons(b)}</section><div data-testid="inline_reply_offscreen">${editor(state, "Post your reply")}<button data-testid="tweetButtonInline" disabled>Reply</button></div>`;
         },
+        // No scroll paging: X's buttons fetch a thread's next replies (`data-mock-show-replies`).
+        paged: 0,
+        more: (b) => postsOf(b, state) + replyButtons(b),
       };
     }
     if (second === "communities") {
@@ -1901,9 +2103,30 @@ export function route(
     if (second === "about" && u !== undefined)
       return {
         title: `About @${u.handle} / X`,
-        requests: [r("UserByScreenName", { screen_name: u.handle })],
-        render: () =>
-          `${header("About this account")}<div><h2>${esc(u.name)}</h2><div>@${esc(u.handle)}</div>${u.joinedAt === null ? "" : `<div>Date joined ${esc(new Date(u.joinedAt).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }))}</div>`}<div>Account based in ${esc(u.location ?? "Unknown")}</div></div>`,
+        requests: [r("AboutAccountQuery", { screenName: u.handle })],
+        render: ([b]) => {
+          const a = b?.about;
+          if (a == null)
+            return `${header("About this account")}<div>This account doesn't exist</div>`;
+          const month = (iso: string) =>
+            new Date(iso).toLocaleDateString("en-US", {
+              month: "long",
+              year: "numeric",
+              timeZone: "UTC",
+            });
+          const row = (label: string, value?: string) =>
+            `<div data-x-about-row><span>${esc(label)}</span>${value === undefined ? "" : `<span>${esc(value)}</span>`}</div>`;
+          return `${header("About this account")}<div><h2>${esc(a.name)}</h2><div>@${esc(a.handle)}</div>${[
+            a.joinedAt === null
+              ? ""
+              : row("Date joined", [month(a.joinedAt), a.joinedIn].filter(Boolean).join(", ")),
+            a.basedIn === null ? "" : row("Account based in", a.basedIn),
+            a.verifiedSince === null ? "" : row("Verified", `Since ${month(a.verifiedSince)}`),
+            a.idVerified ? row("ID Verified") : "",
+            a.affiliate === null ? "" : row(`An affiliate of @${a.affiliate.handle}`),
+            a.connectedVia === null ? "" : row("Connected via", a.connectedVia),
+          ].join("")}</div>`;
+        },
       };
     const people = PEOPLE_TABS.find((t) => t.path === second);
     if (people !== undefined && u !== undefined) {
@@ -1973,10 +2196,10 @@ export function route(
         const buttons = own
           ? `<a href="/settings/profile" data-testid="editProfileButton">Edit profile</a>`
           : `<button data-testid="userActions" aria-label="More" aria-haspopup="menu" aria-expanded="false" data-menu="profile:${esc(live.handle)}">…</button>
-             <a href="/messages/compose?recipient_id=${live.userId}" data-testid="sendDMFromProfile" aria-label="Message">✉</a>
+             ${live.canMessage === true ? `<a href="/messages/compose?recipient_id=${live.userId}" data-testid="sendDMFromProfile" aria-label="Message">✉</a>` : ""}
              ${live.youFollow ? `<button aria-label="${bell ? "Turn off post notifications" : "Turn on post notifications"}" data-bell="${live.userId}">🔔</button>` : ""}
              <span>${followButton(live)}</span>
-             ${state.isCreator(live.userId) ? `<button aria-label="Subscribe to @${esc(live.handle)}" data-subscribe="${live.userId}">Subscribe</button>` : ""}`;
+             ${live.subscribed === true ? "<span>Subscribed</span>" : state.isCreator(live.userId) ? `<button aria-label="Subscribe to @${esc(live.handle)}" data-subscribe="${live.userId}">Subscribe</button>` : ""}`;
         return `${header(live.name)}<div data-testid="UserProfileHeader_Items">
           <img alt="" src="${esc(live.bannerUrl ?? "")}" class="banner-img">
           <div class="profile-row">${avatar(live.avatarUrl, live.handle)}<div class="profile-actions">${buttons}</div></div>

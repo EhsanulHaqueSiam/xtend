@@ -3,7 +3,7 @@
 **Will this get my account suspended?**
 Browsing through the session view is your own browser session doing what a browser does;
 nothing is replayed, and Clean X is CSS only. The only writes through your session are ones
-you click yourself, a reply from Engage or a post with media, one at a time at a human pace,
+you click yourself, a reply from Engage or a post you send now, one at a time at a human pace,
 which is no different from using X. Turn **Act through X for what I click** off in Settings
 and replies go through the API instead. Everything else that writes goes through X's official
 API, declared and billed. Automations never touch the session.
@@ -43,8 +43,7 @@ They are built from what the session view observed. Browse X in the desktop app 
 
 **A queued post did not go out.**
 The service must be running at the slot: the app open, or `xtend service install` done, or a
-remote service. A post with media also needs the desktop app open, since it goes through your
-session. Check Compose's Failed section for the reason, and Settings for the budget.
+remote service. Check Compose's Failed section for the reason, and Settings for the budget.
 
 **How do I move Xtend to another machine?**
 Copy `~/.xtend`. The X session is not in it; sign in again in the new app.

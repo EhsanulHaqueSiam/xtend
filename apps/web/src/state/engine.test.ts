@@ -30,6 +30,7 @@ import {
   gameSurface,
   type EngineState,
   gifSurface,
+  hiddenSurface,
   hideTrend,
   inspirationSurface,
   listFollowing,
@@ -112,6 +113,16 @@ const batch = (
   ...extra,
 });
 
+it("keeps the last Chat badge count until X sends another, including zero", () => {
+  const viewer = { userId: "1", handle: "ann", name: "Ann", avatarUrl: null };
+  const signedIn = mergeBatch(emptyEngine, batch("Viewer", [], { viewer }));
+  const unread = mergeBatch(signedIn, batch("ViewerBadgeCounts", [], { chatUnread: 3 }));
+  expect(mergeBatch(unread, batch("HomeTimeline", [])).chatUnread).toBe(3);
+  expect(mergeBatch(unread, batch("ViewerBadgeCounts", [], { chatUnread: 0 })).chatUnread).toBe(0);
+  const other = { userId: "2", handle: "bea", name: "Bea", avatarUrl: null };
+  expect(mergeBatch(unread, batch("Viewer", [], { viewer: other })).chatUnread).toBe(0);
+});
+
 it("keeps X's order, leaves quoted posts out of the list, and holds newer posts behind the pill", () => {
   let state = mergeBatch(
     emptyEngine,
@@ -151,6 +162,18 @@ it("keeps X's order, leaves quoted posts out of the list, and holds newer posts 
   expect(state.waiting.following).toEqual(["3"]);
   state = showWaiting(state, "following");
   expect(state.lists.following).toEqual(["3", "2", "1", "0"]);
+
+  // Following sorted Popular is its own list, and the sort X shows now.
+  expect(state.followingSort).toBe("Recent");
+  state = mergeBatch(
+    state,
+    batch("HomeLatestTimeline", [post("1", "2026-10-31T01:00:00Z")], { key: "popular" }),
+  );
+  expect([state.followingSort, state.lists["following:popular"], state.lists.following]).toEqual([
+    "Popular",
+    ["1"],
+    ["3", "2", "1", "0"],
+  ]);
 
   // An operation no screen draws only feeds the store.
   state = mergeBatch(state, batch("UserFollowers", [post("7", "2026-10-29T00:00:00Z")]));
@@ -313,11 +336,17 @@ it("files pinned Home tabs, Lists, Communities and Explore tabs under their own 
     "search:Latest:from:theo",
     "search",
   ]);
+  // X's Lists tab is a search of its own, which lists Lists, not posts.
+  expect(surfacesOf({ op: "SearchTimeline", key: "Lists:react" })).toEqual([
+    "search:Lists:react",
+    "search",
+  ]);
   expect(surfacesOf({ op: "TweetDetail", key: "42" })).toEqual(["post:42", "post"]);
   expect(surfacesOf({ op: "TweetDetail", key: "42:Recency" })).toEqual([
     postSurface("42", "Recency"),
     "post",
   ]);
+  expect(surfacesOf({ op: "ModeratedTimeline", key: "42" })).toEqual([hiddenSurface("42")]);
   expect(surfacesOf({ op: "Retweeters", key: "42" })).toEqual(["reposters:42"]);
   expect(surfacesOf({ op: "Favoriters", key: "42" })).toEqual(["likers:42"]);
   expect(surfacesOf({ op: "ListMembers", key: "list:12" })).toEqual(["listMembers:12"]);
@@ -875,13 +904,47 @@ it("keeps notifications in X's order, newer on top, people by surface, and follo
   expect([...state.asked]).toEqual([["5", false]]);
   expect(askFollow(state, "5", null).asked.size).toBe(0);
 
-  // A creator's Subscriptions hold when a later response names them without saying.
+  // A timeline can carry less detail than the profile it names.
+  const profileDetails = { category: "Writer", birthday: null };
   state = mergeBatch(
     state,
-    batch("UserByScreenName", [], { users: [{ ...user("5", "theo"), offersSubscriptions: true }] }),
+    batch("UserByScreenName", [], {
+      users: [
+        {
+          ...user("5", "theo"),
+          offersSubscriptions: true,
+          subscribed: true,
+          canMessage: true,
+          profileDetails,
+        },
+      ],
+    }),
   );
   state = mergeBatch(state, batch("Other", [], { users: [user("5", "theo")] }));
-  expect(state.users.get("5")?.offersSubscriptions).toBe(true);
+  expect(state.users.get("5")).toMatchObject({
+    offersSubscriptions: true,
+    subscribed: true,
+    canMessage: true,
+    profileDetails,
+  });
+  state = mergeBatch(
+    state,
+    batch("UserByScreenName", [], {
+      users: [
+        {
+          ...user("5", "theo"),
+          subscribed: false,
+          canMessage: false,
+          profileDetails: { category: null, birthday: null },
+        },
+      ],
+    }),
+  );
+  expect(state.users.get("5")).toMatchObject({
+    subscribed: false,
+    canMessage: false,
+    profileDetails: { category: null },
+  });
 });
 
 it("keeps X's Subs prompt per profile across X's next page, until X lists posts there", () => {
@@ -1014,7 +1077,7 @@ it("keeps X's Post Analytics per post, as X last counted them", () => {
   ]);
 });
 
-const overviewAnswer = (days: number, impressions: number) => ({
+const overviewAnswer = (days: number, impressions: number, active: number | null = null) => ({
   ...batch("accountOverviewDailyQuery", []),
   key: `overview:${days}`,
   accountAnalytics: {
@@ -1022,9 +1085,11 @@ const overviewAnswer = (days: number, impressions: number) => ({
     days,
     from: "2026-10-27T00:00:00.000Z",
     daily: [{ Impressions: impressions }],
+    hours: null,
     previous: {},
     followers: 80,
     verifiedFollowers: null,
+    activeFollowers: active === null ? null : { count: active, approximate: false },
   },
 });
 
@@ -1042,6 +1107,113 @@ it("keeps X's account analytics per range and X's claim; answers never pick the 
   // X's claims every few minutes say the same, or that the account lost it.
   state = mergeBatch(state, { ...batch("GetUserClaims", []), claims: [] });
   expect(state.accountAnalytics.access).toBe(false);
+});
+
+it("keeps X's Active times per metric X's page asked them for, whatever the range", () => {
+  const audience = (days: number, metric: string, count: number) => ({
+    ...batch("audienceOverviewDataQuery", []),
+    key: `audience:${days}`,
+    accountAnalytics: {
+      kind: "audience" as const,
+      days,
+      rows: [],
+      activeMetric: metric,
+      active: [{ at: "2026-11-02T09:00:00.000Z", count }],
+    },
+  });
+  let state = mergeBatch(emptyEngine, audience(7, "Likes", 3));
+  state = mergeBatch(state, audience(7, "Impressions", 40));
+  state = mergeBatch(state, audience(28, "Likes", 5));
+  expect([...state.accountAnalytics.heatmaps].map(([m, h]) => [m, h[0]!.count])).toEqual([
+    ["Likes", 5],
+    ["Impressions", 40],
+  ]);
+});
+
+it("keeps X's active followers per window, the last 24 hours from X's overview too", () => {
+  const tile = (window: string, count: number) => ({
+    ...batch("activeFollowersTileQuery", []),
+    key: window,
+    activeFollowers: { window, count, approximate: false },
+  });
+  let state = mergeBatch(emptyEngine, overviewAnswer(7, 10, 30));
+  state = mergeBatch(state, tile("OneHour", 4));
+  state = mergeBatch(state, overviewAnswer(28, 90));
+  state = mergeBatch(state, tile("OneHour", 6));
+  expect([...state.accountAnalytics.activeFollowers].map(([w, a]) => [w, a.count])).toEqual([
+    ["OneDay", 30],
+    ["OneHour", 6],
+  ]);
+});
+
+it("keeps a post's page of X's account analytics: its totals, its audience, and the minutes X sent last", () => {
+  const post = (postAnalytics: NonNullable<EngineBatch["postAnalytics"]>) => ({
+    ...batch("postDetailsProviderRealtimeDataQuery", []),
+    key: postAnalytics.postId,
+    postAnalytics,
+  });
+  const minute = (at: string, count: number) => ({ at, type: "Displayed", count });
+  const hour = (minutes: ReadonlyArray<ReturnType<typeof minute>>) => ({
+    to: "2026-10-30T01:00:00.000Z",
+    minutes,
+  });
+  let state = mergeBatch(
+    emptyEngine,
+    post({ kind: "totals", postId: "42", metrics: { Impressions: 900 } }),
+  );
+  state = mergeBatch(state, post({ kind: "audience", postId: "42", rows: [] }));
+  state = mergeBatch(
+    state,
+    post({
+      kind: "realtime",
+      postId: "42",
+      realtime: hour([minute("2026-10-30T00:01:00.000Z", 3)]),
+    }),
+  );
+  // X asks for the whole last hour again every ten seconds: its newest answer is the hour.
+  state = mergeBatch(
+    state,
+    post({
+      kind: "realtime",
+      postId: "42",
+      realtime: hour([minute("2026-10-30T00:02:00.000Z", 5)]),
+    }),
+  );
+  state = mergeBatch(state, post({ kind: "totals", postId: "43", metrics: {} }));
+  expect(state.postStats.get("42")).toEqual({
+    totals: { Impressions: 900 },
+    audience: [],
+    realtime: hour([minute("2026-10-30T00:02:00.000Z", 5)]),
+  });
+  expect(state.postStats.get("43")).toEqual({ totals: {} });
+});
+
+it("lists X's Spaces page by page as X's list scrolls; X's first page starts the list over", () => {
+  const row = (spaceId: string) => ({
+    spaceId,
+    title: spaceId,
+    state: "Ended",
+    startedAt: null,
+    endedAt: null,
+    scheduledStart: null,
+    listening: null,
+    replays: null,
+    recorded: false,
+    speakers: 0,
+  });
+  const page = (first: boolean, more: boolean, ...ids: ReadonlyArray<string>) => ({
+    ...batch("spacesOverviewProviderQuery", []),
+    spaceAnalytics: { kind: "list" as const, first, more, spaces: ids.map(row) },
+  });
+  let state = mergeBatch(emptyEngine, page(true, true, "a1111111", "b2222222"));
+  // X's next page may repeat a Space its first listed: X lists it once.
+  state = mergeBatch(state, page(false, false, "b2222222", "c3333333"));
+  expect([state.spaceList?.map((s) => s.spaceId), state.spaceMore]).toEqual([
+    ["a1111111", "b2222222", "c3333333"],
+    false,
+  ]);
+  state = mergeBatch(state, page(true, true, "d4444444"));
+  expect([state.spaceList?.map((s) => s.spaceId), state.spaceMore]).toEqual([["d4444444"], true]);
 });
 
 it("replays the range a dev fixture says X's page shows; X's own answer says none", () => {
@@ -1165,6 +1337,35 @@ it("keeps a post's context and ad mark per page, and lets a thread's newer repli
     batch("TweetDetail", [post("3", "2026-10-31T01:00:00Z")], { key: "2", cursor: "t" }),
   );
   expect([at(state.lists, "post:2"), at(state.waiting, "post:2")]).toEqual([["2", "3"], []]);
+});
+
+it("keeps X's buttons under a thread's replies until the page they fetch answers", () => {
+  const at0 = "2026-10-31T00:00:00Z";
+  const more = { cursor: "m", label: "Show more replies" };
+  const spam = { cursor: "s", label: "Show probable spam" };
+  let state = mergeBatch(
+    emptyEngine,
+    batch("TweetDetail", [post("1", at0), post("2", at0)], {
+      key: "1",
+      top: "t",
+      replyMore: [more],
+    }),
+  );
+  expect(state.replyMore["post:1"]).toEqual([more]);
+  // Newer replies on top leave the button where it was.
+  state = mergeBatch(state, batch("TweetDetail", [post("5", at0)], { key: "1", cursor: "t" }));
+  expect(state.replyMore["post:1"]).toEqual([more]);
+  // Show more replies: X's next replies go under the ones shown, with X's next button.
+  state = mergeBatch(
+    state,
+    batch("TweetDetail", [post("3", at0)], { key: "1", cursor: "m", replyMore: [spam] }),
+  );
+  expect([at(state.lists, "post:1"), state.replyMore["post:1"]]).toEqual([
+    ["1", "2", "5", "3"],
+    [spam],
+  ]);
+  state = mergeBatch(state, batch("TweetDetail", [post("4", at0)], { key: "1", cursor: "s" }));
+  expect([at(state.lists, "post:1").at(-1), state.replyMore["post:1"]]).toEqual(["4", []]);
 });
 
 it("lists a pinned post X also shows quoted, in X's entry order", () => {
@@ -1716,5 +1917,20 @@ it("lists X's broadcasts page by page as X's list scrolls, and keeps each range'
   expect([...state.broadcastHours].map(([k, h]) => [k, h.days, h.hours[0]!.views])).toEqual([
     ["1aaaaaaaaaaaa:2", 2, 40],
     ["1aaaaaaaaaaaa:7", 7, 90],
+  ]);
+});
+
+it("holds X's rate limit apart from the lists, so they keep what X sent before it", () => {
+  const listed = mergeBatch(
+    emptyEngine,
+    batch("HomeTimeline", [post("1", "2026-10-29T00:00:00Z")]),
+  );
+  const limited = mergeBatch(
+    listed,
+    batch("HomeTimeline", [], { rateLimitedUntil: "2026-12-04T10:07:00.000Z" }),
+  );
+  expect([limited.rateLimitedUntil, limited.lists]).toEqual([
+    "2026-12-04T10:07:00.000Z",
+    listed.lists,
   ]);
 });

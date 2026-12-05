@@ -13,6 +13,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import * as ServiceAuth from "../auth/ServiceAuth.ts";
+import * as SessionPosting from "../compose/SessionPosting.ts";
 import * as LocalTrace from "../observability/LocalTrace.ts";
 import * as Observability from "../observability/Observability.ts";
 import * as HttpRpc from "./HttpRpc.ts";
@@ -33,6 +34,7 @@ const Group = RpcGroup.make(
     success: Schema.Number,
   }),
   Rpc.make("math.forget", { payload: Schema.Struct({}), success: Schema.Void }),
+  Rpc.make("who.clicked", { payload: Schema.Struct({}), success: Schema.Boolean }),
 );
 
 const routes = HttpRouter.add(
@@ -45,6 +47,7 @@ const routes = HttpRouter.add(
           n < 0 ? new Boom({ why: "negative" }) : Effect.succeed({ doubled: n * 2 }),
         "math.count": ({ from }) => Effect.succeed(from ?? 0),
         "math.forget": () => Effect.void,
+        "who.clicked": () => Effect.map(SessionPosting.Unattended, (unattended) => !unattended),
       }),
     ),
   ),
@@ -98,6 +101,8 @@ describe("HTTP rpc bridge", () => {
       expect((yield* post(p, "math.nope", {}, TOKEN)).status).toBe(404);
       // A void method still answers JSON, so the CLI does not call a sent DM a bad answer.
       expect(yield* post(p, "math.forget", {}, TOKEN)).toEqual({ status: 200, body: null });
+      // The CLI, MCP and scripts come here; none of them is the user's click in the app.
+      expect(yield* post(p, "who.clicked", {}, TOKEN)).toEqual({ status: 200, body: false });
     }).pipe(Effect.provide(layerServer)),
   );
 
