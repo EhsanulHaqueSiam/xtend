@@ -302,7 +302,11 @@ export function createMockState(options: MockOptions = {}) {
     avatarShape: "Circle",
   });
   const liveUsers = () => new Map(people.map((u) => [u.userId, liveUser(u)]));
-  const allPosts = () => [...basePosts.values()].map(livePost);
+  // X lists only an edited post's latest version; the older ones show only on its Edit History.
+  const allPosts = () =>
+    [...basePosts.values()]
+      .filter((p) => p.edits.length === 0 || p.edits.at(-1) === p.postId)
+      .map(livePost);
 
   /** A batch the fixtures hold, with what the user changed since. */
   const live = (b: EngineBatch): EngineBatch => ({
