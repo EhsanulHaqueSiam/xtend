@@ -29,6 +29,12 @@ export const RateCard = Schema.Struct({
   likersPage: Schema.Number,
   /** Who reposted a post: one scraper page (Leads lists, the automate reposts poll). */
   repostersPage: Schema.Number,
+  /** One X media upload request: a whole image, or a video's initialize, one part or finalize. */
+  mediaUpload: Schema.Number,
+  /** One check on a video X is still processing. */
+  mediaStatus: Schema.Number,
+  /** Alt text on an uploaded image. */
+  mediaAlt: Schema.Number,
 });
 export type RateCard = typeof RateCard.Type;
 
