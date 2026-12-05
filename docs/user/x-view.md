@@ -25,8 +25,8 @@ click Home (or the tab you are on) again, press `.`, or pull down at the top wit
 with none waiting, X loads the feed fresh. ⌘R or F5 always reloads it from X. Back on Home after
 ten minutes or more away, Xtend asks X quietly and keeps your place. In the desktop app, go back
 from a post by swiping right with two fingers (as set in System Settings > Trackpad > Swipe
-between pages), the mouse's back button, or ⌘[ (Alt+← on Windows and Linux); you land on the
-same post.
+between pages), the mouse's back button, or ⌘[ (Alt+← on Windows and Linux); on any list you land
+where you left it. Post ages ("4m") move on each minute while a list sits open.
 
 Bookmark folders are X Premium's. With Premium, click the Bookmarks title for your folders;
 Create Folder, Edit Folder and Delete Folder open X's own dialogs, and a post's share menu has
