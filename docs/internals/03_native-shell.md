@@ -161,9 +161,11 @@ moves between them with CSS only, never in the DOM, because moving a webview rel
 | a tool, panel on  | the right column, `xPanelWidthAtom` wide (360-760, dragged from its edge) |
 | a tool, panel off | parked under the app at the panel's width, session and scroll intact      |
 
-Parked means under the app, transparent and click-through, never off screen or `invisible`:
-Chromium draws no frames for a frame outside the viewport, and X's infinite scroll and video
-wait on frames, so a hidden engine would never load the next page.
+Parked means under the app, at 1% opacity and click-through, never off screen, `invisible` or
+at opacity 0: Chromium draws no frames for a frame outside the viewport, and skips drawing a
+fully transparent or fully covered one, which then gets one frame a second. X's scroll events,
+its redraw of a virtualized list, its infinite scroll and video all wait on frames, so an
+engine step that scrolls X's page would outrun what X draws.
 
 `⌘\` toggles the panel; from `/x` it returns to the last tool with the panel open. The panel
 bar shows the path and has back, forward, reload, full size (`/x`), open in browser and close.
