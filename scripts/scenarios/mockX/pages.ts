@@ -314,6 +314,17 @@ const ANALYTICS_RANGES: Readonly<Record<string, ReadonlyArray<string>>> = {
   video: ["7D", "2W", "4W", "3M", "1Y"],
   audience: ["7D", "28D", "3M"],
 };
+/** X's audience metric dropdown (bundle.AccountAnalytics), by X's metric id, in X's order. */
+const AUDIENCE_METRICS = [
+  ["Likes", "Likes"],
+  ["Impressions", "Impressions"],
+  ["Bookmark", "Bookmarks"],
+  ["Share", "Shares"],
+  ["Follows", "New follows"],
+  ["Replies", "Replies"],
+  ["Retweets", "Reposts"],
+  ["ProfileVisits", "Profile visits"],
+] as const;
 const ANALYTICS_DAYS: Readonly<Record<string, number>> = {
   "7D": 7,
   "2W": 14,
@@ -907,21 +918,28 @@ export function route(
           }`;
         },
       };
+    // X lists them in a box of their own, as cards with X's buttons, and asks for its next page
+    // as a row under the list comes into view (`data-x-sentinel`).
+    const spaceRows = (b: EngineBatch | null) => {
+      const a = b?.spaceAnalytics;
+      return (a?.kind === "list" ? a.spaces : [])
+        .map(
+          (sp) =>
+            `<div data-testid="space-analytics-row" style="padding:32px 16px"><a href="/i/account_analytics/spaces/${esc(sp.spaceId)}"><b>${esc(sp.title)}</b></a> <span>${esc(sp.state)}</span> <button type="button" title="View Space Analytics">↗</button></div>`,
+        )
+        .join("");
+    };
     return {
       title: "Analytics / X",
       requests: [r("spacesOverviewProviderQuery", { cursor: null, limit: 30 })],
+      paged: 0,
+      more: spaceRows,
       render: ([b]) => {
         const a = b?.spaceAnalytics;
-        const rows = a?.kind === "list" ? a.spaces : [];
         return `${header("Analytics")}<div role="button" aria-label="Filter spaces">All</div>${
-          rows.length === 0
+          a?.kind !== "list" || a.spaces.length === 0
             ? "<p>No spaces available for the selected filter</p>"
-            : rows
-                .map(
-                  (sp) =>
-                    `<a href="/i/account_analytics/spaces/${esc(sp.spaceId)}" data-testid="space-analytics-row"><b>${esc(sp.title)}</b> <span>${esc(sp.state)}</span></a>`,
-                )
-                .join("")
+            : `<div style="height:calc(100vh - 60px);overflow-y:auto"><div data-list>${spaceRows(b ?? null)}</div>${a.more ? '<div data-x-sentinel style="padding:16px"></div>' : ""}</div>`
         }`;
       },
     };
@@ -983,7 +1001,10 @@ export function route(
             ? `${header("Analytics")}${nav}`
             : `${header("Analytics")}<div role="dialog" data-testid="analytics-paywall"><h2>Advanced analytics with Plus</h2><p>See your profile analytics, understand your audience and more. Upgrade to continue.</p><a href="/i/premium_sign_up">Upgrade</a><button type="button">Maybe later</button></div>`,
       };
-    const range = labels.includes(homeTab) ? homeTab : "7D";
+    // The page's tab is its range, then on Audience the metric its dropdown shows.
+    const [rangeTab = "", metricTab = ""] = homeTab.split(":");
+    const range = labels.includes(rangeTab) ? rangeTab : "7D";
+    const metric = AUDIENCE_METRICS.find(([id]) => id === metricTab) ?? AUDIENCE_METRICS[0];
     const days = ANALYTICS_DAYS[range]!;
     // X's analytics end with today, here the made-up overview's last day; ranges start at midnight.
     const week = state.fixture("accountOverviewDailyQuery", "overview:7")!.accountAnalytics!;
@@ -1092,10 +1113,15 @@ export function route(
           to_time_excl: end - 1,
           heatmap_from_time_incl: iso(end - 28 * DAY_MS),
           heatmap_to_time_excl: iso(end - 1),
-          requested_metrics: ["Likes"],
+          requested_metrics: [metric[0]],
         }),
       ],
-      render: () => `${top("Audience")}<section>Gender</section><section>Age</section>`,
+      // X's metric dropdown is Base UI's Select: a combobox showing the pick, its options drawn
+      // in a popup only while open.
+      render: () =>
+        `${top("Audience")}<button type="button" role="combobox" aria-haspopup="listbox" data-metric-select>${metric[1]}</button><template data-metric-options>${AUDIENCE_METRICS.map(
+          ([id, label]) => `<div role="option" data-metric="${id}">${label}</div>`,
+        ).join("")}</template><section>Gender</section><section>Age</section>`,
     };
   }
   if (url.pathname === "/i/jf/creators/inspiration/top_posts") {

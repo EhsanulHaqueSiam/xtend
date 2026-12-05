@@ -29,6 +29,7 @@ import {
   xGo,
   xNavigate,
   xOverEnded,
+  xPickAnalyticsMetric,
   xPickAnalyticsRange,
 } from "../../state/x";
 import { HeaderTabs, PageHeader } from "../PageHeader";
@@ -185,6 +186,9 @@ function useXAnalytics(section: XSection) {
     reload: () => {
       loaded.current = xNavigate(url);
     },
+    /** Picks `label` in X's own metric dropdown on this page, one of `labels`. */
+    pickMetric: (label: string, labels: ReadonlyArray<string>) =>
+      void xPickAnalyticsMetric(page.path, label, labels, loaded.current, live.current.signal),
   };
 }
 
@@ -260,6 +264,12 @@ const dayLabel = (from: string, i: number) =>
   });
 const count = (n: number) => n.toLocaleString("en", { maximumFractionDigits: 1 });
 const percent = (n: number, digits = 1) => `${(n * 100).toFixed(digits)}%`;
+/** A share in percent as X's breakdowns write it: to a tenth, X's percent format. */
+const SHARE = new Intl.NumberFormat("en", {
+  style: "percent",
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
 
 /** The engagements X's overview counts. */
 const ENGAGING = ["Bookmark", "Likes", "ProfileVisits", "Retweets", "Replies", "Share"];
@@ -759,6 +769,27 @@ function shares(counts: ReadonlyMap<string, number>): ReadonlyMap<string, number
   );
 }
 
+/** How many countries X's Country lists before the rest are Other. */
+const TOP_COUNTRIES = 5;
+
+/**
+ * X's Country as its page derives it: each country's plain share of the countries over a tenth of
+ * a percent, unrounded, largest first, the top five and then the rest as Other.
+ */
+function countryShares(
+  counts: ReadonlyMap<string, number>,
+): ReadonlyArray<readonly [label: string, share: number]> {
+  const total = [...counts.values()].reduce((a, b) => a + b, 0);
+  const kept = [...counts]
+    .filter(([, n]) => total > 0 && (n / total) * 100 >= 0.1)
+    .toSorted((a, b) => b[1] - a[1]);
+  const listed = kept.reduce((a, [, n]) => a + n, 0);
+  const share = (n: number) => (n / listed) * 100;
+  const top = kept.slice(0, TOP_COUNTRIES).map(([k, n]) => [regionName(k), share(n)] as const);
+  if (kept.length <= TOP_COUNTRIES) return top;
+  return [...top, ["Other", share(kept.slice(TOP_COUNTRIES).reduce((a, [, n]) => a + n, 0))]];
+}
+
 /** Sums the rows of one engagement type by a slice of them; rows without that slice are left out. */
 const bySlice = (
   rows: ReadonlyArray<EngineAudienceRow>,
@@ -791,7 +822,7 @@ function Breakdown({
             <li key={label} className="flex flex-col gap-1">
               <span className="flex justify-between text-[13px]">
                 <span>{label}</span>
-                <span className="font-mono text-xs tabular-nums">{share.toFixed(1)}%</span>
+                <span className="font-mono text-xs tabular-nums">{SHARE.format(share / 100)}</span>
               </span>
               <span className="h-1.5 rounded-full bg-white/[0.06]">
                 <span
@@ -837,18 +868,23 @@ function activeTimes(hours: ReadonlyArray<EngineActiveHour>): ReadonlyMap<string
   return new Map(averages.map(([k, v]) => [k, cap > 0 ? Math.min(v, cap) / cap : 0]));
 }
 
-/** X's Active times heatmap: days as columns, hours as rows, deeper where more engaged. */
+/**
+ * X's Active times heatmap for `metric`: days as columns, hours as rows, deeper where more engaged.
+ * `hours` undefined until X's page answers for that metric.
+ */
 function ActiveTimes({
   hours,
-  note,
+  metric,
 }: {
-  readonly hours: ReadonlyArray<EngineActiveHour>;
-  readonly note: string;
+  readonly hours: ReadonlyArray<EngineActiveHour> | undefined;
+  readonly metric: string;
 }) {
-  const cells = activeTimes(hours);
+  const cells = hours === undefined ? undefined : activeTimes(hours);
   return (
-    <Section title="Active times" description={note} className="m-0">
-      {cells === null ? (
+    <Section title="Active times" description="Last 28 days" className="m-0">
+      {cells === undefined ? (
+        <p className="text-[13px] text-muted-foreground">Loading X's Active times for {metric}.</p>
+      ) : cells === null ? (
         <p className="text-[13px] text-muted-foreground">Not enough data yet</p>
       ) : (
         <>
@@ -894,33 +930,44 @@ function ActiveTimes({
   );
 }
 
+const METRIC_LABELS = AUDIENCE_METRICS.map(([, label]) => label);
+
 /**
  * X's Audience: who engaged by gender, age, country, device and following, for one engagement at a
- * time, and X's Active times for the engagement X's page asked about.
+ * time, and X's Active times for it. Picking an engagement picks it in X's own dropdown, which asks
+ * X for that engagement's Active times.
  */
 function AudienceSection() {
   const x = useXAnalytics("x-audience");
+  const heatmaps = useAtomValue(engineAtom).accountAnalytics.heatmaps;
   // X opens on Likes.
   const [metric, setMetric] = useState<(typeof AUDIENCE_METRICS)[number][0]>("Likes");
+  const label = AUDIENCE_METRICS.find(([id]) => id === metric)?.[1] ?? metric;
   const answer = isKind(x.answer, "audience") ? x.answer : undefined;
   const rows = answer?.rows ?? [];
   const type = ENGAGEMENT_OF[metric];
   const of = (
     slice: (r: EngineAudienceRow) => string | null | undefined,
-    order: ReadonlyArray<readonly [string, string]> | null,
+    order: ReadonlyArray<readonly [string, string]>,
   ) => {
     const s = shares(bySlice(rows, type, slice));
-    if (s.size === 0) return [];
-    return order === null
-      ? [...s].filter(([, v]) => v >= 0.1).map(([k, v]) => [regionName(k), v] as const)
-      : order.map(([k, label]) => [label, s.get(k) ?? 0] as const);
+    return s.size === 0 ? [] : order.map(([k, text]) => [text, s.get(k) ?? 0] as const);
   };
   return (
     <XFrame
       section="x-audience"
       x={x}
       actions={
-        <Picker label="Metric" options={AUDIENCE_METRICS} value={metric} onChange={setMetric} />
+        <Picker
+          label="Metric"
+          options={AUDIENCE_METRICS}
+          value={metric}
+          onChange={(picked) => {
+            setMetric(picked);
+            const text = AUDIENCE_METRICS.find(([id]) => id === picked)?.[1];
+            if (text !== undefined) x.pickMetric(text, METRIC_LABELS);
+          }}
+        />
       }
     >
       <PageBody className="@container">
@@ -938,7 +985,11 @@ function AudienceSection() {
           <Breakdown title="Age" slices={of((r) => (r.age === "Unknown" ? null : r.age), AGES)} />
           <Breakdown
             title="Country"
-            slices={of((r) => (r.country === "Other" ? null : r.country), null)}
+            slices={countryShares(
+              bySlice(rows, type, (r) =>
+                r.country === "Other" || r.country === "" ? null : r.country,
+              ),
+            )}
           />
           <Breakdown
             title="Device"
@@ -947,16 +998,7 @@ function AudienceSection() {
               DEVICES.map((d) => [d, d] as const),
             )}
           />
-          {answer === undefined ? null : (
-            <ActiveTimes
-              hours={answer.active}
-              note={
-                answer.activeMetric === null || answer.activeMetric === metric
-                  ? "Last 28 days"
-                  : `Last 28 days, for ${AUDIENCE_METRICS.find(([id]) => id === answer.activeMetric)?.[1] ?? answer.activeMetric}`
-              }
-            />
-          )}
+          <ActiveTimes hours={heatmaps.get(metric)} metric={label} />
           {/* X splits every engagement but new follows by who follows the user. */}
           {metric === "Follows" ? null : (
             <Breakdown

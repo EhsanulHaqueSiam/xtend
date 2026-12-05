@@ -1362,7 +1362,7 @@ export function encodeBody(
                   result: {
                     __typename: "User",
                     created_spaces_slice: {
-                      slice_info: {},
+                      slice_info: batch.bottom === null ? {} : { next_cursor: batch.bottom },
                       items: a.spaces.map((sp) => ({
                         rest_id: sp.spaceId,
                         state: sp.state === "Scheduled" ? "NotStarted" : sp.state,

@@ -16,6 +16,7 @@ import type {
 } from "@xtend/contracts";
 
 import {
+  earlierSpaces,
   GONE_SPACE,
   LIVE_SPACE,
   synth,
@@ -779,6 +780,8 @@ export function createMockState(options: MockOptions = {}) {
 
   /** X's cursor for its GIF search's second page, as read live. */
   const GIF_NEXT = "go50c50";
+  /** Mock X's cursor for the second page of the user's Spaces in X's Space analytics. */
+  const SPACES_NEXT = "spaces-2";
 
   // Bookmark folders, which X keeps to Premium: the fixtures' account has X's claim for them, and
   // a test can take it away. Each folder's posts newest first, with what X's dialogs did since.
@@ -843,9 +846,26 @@ export function createMockState(options: MockOptions = {}) {
         return threadOf(s(variables, "focalTweetId") ?? "", s(variables, "rankingMode"), cursor);
       case "ModeratedTimeline":
         return hiddenOf(s(variables, "rootTweetId") ?? "");
-      // X's Space analytics: only the account's own, and only its first page here.
-      case "spacesOverviewProviderQuery":
-        return fixture(op, "spaces") ?? null;
+      // X's Space analytics: only the account's own. The fixture is X's first page; its next,
+      // asked with mock X's cursor, is made up here.
+      case "spacesOverviewProviderQuery": {
+        const b = fixture(op, "spaces");
+        const a = b?.spaceAnalytics;
+        if (b === undefined || a?.kind !== "list") return null;
+        if (cursor !== SPACES_NEXT) return a.more ? { ...b, bottom: SPACES_NEXT } : b;
+        return {
+          ...b,
+          key: null,
+          cursor,
+          bottom: null,
+          spaceAnalytics: {
+            ...a,
+            first: false,
+            more: false,
+            spaces: earlierSpaces(a.spaces[0]!, 29, 3),
+          },
+        };
+      }
       case "spacesDetailsProviderQuery":
         return fixture(op, s(variables, "id") ?? "") ?? null;
       // X's Live analytics the same way: its first page, and a broadcast's own numbers.
@@ -1259,6 +1279,26 @@ export function createMockState(options: MockOptions = {}) {
         return radar.premium && query !== ""
           ? page(op, `radar:${product}:${query}`, hits, { top: null })
           : null;
+      }
+      // X's Active times count the one metric its page asks for: another metric reads another
+      // made-up 28 days, the fixture's hours in reverse.
+      case "audienceOverviewDataQuery": {
+        const b = premium ? fixture(op, ACCOUNT_ANALYTICS_KEYS[op]!(variables)) : undefined;
+        const a = b?.accountAnalytics;
+        const asked = Array.isArray(variables.requested_metrics)
+          ? String(variables.requested_metrics[0])
+          : undefined;
+        if (b === undefined || a?.kind !== "audience") return null;
+        if (asked === undefined || asked === a.activeMetric) return b;
+        const counts = a.active.map((h) => h.count).toReversed();
+        return {
+          ...b,
+          accountAnalytics: {
+            ...a,
+            activeMetric: asked,
+            active: a.active.map((h, i) => ({ ...h, count: counts[i]! })),
+          },
+        };
       }
       default:
         if (Object.hasOwn(ACCOUNT_ANALYTICS_KEYS, op))

@@ -15,6 +15,7 @@ import type {
   EngineNotification,
   EnginePost,
   EngineSpace,
+  EngineSpaceRow,
   EngineSpacePerson,
   EngineTrend,
   EngineUser,
@@ -430,6 +431,30 @@ export const LIVE_SPACE = "900000700001";
 /** The user's own made-up recorded Space, and one they scheduled. */
 export const RECORDED_SPACE = "900000700003";
 const SCHEDULED_SPACE = "900000700004";
+
+/** `n` made-up Spaces the user hosted before `before`, a week apart, numbered from `from`. */
+export const earlierSpaces = (
+  before: Pick<EngineSpaceRow, "startedAt" | "endedAt">,
+  from: number,
+  n: number,
+): Array<EngineSpaceRow> =>
+  Array.from({ length: n }, (_, i) => {
+    const weeks = (from + i) * 7 * 86_400_000;
+    const at = (iso: string | null) =>
+      iso === null ? null : new Date(Date.parse(iso) - weeks).toISOString();
+    return {
+      spaceId: `90000071${String(from + i).padStart(4, "0")}`,
+      title: `Earlier Space ${from + i}`,
+      state: "Ended",
+      startedAt: at(before.startedAt),
+      endedAt: at(before.endedAt),
+      scheduledStart: null,
+      listening: 40 + from + i,
+      replays: null,
+      recorded: false,
+      speakers: 1,
+    };
+  });
 /** A made-up Space X answers with no Space, as for one ended and removed. */
 export const GONE_SPACE = "900000700007";
 /** Someone's made-up scheduled Space, whose page offers Set reminder. */
@@ -1965,9 +1990,12 @@ export function synth(): Readonly<Record<string, Fixture>> {
       batch("AudioSpaceById", LIVE_SPACE, [], { spaces: [liveSpace] }),
       batch("AudioSpaceById", RECORDED_SPACE, [], { spaces: [recorded] }),
       batch("LiveChatReplay", RECORDED_SPACE, [], { spaceCaptions: captions }),
+      // X's first page of 30, and more to come (mock X makes up the next page).
       batch("spacesOverviewProviderQuery", "spaces", [], {
         spaceAnalytics: {
           kind: "list",
+          first: true,
+          more: true,
           spaces: [
             row(recorded, "Ended"),
             row(
@@ -1985,6 +2013,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
               },
               "Scheduled",
             ),
+            ...earlierSpaces(recorded, 1, 28),
           ],
         },
       }),
