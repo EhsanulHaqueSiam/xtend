@@ -1533,6 +1533,44 @@ export function route(
         }</section>`,
     };
   }
+  if (lower === "i" && second === "nhl" && third === "game" && fourth !== undefined) {
+    const id = fourth;
+    const game = state.batchFor("NHLGameHydrate", { rest_id: id })?.games?.[0];
+    if (game === undefined)
+      return { title: "Game / X", requests: [], render: () => header("Game") };
+    const tab = GAME_TABS.find((name) => name === homeTab) ?? "Top";
+    const day = new Date(game.startsAt ?? 0).setHours(0, 0, 0, 0);
+    return {
+      title: "Game / X",
+      requests: [
+        r("NHLTeams", {}),
+        r("NHLGameHydrate", { rest_id: id }),
+        r("NHLSchedule", {
+          start_ms: String(day),
+          end_ms: String(new Date(day).setDate(new Date(day).getDate() + 1)),
+          limit: 500,
+          includeOdds: false,
+        }),
+        ...(game.status === "IN_PROGRESS" ? [r("NHLLiveGame", { rest_id: id })] : []),
+        ...(game.status === "COMPLETED" ? [] : [r("NHLGameOdds", { rest_id: id })]),
+        ...(["Top", "Latest"].includes(tab)
+          ? [
+              r(tab === "Top" ? "SportsGameTopTimeline" : "SportsGameLatestTimeline", {
+                gameId: id,
+                count: 20,
+              }),
+            ]
+          : []),
+      ],
+      render: (batches) =>
+        `${header("Game")}<div data-testid="nhlGameRoot"><div data-testid="nhlGameHeader">${esc(game.away.name ?? "")} ${game.away.points ?? ""} - ${game.home.points ?? ""} ${esc(game.home.name ?? "")}</div><nav role="tablist" aria-label="Game" class="tabs">${GAME_TABS.map(
+          (name) =>
+            `<button role="tab" data-home-tab="${name}" aria-selected="${name === tab}">${name}</button>`,
+        ).join(
+          "",
+        )}</nav><section data-list>${postsOf(batches.find((b) => b?.op === "SportsGameTopTimeline" || b?.op === "SportsGameLatestTimeline") ?? null, state)}</section></div>`,
+    };
+  }
   if (lower === "i" && second === "nba" && third === "game" && fourth !== undefined) {
     const id = fourth;
     const tab = GAME_TABS.find((t) => t === homeTab) ?? "Top";

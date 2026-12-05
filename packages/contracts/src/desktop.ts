@@ -625,6 +625,7 @@ export interface EngineGameTeam {
   readonly abbreviation: string | null;
   readonly name: string | null;
   readonly points: number | null;
+  readonly shots?: number;
   /** X's "N of 7 timeouts remaining". */
   readonly timeouts: number | null;
   /** X's "Bonus". */
@@ -697,6 +698,7 @@ export interface EngineBoxPlayer {
 /** One side of X's box score: its players in X's order, and the team's totals. */
 export interface EngineBoxSide {
   readonly players: ReadonlyArray<EngineBoxPlayer>;
+  readonly goalies?: ReadonlyArray<EngineBoxPlayer>;
   readonly team: EngineStatLine | null;
 }
 
@@ -721,13 +723,15 @@ export interface EngineGameOdds {
 }
 
 /**
- * An NBA game as X's schedule carousel, score strip and game page draw it. X sends a game in
+ * A game as X's schedule carousel, score strip and game page draw it. X sends a game in
  * pieces (a team's schedule names teams and score, the game's own calls its clock, timeouts,
  * plays, line score and box score, its odds call the odds), so a field this response left out is
  * null and the store keeps what an earlier one said.
  */
 export interface EngineGame {
   readonly gameId: string;
+  /** Earlier batches and NBA batches omit this. */
+  readonly league?: "nhl";
   /** X's status: "COMPLETED", "IN_PROGRESS", or one before tip-off. */
   readonly status: string | null;
   readonly startsAt: string | null;

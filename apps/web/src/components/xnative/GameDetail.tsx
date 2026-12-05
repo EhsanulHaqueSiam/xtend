@@ -27,21 +27,28 @@ const num = (line: EngineStatLine | null, key: string) => {
   return typeof v === "number" ? v : null;
 };
 
-/** X's column label for a period: "1" to "4", then "OT", "2OT". */
-const periodLabel = (p: Pick<EngineGamePeriod, "period" | "periodType">) => {
+/** X's period labels include "OT", "2OT" and "SO". */
+const periodLabel = (p: EngineGamePeriod, regulation: number) => {
+  if (p.periodType === "SHOOTOUT") return "SO";
   const overtime =
-    p.periodType === "OVERTIME" || (p.periodType !== "QUARTER" && p.period > 4)
-      ? Math.max(1, p.period - 4)
+    p.periodType === "OVERTIME" ||
+    (p.periodType !== "QUARTER" && p.periodType !== "PERIOD" && p.period > regulation)
+      ? Math.max(1, p.period - regulation)
       : null;
   return overtime === null ? String(p.period) : overtime > 1 ? `${overtime}OT` : "OT";
 };
 
-/** X's line score: every period X sent in order, the four quarters always shown, then T. */
 const lineScoreColumns = (game: EngineGame) => {
   const played = (game.lineScore ?? []).toSorted((a, b) => a.period - b.period);
-  const columns = played.map((p) => ({ label: periodLabel(p), away: p.away, home: p.home }));
-  for (let n = played.length + 1; n <= 4; n++)
-    columns.push({ label: String(n), away: null, home: null });
+  const regulation = game.league === "nhl" ? 3 : 4;
+  const periods = [...played];
+  for (let n = played.length + 1; n <= regulation; n++)
+    periods.push({ period: n, periodType: null, away: null, home: null });
+  const columns = periods.map((p) => ({
+    label: periodLabel(p, regulation),
+    away: p.away,
+    home: p.home,
+  }));
   const total = (at: Side) => game[at].points ?? played.reduce((sum, p) => sum + (p[at] ?? 0), 0);
   return { columns, total: { away: total("away"), home: total("home") } };
 };
@@ -152,22 +159,31 @@ function seasonRows(away: EngineNbaSeasonStats | null, home: EngineNbaSeasonStat
 }
 
 /** X's Game leaders: per stat, each side's player with the most of it, the first on a tie. */
-const gameLeaders = (box: NonNullable<EngineGame["boxScore"]>) =>
-  (
-    [
-      ["Points", "points", "PTS"],
-      ["Rebounds", "rebounds", "REB"],
-      ["Assists", "assists", "AST"],
-    ] as const
-  ).flatMap(([title, key, unit]) => {
+const gameLeaders = (box: NonNullable<EngineGame["boxScore"]>, league?: EngineGame["league"]) => {
+  const categories =
+    league === "nhl"
+      ? ([
+          ["Goals", "goals", "G"],
+          ["Assists", "assists", "A"],
+          ["Points", "points", "P"],
+        ] as const)
+      : ([
+          ["Points", "points", "PTS"],
+          ["Rebounds", "rebounds", "REB"],
+          ["Assists", "assists", "AST"],
+        ] as const);
+  return categories.flatMap(([title, key, unit]) => {
     const best = (side: EngineBoxSide) =>
       side.players.reduce<{ player: EngineBoxPlayer; value: number } | null>((top, player) => {
         const value = num(player.stats, key);
-        return value !== null && value > (top?.value ?? 0) ? { player, value } : top;
+        return (league !== "nhl" || player.played) && value !== null && value > (top?.value ?? 0)
+          ? { player, value }
+          : top;
       }, null);
     const [away, home] = [best(box.away), best(box.home)];
     return away === null && home === null ? [] : [{ title, unit, away, home }];
   });
+};
 
 /** A count from a stat line, or X's dash. */
 const stat = (key: string) => (s: EngineStatLine | null) => String(num(s, key) ?? "–");
@@ -208,8 +224,9 @@ const heading = "px-4 pt-3 pb-2 text-[20px] font-extrabold";
 const cell = "px-2 py-2 text-right font-mono text-[13px] tabular-nums whitespace-nowrap";
 const abbr = (game: EngineGame, at: Side) => game[at].abbreviation ?? game[at].name ?? "";
 
-function LineScore({ game }: { readonly game: EngineGame }) {
+export function LineScore({ game }: { readonly game: EngineGame }) {
   const { columns, total } = lineScoreColumns(game);
+  const shots = game.away.shots !== undefined || game.home.shots !== undefined;
   return (
     <section data-x="line-score" className="overflow-x-auto border-b border-border">
       <table className="w-full border-collapse">
@@ -222,6 +239,7 @@ function LineScore({ game }: { readonly game: EngineGame }) {
               </th>
             ))}
             <th className={cn(cell, "pr-4 font-normal")}>T</th>
+            {shots ? <th className={cn(cell, "pr-4 font-normal")}>SOG</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -236,6 +254,7 @@ function LineScore({ game }: { readonly game: EngineGame }) {
                 </td>
               ))}
               <td className={cn(cell, "pr-4 font-bold")}>{total[at]}</td>
+              {shots ? <td className={cn(cell, "pr-4")}>{game[at].shots ?? "-"}</td> : null}
             </tr>
           ))}
         </tbody>
@@ -244,7 +263,7 @@ function LineScore({ game }: { readonly game: EngineGame }) {
   );
 }
 
-function StatComparison({
+export function StatComparison({
   game,
   rows,
   title,
@@ -554,8 +573,8 @@ function BoxScore({
   );
 }
 
-function Leaders({ box }: { readonly box: EngineGame["boxScore"] }) {
-  const rows = box === null ? [] : gameLeaders(box);
+export function Leaders({ game }: { readonly game: EngineGame }) {
+  const rows = game.boxScore === null ? [] : gameLeaders(game.boxScore, game.league);
   if (rows.length === 0) return null;
   const who = (l: ReturnType<typeof gameLeaders>[number][Side], unit: string, end?: boolean) => (
     <span className={cn("min-w-0", end === true && "text-right")}>
@@ -583,7 +602,7 @@ function Leaders({ box }: { readonly box: EngineGame["boxScore"] }) {
 }
 
 /** X's lines under a game's stats: When, Where, Watch, and Watch live while it is on. */
-function GameInfo({ game }: { readonly game: EngineGame }) {
+export function GameInfo({ game }: { readonly game: EngineGame }) {
   const start = game.startsAt === null ? null : new Date(game.startsAt);
   const venue = [game.venue?.name, game.venue?.city].filter((v) => v != null).join(" · ");
   const rows = [
@@ -637,7 +656,7 @@ export function GameStats({ game }: { readonly game: EngineGame }) {
         section="team-stats"
       />
       <BoxScore game={game} box={box} />
-      <Leaders box={box} />
+      <Leaders game={game} />
       {!started && box === null ? <NoStats /> : null}
       <GameInfo game={game} />
     </div>
