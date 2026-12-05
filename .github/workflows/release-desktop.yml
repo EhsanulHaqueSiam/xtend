@@ -234,8 +234,11 @@ jobs:
           dupes=$(printf '%s\n' "${files[@]##*/}" | sort | uniq -d)
           if [ -n "$dupes" ]; then echo "Two builds wrote: $dupes" >&2; exit 1; fi
           if [ "$NIGHTLY" = true ]; then
+            # The engine bench needs the owner's X account, so it runs on their machine against this
+            # build and replaces this line with its result (docs/operations/00_development.md).
             gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --prerelease --title "Xtend $VERSION" --generate-notes "${files[@]}"
+              --prerelease --title "Xtend $VERSION" --generate-notes \
+              --notes "Engine bench: not run on this build yet." "${files[@]}"
           else
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --latest \
               --title "Xtend $VERSION" --generate-notes "${files[@]}"

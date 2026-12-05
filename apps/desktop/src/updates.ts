@@ -68,6 +68,8 @@ export function startUpdates(options: {
   readonly channelFile: string;
   readonly broadcast: (state: UpdateState) => void;
   readonly log: (message: string, detail?: unknown) => void;
+  /** Runs once a build is downloaded, before anything can install it. */
+  readonly beforeInstall?: () => void;
 }) {
   const { updater, version } = options;
   // shortcut: macOS stays on "Download" until the build is signed; drop this once CSC_LINK is set.
@@ -107,7 +109,14 @@ export function startUpdates(options: {
     if (state.status === "downloading")
       report({ status: "downloading", next: state.next, percent: Math.round(progress.percent) });
   });
-  updater.on("update-downloaded", (info) => report({ status: "ready", next: info.version }));
+  updater.on("update-downloaded", (info) => {
+    try {
+      options.beforeInstall?.();
+    } catch (error) {
+      options.log("previous build not kept", String(error));
+    }
+    report({ status: "ready", next: info.version });
+  });
   updater.on("update-not-available", () => report({ status: "idle" }));
   updater.on("error", (error) => {
     options.log("updater", String(error));
