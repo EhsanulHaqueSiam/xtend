@@ -120,8 +120,11 @@ only when you click it, since X then marks it read. What you write, react, edit 
 goes through X's own controls in your session, free; what X asks next (a delete's confirm, the
 forward picker, a request's Delete) shows X's page for you to answer; so does the first message
 of a new chat. More in a conversation
-opens X's page about it, for nicknames, disappearing messages, calls, the safety number and
-blocking. When X asks for your chat passcode, X's page shows for you to type it. A Community's Join presses
+opens its info: set a nickname, disappearing messages, check the safety number, or block
+messages, each through X's own controls. Voice and Video calls stay X's own: X's info shows for
+you to start one there. When X asks you to create or enter
+your chat passcode, Chat shows X's screen and each key goes straight into X's own field; Xtend
+never keeps it. Session actions in Settings must be on. A Community's Join presses
 X's own button; one that asks first opens X's own rules dialog, where you agree and ask. Its Pin
 presses X's Pin too; the Community shows as a tab on Home once X's Home loads again (⌘R there).
 In a Community you moderate, the gear opens X's Admin tools, with what waits on you; General
