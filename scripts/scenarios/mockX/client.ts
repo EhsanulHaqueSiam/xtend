@@ -1257,15 +1257,30 @@ const SCRIPT = String.raw`
   // close the page; X's dock then sits beside X's main column across X's routes, until Leave, End
   // or the page unloads. Its controls carry X's labels (it has no test ids).
   const space = (body) => post("/__mock/space", body);
+  // X's Guests view (Manage Space) is its page's own state: it stays open as X redraws the dock.
+  function showGuests(dock) {
+    const view = dock.querySelector("template[data-guests]");
+    if (!view) return;
+    dock.dataset.guests = "";
+    dock.replaceChildren(...view.content.cloneNode(true).childNodes);
+  }
   async function drawDock() {
     const view = await fetch("/__mock/space-dock").then(json);
-    document.querySelector("[data-mock-dock]")?.remove();
-    if (view.html) document.getElementById("react-root").append(fragment(view.html).firstElementChild);
+    const old = document.querySelector("[data-mock-dock]");
+    const guests = old?.dataset.guests !== undefined;
+    old?.remove();
+    if (view.html) {
+      const dock = fragment(view.html).firstElementChild;
+      document.getElementById("react-root").append(dock);
+      if (guests) showGuests(dock);
+    }
     await Promise.all(view.graphql.map(graphql));
     // X's player pages its recording's captions in from X's recording chat while they are on.
     if (view.replayChat) await fetch(view.replayChat).then((r) => r.text()).catch(() => {});
   }
   addEventListener("beforeunload", () => navigator.sendBeacon("/__mock/space", JSON.stringify({ kind: "unload" })));
+  // X's dock follows its roster live; the mock redraws it when a scenario changed it.
+  window.__mockDrawDock = drawDock;
   // X's Space cards on the page shown poll their Spaces, as X's do.
   setInterval(() => {
     const ids = [...new Set([...(shown?.el.querySelectorAll("[data-space-card]") ?? [])].map((a) => a.dataset.spaceCard))];
@@ -1302,7 +1317,7 @@ const SCRIPT = String.raw`
     return el;
   };
   document.addEventListener("click", (event) => {
-    const el = event.target instanceof Element ? event.target.closest("[data-space-listen], [data-space-play], [data-space-start-now], [data-space-close], [data-space-word], [data-space-request], [data-space-mic], [data-space-more], [data-space-react], [data-space-share], [data-space-toggle], [data-space-skip], [data-space-seek], [data-space-speed], [data-space-captions]") : null;
+    const el = event.target instanceof Element ? event.target.closest("[data-space-listen], [data-space-play], [data-space-start-now], [data-space-close], [data-space-word], [data-space-request], [data-space-mic], [data-space-more], [data-space-react], [data-space-share], [data-space-toggle], [data-space-skip], [data-space-seek], [data-space-speed], [data-space-captions], [data-space-remind], [data-space-manage], [data-space-back], [data-space-guest]") : null;
     if (!el) return;
     event.stopPropagation();
     const dock = document.querySelector("[data-mock-dock]");
@@ -1326,6 +1341,28 @@ const SCRIPT = String.raw`
       return void space({ kind: "start", title }).then(drawDock).then(() => history.back());
     }
     if (el.dataset.spaceClose !== undefined) return void history.back();
+    // X flips its reminder button as it asks, as its store does.
+    if (el.dataset.spaceRemind !== undefined) {
+      const on = el.getAttribute("aria-pressed") !== "true";
+      log("space:" + el.textContent, el.dataset.spaceRemind);
+      return void space({ kind: on ? "remind" : "unremind", id: el.dataset.spaceRemind }).then(({ ok }) => {
+        if (!ok) return;
+        el.setAttribute("aria-pressed", String(on));
+        el.textContent = on ? "Reminder set" : "Set reminder";
+      });
+    }
+    if (el.dataset.spaceManage !== undefined) return void (log("space:Manage Space", id), showGuests(dock));
+    if (el.dataset.spaceBack !== undefined) {
+      delete dock.dataset.guests;
+      return void drawDock();
+    }
+    if (el.dataset.spaceGuest !== undefined) {
+      const handle = el.dataset.spaceGuest;
+      return void spaceLayer("menu", el.dataset.rows.split("|").map((row) => {
+        if (row === "Invited to speak") return Object.assign(item("menuitem", "", row, () => {}), { ariaDisabled: "true" });
+        return item("menuitem", "", row, () => (log("space:" + row, handle), space({ kind: "guest", id, row, handle }).then(drawDock)));
+      }));
+    }
     if (el.dataset.spaceWord !== undefined) {
       log("space:" + el.textContent);
       if (el.textContent === "Leave" || el.textContent === "Close") return void space({ kind: "leave", id }).then(drawDock);

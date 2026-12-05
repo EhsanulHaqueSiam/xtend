@@ -289,7 +289,11 @@ export async function startMockX(
             kind: "write",
             name: `space:${String(body.kind)}`,
             target:
-              typeof body.emoji === "string" ? body.emoji : String(body.id ?? body.title ?? ""),
+              typeof body.emoji === "string"
+                ? body.emoji
+                : typeof body.handle === "string"
+                  ? `${String(body.row)} @${body.handle}`
+                  : String(body.id ?? body.title ?? ""),
             path: from,
           });
         return json({ ok });

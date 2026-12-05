@@ -97,7 +97,11 @@ the people you reply under). Opening it joins nothing. **Start listening** joins
 on X; the Space then plays in X's own player while you move between Xtend's screens, until you
 press **Leave**. Asking to speak, your mic, reactions, captions and sharing are X's own controls,
 and X asks for the microphone when you speak. **Start a Space** in the palette opens X's own
-Create your Space; as host, **End** asks in X's own confirm. All free, through your session.
+Create your Space; as host, **End** asks in X's own confirm. While you host or co-host, each guest
+under **People** has X's own Manage rows: invite a listener to speak, invite a speaker to co-host,
+move someone off the speakers or co-hosts, or remove them. A scheduled Space has **Set reminder**,
+which X turns into **Reminder set** (press it again to drop the reminder). All free, through your
+session.
 A recorded Space's **Play recording** opens it as a transcript: a row for each thing said, from
 X's own captions, with X's player under it (seek, 15 seconds back or ahead, speed). X sends a
 recording's captions as it plays with captions on, so rows fill in as you listen; click one to

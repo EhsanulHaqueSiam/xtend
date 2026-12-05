@@ -97,7 +97,9 @@ traffic; Xtend opens a Space's page itself at most once per Space, and shows X's
 no Space for it); the user is a public listener only
 once X's Start listening is pressed, which the engine does for that click alone. The dock has no
 test ids: its controls are found by X's labels inside the box around its Leave, End or Close
-beside its Collapse. A live Space's captions are the lines of X's own panel there. A recording's
+beside its Collapse. X's Guests view (its Manage Space, where a host invites and removes) takes
+the dock's place, header included, so while it is up the watcher keeps its last read instead of
+taking the Space as left. A live Space's captions are the lines of X's own panel there. A recording's
 are X's own pages of its recording chat (`/live-chat?…&replay=1`, JSON lines), which X fetches by
 playback time, and only while its captions are on: the capture reads them (once X's page has
 read the body) and hands them to the app page alone, so a transcript fills in as it plays.
