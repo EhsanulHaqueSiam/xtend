@@ -1059,9 +1059,11 @@ const benchmarks = [
   [
     "Profile people: X's tabs (Followers you know only with mutuals), each listing what X's page lists",
     async () => {
+      // Run alone, the store has met nobody yet: X's Home names enough people to pick from.
+      if ((await store(`$.users.size`)) < 20) await home("forYou");
       const seen = await until(() =>
         store(
-          `(() => { const me = $.viewer?.handle; const us = [...$.users.values()].filter((u) => u.handle !== me && (u.followers ?? 0) >= 1000 && (u.following ?? 0) >= 3); return us.length > 0 && us.slice(0, 8).map((u) => ({ id: u.userId, handle: u.handle })); })()`,
+          `(() => { const me = $.viewer?.handle; const us = [...$.users.values()].filter((u) => u.handle !== me && (u.followers ?? 0) >= 1000 && (u.following ?? 0) >= 3); const byReach = us.toSorted((a, b) => (a.followers ?? 0) - (b.followers ?? 0)); const mixed = byReach.flatMap((u, i) => (i < byReach.length - 1 - i ? [u, byReach[byReach.length - 1 - i]] : i === byReach.length - 1 - i ? [u] : [])); return mixed.length > 0 && mixed.slice(0, 20).map((u) => ({ id: u.userId, handle: u.handle })); })()`,
         ),
       );
       if (!seen) return false;
@@ -1081,7 +1083,13 @@ const benchmarks = [
         const kind = known && (known.n > 0 ? "mutuals" : "none");
         if (kind && !picked.has(kind)) picked.set(kind, { ...who, known: known.n });
       }
-      if (picked.size < 2) return false;
+      // Accounts in the feed mostly share followers with the user; the smallest are likelier not to.
+      if (picked.size < 2) {
+        console.log(
+          `      Profile people: of ${seen.length} profiles, only ${[...picked.keys()].join(" and ") || "none"} found`,
+        );
+        return false;
+      }
       // As for List people: X's first rows sit together, in X's order, in the native list. A
       // tab X answered with nobody shows no rows on either side and no loading line natively.
       const rows = async (who, path) => {
