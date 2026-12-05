@@ -1,11 +1,14 @@
 import { expect, it } from "vite-plus/test";
 
-import { xtendRoute } from "./RichText";
+import { xtendRoute, xtendSpace } from "./RichText";
 
-it("opens x.com posts, Articles, profiles, searches, the Follow page and Communities in Xtend's own screens, and everything else outside", () => {
-  expect(xtendRoute("https://x.com/rauchg/status/123?s=20")).toBe("/post/123?h=rauchg");
-  expect(xtendRoute("https://x.com/rauchg/article/124")).toBe("/article/124?h=rauchg");
-  expect(xtendRoute("https://twitter.com/levelsio")).toBe("/u/levelsio");
+it("opens every x.com page Xtend draws in its own screen, on the tab the link names, and everything else outside", () => {
+  expect(xtendRoute("https://x.com/maker_one/status/123?s=20")).toBe("/post/123?h=maker_one");
+  expect(xtendRoute("https://x.com/maker_one/status/123/hidden")).toBe(
+    "/post/123/hidden?h=maker_one",
+  );
+  expect(xtendRoute("https://x.com/maker_one/article/124")).toBe("/article/124?h=maker_one");
+  expect(xtendRoute("https://twitter.com/maker_two")).toBe("/u/maker_two");
   expect(xtendRoute("https://x.com/search?q=%23buildinpublic")).toBe("/search?q=%23buildinpublic");
   expect(xtendRoute("https://x.com/i/connect_people?show_topics=false")).toBe("/follow");
   expect(xtendRoute("https://x.com/i/connect_people?is_creator_only=true")).toBe(
@@ -49,9 +52,70 @@ it("opens x.com posts, Articles, profiles, searches, the Follow page and Communi
   expect(xtendRoute("https://x.com/i/mlb/game/61?s=20")).toBe("/mlb/game/61");
   expect(xtendRoute("https://x.com/i/mlb/game/61/other")).toBeNull();
   expect(xtendRoute("https://x.com/i/nba/media")).toBeNull();
+  // A post's activity, analytics, media and handle-less links.
+  expect(xtendRoute("https://x.com/maker_one/status/123/quotes")).toBe(
+    "/post/123/activity?h=maker_one&tab=quotes",
+  );
+  expect(xtendRoute("https://x.com/maker_one/status/123/retweets/with_comments")).toBe(
+    "/post/123/activity?h=maker_one&tab=quotes",
+  );
+  expect(xtendRoute("https://x.com/maker_one/status/123/retweets")).toBe(
+    "/post/123/activity?h=maker_one&tab=reposts",
+  );
+  expect(xtendRoute("https://x.com/maker_one/status/123/likes")).toBe(
+    "/post/123/activity?h=maker_one&tab=likes",
+  );
+  expect(xtendRoute("https://x.com/maker_one/status/123/analytics")).toBe(
+    "/post/123/analytics?h=maker_one",
+  );
+  expect(xtendRoute("https://x.com/maker_one/status/123/photo/1")).toBe("/post/123?h=maker_one");
+  expect(xtendRoute("https://x.com/i/status/123")).toBe("/post/123");
+  expect(xtendRoute("https://x.com/i/web/status/123")).toBe("/post/123");
+  // A profile's tabs and people.
+  expect(xtendRoute("https://x.com/maker_two/with_replies")).toBe("/u/maker_two?tab=replies");
+  expect(xtendRoute("https://x.com/maker_two/media")).toBe("/u/maker_two?tab=media");
+  expect(xtendRoute("https://x.com/maker_two/highlights")).toBe("/u/maker_two?tab=highlights");
+  expect(xtendRoute("https://x.com/maker_two/followers")).toBe("/u/maker_two/people?tab=followers");
+  expect(xtendRoute("https://x.com/maker_two/following")).toBe("/u/maker_two/people?tab=following");
+  expect(xtendRoute("https://x.com/maker_two/verified_followers")).toBe(
+    "/u/maker_two/people?tab=verified_followers",
+  );
+  // Lists, bookmarks and X's top-level pages.
+  expect(xtendRoute("https://x.com/i/lists/1500000000000000001")).toBe(
+    "/lists/1500000000000000001",
+  );
+  expect(xtendRoute("https://x.com/i/lists/15/members")).toBe("/lists/15/people?of=members");
+  expect(xtendRoute("https://x.com/i/lists/15/followers")).toBe("/lists/15/people?of=followers");
+  expect(xtendRoute("https://x.com/i/bookmarks")).toBe("/bookmarks");
+  expect(xtendRoute("https://x.com/i/bookmarks/1700000000000000001")).toBe(
+    "/bookmarks?folder=1700000000000000001",
+  );
+  expect(xtendRoute("https://x.com/home")).toBe("/home");
+  expect(xtendRoute("https://x.com/explore")).toBe("/explore");
+  expect(xtendRoute("https://x.com/explore/tabs/for_you")).toBe("/explore");
+  expect(xtendRoute("https://x.com/notifications")).toBe("/notifications");
+  expect(xtendRoute("https://x.com/notifications/mentions")).toBe("/notifications?tab=mentions");
+  expect(xtendRoute("https://x.com/notifications/verified")).toBe("/notifications");
+  expect(xtendRoute("https://x.com/search?q=xtend&f=live")).toBe("/search?q=xtend&f=latest");
+  expect(xtendRoute("https://x.com/hashtag/buildinpublic?src=hashtag_click")).toBe(
+    "/search?q=%23buildinpublic",
+  );
+  expect(xtendRoute("https://x.com/messages")).toBe("/chat");
+  expect(xtendRoute("https://x.com/i/chat/requests")).toBe("/chat?tab=requests");
+  expect(xtendRoute("https://x.com/i/grok")).toBe("/grok");
   // X's own pages Xtend does not draw, and other sites, open in the browser.
   expect(xtendRoute("https://x.com/i/spaces/1")).toBeNull();
-  expect(xtendRoute("https://x.com/home")).toBeNull();
-  expect(xtendRoute("https://levels.io/vps")).toBeNull();
+  expect(xtendRoute("https://x.com/explore/tabs/sports")).toBeNull();
+  expect(xtendRoute("https://x.com/settings")).toBeNull();
+  expect(xtendRoute("https://x.com/maker_two/lists")).toBeNull();
+  expect(xtendRoute("https://x.com/i/chat/1-2")).toBeNull();
+  expect(xtendRoute("https://example.com/page")).toBeNull();
   expect(xtendRoute("not a url")).toBeNull();
+});
+
+it("opens an x.com Space link in X's Space dock, as X does", () => {
+  expect(xtendSpace("https://x.com/i/spaces/1AbCdEfGhIjKl?s=20")).toBe("1AbCdEfGhIjKl");
+  expect(xtendSpace("https://twitter.com/i/spaces/1AbCdEfGhIjKl/peek")).toBe("1AbCdEfGhIjKl");
+  expect(xtendSpace("https://x.com/i/spaces/<script>")).toBeNull();
+  expect(xtendSpace("https://x.com/i/lists/15")).toBeNull();
 });

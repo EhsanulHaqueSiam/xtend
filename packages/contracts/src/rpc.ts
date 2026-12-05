@@ -15,6 +15,7 @@ import { PlanRpcGroup } from "./plan.ts";
 import { AnalyzeRpcGroup } from "./analyze.ts";
 import { ScoresRpcGroup } from "./scores.ts";
 import { LibraryRpcGroup } from "./library.ts";
+import { SearchRpcGroup } from "./search.ts";
 import { EngageRpcGroup } from "./engage.ts";
 import { LeadsRpcGroup } from "./leads.ts";
 import { AutomateRpcGroup } from "./automate.ts";
@@ -104,6 +105,7 @@ export const WsRpcGroup = CoreRpcGroup.merge(
   AnalyzeRpcGroup,
   ScoresRpcGroup,
   LibraryRpcGroup,
+  SearchRpcGroup,
   EngageRpcGroup,
   LeadsRpcGroup,
   AutomateRpcGroup,

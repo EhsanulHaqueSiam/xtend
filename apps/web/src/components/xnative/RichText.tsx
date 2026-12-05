@@ -1,7 +1,9 @@
+import { useAtomSet } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import type { EngineEntities, TextStyle } from "@xtend/contracts";
 import type { MouseEvent } from "react";
 
+import { forgetSpaceRead, spaceDockAtom, validSpace } from "../../state/spaces";
 import { styledRuns } from "../compose/textStyles";
 
 /** t.co links, @mentions, #hashtags and $cashtags, for text that comes without X's entities. */
@@ -9,72 +11,238 @@ import { styledRuns } from "../compose/textStyles";
 const TOKEN =
   /(https:\/\/t\.co\/\w+)|(^|[^\w@])(@\w{1,15})|(^|[^\w&])(#[\p{L}\p{N}_]*\p{L}[\p{L}\p{N}_]*|\$[A-Za-z]{1,6}(?![\w]))/gu;
 
-/**
- * Where an x.com link opens inside Xtend: a post, an Article, a profile, a search or a Community get Xtend's own screen;
- * anything else on x.com, or off it, is null and opens in the browser.
- */
-export function xtendRoute(href: string): string | null {
+/** An x.com link's path segments and URL; null for another site or no URL at all. */
+function xLink(href: string): { readonly path: ReadonlyArray<string>; readonly url: URL } | null {
   let url: URL;
   try {
     url = new URL(href);
   } catch {
     return null;
   }
-  if (!/^(www\.|mobile\.)?(x|twitter)\.com$/.test(url.hostname)) return null;
-  const [first, second, third, fourth, fifth] = url.pathname.split("/").filter(Boolean);
-  if (first === "search") return `/search?q=${encodeURIComponent(url.searchParams.get("q") ?? "")}`;
-  if (first === "i" && second === "connect_people")
-    return url.searchParams.get("is_creator_only") === "true" ? "/follow?tab=creators" : "/follow";
-  // A Community on its tab, and X's Communities page, which X keeps under the account's own handle.
-  // Its other pages (the full Members list) are X's own.
-  if (first === "i" && second === "communities") {
-    if (third === undefined) return "/communities";
-    if (!/^\d+$/.test(third)) return null;
-    if (fourth === undefined) return `/communities/${third}`;
-    // X's Admin tools list and its General settings; X's other tools stay X's own.
-    const rest = url.pathname.split("/").filter(Boolean).slice(4).join("/");
-    if (fourth === "tools" && (rest === "" || rest === "settings"))
-      return `/communities/${third}/tools${rest === "" ? "" : "/settings"}`;
-    // Its queues: Member requests and Reported posts; the Moderation log stays X's.
-    if (fourth === "moderation" && (rest === "member_requests" || rest === "reported_tweets"))
-      return `/communities/${third}/moderation/${rest}`;
-    return ["latest", "media", "about"].includes(fourth)
-      ? `/communities/${third}?tab=${fourth}`
-      : null;
+  return /^(www\.|mobile\.)?(x|twitter)\.com$/.test(url.hostname)
+    ? { path: url.pathname.split("/").filter(Boolean), url }
+    : null;
+}
+
+const isId = (s: string | undefined): s is string => s !== undefined && /^\d+$/.test(s);
+
+/** X's search filter (`f`) by the tab Xtend's search calls it; Top is both apps' default. */
+const SEARCH_TABS = new Map([
+  ["live", "latest"],
+  ["media", "media"],
+  ["user", "people"],
+]);
+/** A profile's tabs by X's page under x.com/<handle>. */
+const PROFILE_TABS = new Map([
+  ["with_replies", "replies"],
+  ["reposts", "reposts"],
+  ["subs", "subs"],
+  ["highlights", "highlights"],
+  ["articles", "articles"],
+  ["media", "media"],
+  ["likes", "likes"],
+]);
+/** A profile's people pages, which Xtend's people screen names as X does. */
+const PROFILE_PEOPLE = new Set([
+  "followers",
+  "following",
+  "verified_followers",
+  "followers_you_follow",
+]);
+/** A post's activity tabs by X's page under the post. */
+const POST_ACTIVITY = new Map([
+  ["quotes", "quotes"],
+  ["retweets", "reposts"],
+  ["likes", "likes"],
+]);
+/** x.com's own top-level pages, which no handle can take. */
+const RESERVED = new Set([
+  "i",
+  "home",
+  "explore",
+  "notifications",
+  "messages",
+  "settings",
+  "compose",
+  "search",
+  "hashtag",
+  "login",
+  "logout",
+  "signup",
+  "tos",
+  "privacy",
+  "jobs",
+  "intent",
+  "share",
+  "account",
+]);
+
+/** A path segment as written, or null when its escapes are broken. */
+const decoded = (segment: string) => {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
   }
-  if (second === "communities" && first !== undefined && /^\w{1,15}$/.test(first))
+};
+
+/**
+ * Where an x.com link opens inside Xtend: every x.com page Xtend draws gets its own screen, on the
+ * tab the link names; anything else on x.com, or off it, is null and opens in the browser.
+ */
+export function xtendRoute(href: string): string | null {
+  const link = xLink(href);
+  if (link === null) return null;
+  const { path, url } = link;
+  const [first, second, third] = path;
+  if (first === undefined) return null;
+  if (first === "i") return underI(path.slice(1), url);
+  if (first === "search") {
+    const f = SEARCH_TABS.get(url.searchParams.get("f") ?? "");
+    const q = `/search?q=${encodeURIComponent(url.searchParams.get("q") ?? "")}`;
+    return f === undefined ? q : `${q}&f=${f}`;
+  }
+  // X's hashtag page is its search for the tag.
+  if (first === "hashtag") {
+    const tag = second === undefined || third !== undefined ? null : decoded(second);
+    return tag === null ? null : `/search?q=${encodeURIComponent(`#${tag}`)}`;
+  }
+  if (first === "home") return second === undefined ? "/home" : null;
+  // Explore's other tabs are picked by X's label once it loaded, which a link does not carry.
+  if (first === "explore")
+    return second === undefined || (path.length === 3 && second === "tabs" && third === "for_you")
+      ? "/explore"
+      : null;
+  // X has no Verified tab, even for Premium+: /notifications/verified opens All.
+  if (first === "notifications") {
+    if (third !== undefined) return null;
+    if (second === "mentions") return "/notifications?tab=mentions";
+    return second === undefined || second === "verified" ? "/notifications" : null;
+  }
+  if (first === "messages") return second === undefined ? "/chat" : null;
+  if (RESERVED.has(first.toLowerCase()) || !/^\w{1,15}$/.test(first)) return null;
+  if (second === undefined) return `/u/${first}`;
+  // X's Communities page, which X keeps under the account's own handle.
+  if (second === "communities")
     return third === "explore" ? "/communities?tab=explore" : "/communities";
-  // X's news story, and its NBA league page by tab.
-  if (first === "i" && second === "trending" && third !== undefined && /^\d+$/.test(third)) {
-    // The story itself, on the tab its link names; its history is X's own page.
-    if (fourth !== undefined) return null;
-    const timeline = url.searchParams.get("timeline");
-    return timeline
-      ? `/trending/${third}?timeline=${encodeURIComponent(timeline)}`
-      : `/trending/${third}`;
-  }
-  if (
-    first === "i" &&
-    (second === "nhl" || second === "mlb") &&
-    third === "game" &&
-    fourth !== undefined &&
-    /^\d{1,25}$/.test(fourth) &&
-    fifth === undefined
-  )
-    return `/${second}/game/${fourth}`;
-  if (first === "i" && second === "nba" && fourth === undefined) {
-    const tab = third === "standings" || third === "players" ? third : "games";
-    return third === undefined || ["home", "games", "standings", "players"].includes(third)
-      ? `/nba?tab=${tab}`
-      : null;
-  }
-  if (first === undefined || first === "i" || first === "home") return null;
-  if (second === "status" && third !== undefined && /^\d+$/.test(third))
-    return `/post/${third}?h=${first}`;
+  if (second === "status" && isId(third)) return postRoute(third, first, path.slice(3));
   // An X Article's reader, by the post that carries it.
-  if (second === "article" && third !== undefined && /^\d+$/.test(third))
-    return `/article/${third}?h=${first}`;
-  return second === undefined && /^\w{1,15}$/.test(first) ? `/u/${first}` : null;
+  if (second === "article" && isId(third)) return `/article/${third}?h=${first}`;
+  if (third !== undefined) return null;
+  if (PROFILE_PEOPLE.has(second)) return `/u/${first}/people?tab=${second}`;
+  const tab = PROFILE_TABS.get(second);
+  return tab === undefined ? null : `/u/${first}?tab=${tab}`;
+}
+
+/**
+ * A post by `h`, on its activity tab, analytics or hidden replies when the link names one.
+ * Anything else under it (a photo, a video, its edits) opens the post itself.
+ */
+function postRoute(id: string, h: string, [page, sub, more]: ReadonlyArray<string>) {
+  // X's older Quotes page.
+  const tab =
+    page === "retweets" && sub === "with_comments" && more === undefined
+      ? "quotes"
+      : sub === undefined && page !== undefined
+        ? POST_ACTIVITY.get(page)
+        : undefined;
+  if (tab !== undefined) return `/post/${id}/activity?h=${h}&tab=${tab}`;
+  if (page === "analytics" && sub === undefined) return `/post/${id}/analytics?h=${h}`;
+  if (page === "hidden" && sub === undefined) return `/post/${id}/hidden?h=${h}`;
+  return `/post/${id}?h=${h}`;
+}
+
+/** X's pages under x.com/i/, from the segment after it. */
+function underI(path: ReadonlyArray<string>, url: URL): string | null {
+  const [page, a, b, ...more] = path;
+  switch (page) {
+    // A post linked without its author's handle; the post screen asks X by id alone.
+    case "status":
+      return isId(a) ? `/post/${a}` : null;
+    case "web":
+      return a === "status" && isId(b) ? `/post/${b}` : null;
+    case "connect_people":
+      return url.searchParams.get("is_creator_only") === "true"
+        ? "/follow?tab=creators"
+        : "/follow";
+    // A Community on its tab, and X's Communities page. Its other pages (the full Members list)
+    // are X's own.
+    case "communities": {
+      if (a === undefined) return "/communities";
+      if (!isId(a)) return null;
+      if (b === undefined) return `/communities/${a}`;
+      // X's Admin tools list and its General settings; X's other tools stay X's own.
+      const rest = more.join("/");
+      if (b === "tools" && (rest === "" || rest === "settings"))
+        return `/communities/${a}/tools${rest === "" ? "" : "/settings"}`;
+      // Its queues: Member requests and Reported posts; the Moderation log stays X's.
+      if (b === "moderation" && (rest === "member_requests" || rest === "reported_tweets"))
+        return `/communities/${a}/moderation/${rest}`;
+      return ["latest", "media", "about"].includes(b) ? `/communities/${a}?tab=${b}` : null;
+    }
+    // X's news story on the tab its link names; its history is X's own page.
+    case "trending": {
+      if (!isId(a) || b !== undefined) return null;
+      const timeline = url.searchParams.get("timeline");
+      return timeline
+        ? `/trending/${a}?timeline=${encodeURIComponent(timeline)}`
+        : `/trending/${a}`;
+    }
+    // X's NBA league page by tab.
+    case "nba": {
+      if (b !== undefined) return null;
+      const tab = a === "standings" || a === "players" ? a : "games";
+      return a === undefined || ["home", "games", "standings", "players"].includes(a)
+        ? `/nba?tab=${tab}`
+        : null;
+    }
+    // An NHL or MLB game's own page.
+    case "nhl":
+    case "mlb":
+      return a === "game" && b !== undefined && /^\d{1,25}$/.test(b) && more.length === 0
+        ? `/${page}/game/${b}`
+        : null;
+    case "lists":
+      if (!isId(a) || more.length > 0) return null;
+      if (b === undefined) return `/lists/${a}`;
+      return b === "members" || b === "followers" ? `/lists/${a}/people?of=${b}` : null;
+    case "bookmarks":
+      if (a === undefined) return "/bookmarks";
+      return isId(a) && b === undefined ? `/bookmarks?folder=${a}` : null;
+    // X's inbox and its requests. A conversation opens only for a click on its row in the inbox.
+    case "chat":
+      if (a === undefined) return "/chat";
+      if (a !== "requests" || more.length > 0) return null;
+      return b === undefined ? "/chat?tab=requests" : b === "other" ? "/chat?tab=other" : null;
+    case "grok":
+      return a === undefined ? "/grok" : null;
+    default:
+      return null;
+  }
+}
+
+/** The Space an x.com link names (x.com/i/spaces/<id>), which X opens in its dock over the page. */
+export function xtendSpace(href: string): string | null {
+  const [i, spaces, id] = xLink(href)?.path ?? [];
+  return i === "i" && spaces === "spaces" && id !== undefined && validSpace(id) ? id : null;
+}
+
+/**
+ * Opens a link from inside Xtend as X would: an x.com page Xtend draws in its own screen, a Space
+ * in X's dock beside the screen (as its card does), anything else in the browser.
+ */
+export function useOpenLink() {
+  const navigate = useNavigate();
+  const setDock = useAtomSet(spaceDockAtom);
+  return (href: string) => {
+    const space = xtendSpace(href);
+    const inside = xtendRoute(href);
+    if (space !== null) {
+      forgetSpaceRead(space);
+      setDock(space);
+    } else if (inside !== null) void navigate({ href: inside });
+    else window.desktopBridge?.openExternal(href);
+  };
 }
 
 type Piece =
@@ -177,13 +345,11 @@ export function RichText({
   readonly entities?: EngineEntities | undefined;
   readonly styles?: ReadonlyArray<TextStyle> | undefined;
 }) {
-  const navigate = useNavigate();
+  const openLink = useOpenLink();
   const go = (href: string) => (e: MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
-    const inside = xtendRoute(href);
-    if (inside !== null) void navigate({ href: inside });
-    else window.desktopBridge?.openExternal(href);
+    openLink(href);
   };
   const pieces = entities === undefined ? byPattern(text) : byEntities(text, entities);
   return (

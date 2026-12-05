@@ -4,6 +4,7 @@ import {
   GONE_SPACE,
   LIVE_SPACE,
   RECORDED_SPACE,
+  UPCOMING_SPACE,
 } from "../../../apps/web/src/components/xnative/engineFixtures.ts";
 import { STARTED_SPACE } from "../mockX/spaces.ts";
 import { type Engine, startEngine } from "./harness.ts";
@@ -110,6 +111,119 @@ test("Start a Space opens X's own Create your Space over the main area, and End 
   await expect.poll(enginePath).toBe("/home");
 });
 
+test("Hosting, People offers X's own Manage rows on each guest, Mute among them, and X's Requests to Speak with Approve and Deny, each pressed in X's Guests view; a scheduled Space sets X's reminder through X's own button", async () => {
+  await go("/home?feed=following");
+  await palette("Start a Space");
+  await expect.poll(pane).toBe("main");
+  await e.engine(
+    `(() => { document.querySelector('[data-space-start] input[name="title"]').value = "Host tools"; document.querySelector("[data-space-start-now]").click(); return true; })()`,
+  );
+  await expect.poll(pane).toBe("hidden");
+  await dock().getByText("Host tools").waitFor();
+  const guest = (role: "cohost" | "speaker" | "listener") =>
+    e.mock.state.spaces.space(LIVE_SPACE)!.people.find((p) => p.role === role)!;
+  const [cohost, speaker, listener] = [guest("cohost"), guest("speaker"), guest("listener")];
+  const [asker, denied] = e.mock.state.spaces
+    .space(LIVE_SPACE)!
+    .people.filter((p) => p.role === "listener")
+    .slice(1, 3);
+  e.mock.state.spaces.join([cohost, speaker, listener, asker!, denied!]);
+  await e.engine("window.__mockDrawDock().then(() => true)");
+  await dock().getByRole("button", { name: "People" }).click();
+  const people = dock().locator('[data-x="space-people"]');
+  const row = (handle: string) =>
+    people.getByText(`@${handle}`, { exact: true }).locator("xpath=../..");
+  await row(listener.handle).waitFor();
+  const pick = async (name: string, item: string) => {
+    await dock()
+      .getByRole("button", { name: `Manage ${name}` })
+      .click();
+    await e.app.getByRole("menuitem", { name: item, exact: true }).click();
+  };
+
+  await pick(listener.name, "Invite to Speak");
+  await expect.poll(presses).toContain(`write space:guest Invite to Speak @${listener.handle}`);
+  // X invited them already: its row is disabled, so the pick presses nothing and says so.
+  await pick(listener.name, "Invite to Speak");
+  await e.app.getByText("X did not take that. Try again in a moment.").waitFor();
+  await pick(speaker.name, "Mute");
+  await expect.poll(presses).toContain(`write space:guest Mute @${speaker.handle}`);
+  await row(speaker.handle).getByLabel("Muted").waitFor();
+  // X mutes only a mic that is on: its menu has no Mute for them now.
+  await dock()
+    .getByRole("button", { name: `Manage ${speaker.name}` })
+    .click();
+  const invite = e.app.getByRole("menuitem", { name: "Invite to Co-host", exact: true });
+  await invite.waitFor();
+  expect(await e.app.getByRole("menuitem", { name: "Mute", exact: true }).count()).toBe(0);
+  await invite.click();
+  await expect.poll(presses).toContain(`write space:guest Invite to Co-host @${speaker.handle}`);
+  // Xtend's list follows X's answer as X's roster changes.
+  await pick(speaker.name, "Remove from Speakers");
+  await expect.poll(() => row(speaker.handle).textContent()).toContain("Listener");
+  await pick(cohost.name, "Remove from Co-hosts");
+  await expect.poll(() => row(cohost.handle).textContent()).toContain("Speaker");
+  await pick(listener.name, "Remove");
+  await expect.poll(() => people.getByText(`@${listener.handle}`).count()).toBe(0);
+  expect(presses().filter((p) => p.startsWith("write space:guest"))).toHaveLength(6);
+
+  // Two listeners ask to speak: X's dock counts them, and its Requests to Speak lists them.
+  e.mock.state.spaces.request([asker!.handle, denied!.handle]);
+  await e.engine("window.__mockDrawDock().then(() => true)");
+  await dock().getByRole("button", { name: "Requested (2)" }).click();
+  const requests = dock().locator('[data-x="space-requests"]');
+  const request = (handle: string) =>
+    requests.locator("li").filter({ has: e.app.getByText(`@${handle}`, { exact: true }) });
+  await request(asker!.handle).waitFor();
+  await request(denied!.handle).waitFor();
+  await request(asker!.handle).getByRole("button", { name: "Approve" }).click();
+  await expect.poll(presses).toContain(`write space:answer Approve @${asker!.handle}`);
+  await expect.poll(() => row(asker!.handle).textContent()).toContain("Speaker");
+  await request(denied!.handle).getByRole("button", { name: "Deny" }).click();
+  await expect.poll(presses).toContain(`write space:answer Deny @${denied!.handle}`);
+  await expect.poll(() => requests.count()).toBe(0);
+  await expect
+    .poll(() =>
+      dock()
+        .getByRole("button", { name: /^Requested/ })
+        .count(),
+    )
+    .toBe(0);
+  await expect.poll(() => row(denied!.handle).textContent()).toContain("Listener");
+  // X's Guests view closed after each pick, and the Space plays on.
+  expect(await e.engine("!!document.querySelector('[data-mock-dock] [data-space-word]')")).toBe(
+    true,
+  );
+  expect(e.mock.state.spaces.dock?.spaceId).toBe(STARTED_SPACE);
+
+  await dock().getByRole("button", { name: "End", exact: true }).click();
+  const confirm = `document.querySelector('#layers [data-testid="confirmationSheetConfirm"]')`;
+  await expect.poll(() => e.engine(`!!${confirm}`)).toBe(true);
+  await e.engine(`${confirm}.click(), true`);
+  await expect.poll(presses).toContain(`write space:end ${STARTED_SPACE}`);
+  await dock().getByRole("button", { name: "Close" }).click();
+
+  const upcoming = e.mock.state
+    .fixtures()
+    .spaces!.batches.find((b) => b.op === "TweetDetail" && b.posts[0]!.spaceId === UPCOMING_SPACE)!
+    .posts[0]!;
+  const page = `/${upcoming.author.handle}/status/${upcoming.postId}`;
+  await go(`/post/${upcoming.postId}?h=${upcoming.author.handle}`);
+  await expect.poll(enginePath).toBe(page);
+  await e.app.locator('main [data-x="space-card"]').click();
+  await dock().getByText("SCHEDULED").waitFor();
+  await dock().getByRole("button", { name: "Set reminder" }).click();
+  await dock().getByRole("button", { name: "Reminder set" }).waitFor();
+  expect(presses()).toContain(`write space:remind ${UPCOMING_SPACE}`);
+  expect(e.mock.state.spaces.reminded(UPCOMING_SPACE)).toBe(true);
+  await expect.poll(enginePath).toBe(page);
+  await dock().getByRole("button", { name: "Reminder set" }).click();
+  await dock().getByRole("button", { name: "Set reminder" }).waitFor();
+  expect(e.mock.state.spaces.reminded(UPCOMING_SPACE)).toBe(false);
+  await expect.poll(enginePath).toBe(page);
+  await dock().getByRole("button", { name: "Close" }).click();
+});
+
 test("X's Space analytics show X's paywall to an account without Premium", async () => {
   // X's claims come with a full load of its page.
   e.mock.state.setPremium(false);
@@ -124,6 +238,40 @@ test("X's Space analytics show X's paywall to an account without Premium", async
     e.mock.state.setPremium(true);
     await e.engine("location.reload(), true");
   }
+});
+
+test("X's Space analytics read X's next page of Spaces only as the reader scrolls toward the end", async () => {
+  const nextPages = () =>
+    e.mock.reads.filter(
+      (r) => r.op === "spacesOverviewProviderQuery" && typeof r.variables.cursor === "string",
+    ).length;
+  const before = nextPages();
+  await go("/analyze?tab=x-spaces");
+  await expect.poll(enginePath).toBe("/i/account_analytics/spaces");
+  const rows = e.app.locator('main [data-x="space-row"]');
+  await rows.getByText("Earlier Space 3", { exact: true }).waitFor();
+  expect(nextPages()).toBe(before);
+  // The reader heads for the end: X's own list box is scrolled, X asks for its next page, and the
+  // box goes back where it was.
+  await e.app.evaluate(() => {
+    const s = document.querySelector("main [data-virtuoso-scroller]");
+    if (s !== null) s.scrollTop = s.scrollHeight;
+  });
+  await expect.poll(nextPages).toBe(before + 1);
+  await e.app.evaluate(() => {
+    const s = document.querySelector("main [data-virtuoso-scroller]");
+    if (s !== null) s.scrollTop = s.scrollHeight;
+  });
+  await rows.getByText("Earlier Space 31", { exact: true }).waitFor();
+  // X's last page has no more: X's box is back at its top, and X was asked once.
+  await expect
+    .poll(() => e.engine<number>(`document.querySelector("[data-list]").parentElement.scrollTop`))
+    .toBe(0);
+  expect(nextPages()).toBe(before + 1);
+  await e.app.evaluate(() => {
+    const s = document.querySelector("main [data-virtuoso-scroller]");
+    if (s !== null) s.scrollTop = 0;
+  });
 });
 
 test("A recording plays through X's own player and reads as X's captions; X's Space analytics list it with X's numbers", async () => {

@@ -428,6 +428,7 @@ describe("renderEngineBatch around posts", () => {
         verifiedType: null,
         avatarShape: "Circle",
         affiliate: null,
+        profileDetails: { category: null, birthday: null },
       },
     ]);
     // The observation path reads the same followers count.
@@ -694,6 +695,10 @@ describe("renderEngineBatch around posts", () => {
       ).key,
     ).toBe("tag:19");
     expect(renderEngineBatch("HomeTimeline", {}, {}).key).toBeNull();
+    // Following sorted Popular is its own list; Recent is X's chronological one.
+    const following = (enableRanking: boolean) =>
+      renderEngineBatch("HomeLatestTimeline", { count: 20, enableRanking }, {}).key;
+    expect([following(true), following(false)]).toEqual(["popular", null]);
     expect(
       renderEngineBatch("SearchTimeline", { rawQuery: "from:theo", product: "Latest" }, {}).key,
     ).toBe("Latest:from:theo");
@@ -706,6 +711,10 @@ describe("renderEngineBatch around posts", () => {
       "42:Recency",
       "42:Likes",
     ]);
+    // A post's hidden replies, X's page under the post.
+    expect(renderEngineBatch("ModeratedTimeline", { rootTweetId: "42", count: 20 }, {}).key).toBe(
+      "42",
+    );
     // Post activity's people: who reposted and who liked post 42.
     expect(renderEngineBatch("Retweeters", { tweetId: "42", count: 20 }, {}).key).toBe("42");
     expect(renderEngineBatch("Favoriters", { tweetId: "42", count: 20 }, {}).key).toBe("42");
@@ -806,6 +815,48 @@ describe("renderEngineBatch around posts", () => {
       },
     );
     expect([found.order, found.top, found.bottom]).toEqual([["61", "60"], "c-Top", "c-Bottom"]);
+    // A thread's buttons under its replies, in X's words; a reply's own "Show replies" inside its
+    // conversation is no such button.
+    const button = (cursorType: string, displayTreatment: Record<string, string>) => ({
+      entryId: `cursor-${cursorType.toLowerCase()}-1`,
+      content: {
+        entryType: "TimelineTimelineItem",
+        itemContent: {
+          itemType: "TimelineTimelineCursor",
+          value: `c-${cursorType}`,
+          cursorType,
+          displayTreatment,
+        },
+      },
+    });
+    const thread = renderEngineBatch(
+      "TweetDetail",
+      { focalTweetId: "61" },
+      {
+        data: {
+          threaded_conversation_with_injections_v2: {
+            instructions: [
+              {
+                type: "TimelineAddEntries",
+                entries: [
+                  entry("61"),
+                  button("ShowMore", { actionText: "Show replies" }),
+                  button("ShowMoreThreads", { actionText: "Show more replies" }),
+                  button("ShowMoreThreadsPrompt", {
+                    actionText: "Show",
+                    labelText: "Show probable spam",
+                  }),
+                ],
+              },
+            ],
+          },
+        },
+      },
+    );
+    expect(thread.replyMore).toEqual([
+      { cursor: "c-ShowMoreThreads", label: "Show more replies" },
+      { cursor: "c-ShowMoreThreadsPrompt", label: "Show probable spam" },
+    ]);
     // X's Inspiration names its filters inside the timelineId. An Explore tab's id, one without a
     // language, and a cut-off one are no Inspiration: they keep the id.
     const generic = (timelineId: string) =>
@@ -1554,6 +1605,7 @@ describe("renderEngineBatch around posts", () => {
                 __typename: "User",
                 verified_follower_count: "4",
                 relationship_counts: { followers: 120 },
+                realtime_active_followers: { active_count: 37, is_approximate: false },
                 current_time_series: [
                   row(0, "Displayed", 300),
                   row(0, "Displayed", 20, "true"),
@@ -1589,12 +1641,91 @@ describe("renderEngineBatch around posts", () => {
           { Impressions: 80, Likes: 5 },
           { Impressions: 40 },
         ],
+        hours: null,
         previous: { Impressions: 250, Replies: 3, Follows: 2, Unfollows: 1 },
         followers: 120,
         verifiedFollowers: 4,
+        activeFollowers: { count: 37, approximate: false },
       },
       true,
     ]);
+
+    // X's 48H, or Hourly picked on X's page: the same answer by the hour, from the local midnight
+    // X asked from.
+    const hour = (n: number) => day(0) + n * 3_600_000;
+    const hourly = renderEngineBatch(
+      "accountOverviewHourlyQuery",
+      {
+        current_from: day(0),
+        current_to: day(2),
+        prev_from: day(-2),
+        prev_to: day(0),
+        show_realtime_active_followers: true,
+      },
+      {
+        data: {
+          viewer_v2: {
+            user_results: {
+              result: {
+                __typename: "User",
+                relationship_counts: { followers: 120 },
+                realtime_active_followers: { active_count: 1200, is_approximate: true },
+                current_time_series: [
+                  { timestamp: hour(0), engagement_type: "Displayed", count: 30 },
+                  { timestamp: hour(0), engagement_type: "Fav", count: 2 },
+                  { timestamp: hour(25), engagement_type: "Displayed", count: 7 },
+                ],
+                previous_totals: [{ timestamp: day(-2), engagement_type: "Displayed", count: 50 }],
+                legacy_current_metrics: [
+                  {
+                    timestamp: { iso8601_time: new Date(hour(25)).toISOString() },
+                    metric_values: [{ metric_type: "Follows", metric_value: 1 }],
+                  },
+                ],
+                legacy_previous_metrics: [],
+              },
+            },
+          },
+        },
+      },
+    );
+    const hours: Array<Record<string, number>> = Array.from({ length: 48 }, () => ({}));
+    hours[0] = { Impressions: 30, Likes: 2 };
+    hours[25] = { Impressions: 7, Follows: 1, Unfollows: 0 };
+    expect([hourly.key, hourly.accountAnalytics]).toEqual([
+      "overview:2",
+      {
+        kind: "overview",
+        days: 2,
+        from: "2026-10-27T00:00:00.000Z",
+        daily: [
+          { Impressions: 30, Likes: 2 },
+          { Impressions: 7, Follows: 1, Unfollows: 0 },
+        ],
+        hours,
+        previous: { Impressions: 50, Follows: 0, Unfollows: 0 },
+        followers: 120,
+        verifiedFollowers: null,
+        activeFollowers: { count: 1200, approximate: true },
+      },
+    ]);
+  });
+
+  it("reads X's active followers for the window its tile asked about", () => {
+    const tile = (result: Record<string, unknown>) =>
+      renderEngineBatch(
+        "activeFollowersTileQuery",
+        { window: "ThreeHours" },
+        { data: { viewer_v2: { user_results: { result: { __typename: "User", ...result } } } } },
+      );
+    const read = tile({ realtime_active_followers: { active_count: 41, is_approximate: false } });
+    expect([read.key, read.activeFollowers, hasEngineContent(read)]).toEqual([
+      "ThreeHours",
+      { window: "ThreeHours", count: 41, approximate: false },
+      true,
+    ]);
+    // X's tile says it could not load them: nothing to pass on.
+    expect(tile({}).activeFollowers).toBe(undefined);
   });
 
   it("reads X's analytics Content, Video and Audience pages for the range each asked about", () => {
@@ -1665,7 +1796,13 @@ describe("renderEngineBatch around posts", () => {
     );
     expect([video.key, video.accountAnalytics]).toEqual([
       "video:7",
-      { kind: "video", days: 7, totals: { VideoView: 42 } },
+      {
+        kind: "video",
+        days: 7,
+        totals: { VideoView: 42 },
+        from: "2026-10-27T00:00:00.000Z",
+        daily: [{ VideoView: 30 }, {}, {}, {}, {}, {}, { VideoView: 12 }],
+      },
     ]);
 
     // Its videos, newest first by the time in their media id; X lists only videos.
@@ -1680,7 +1817,6 @@ describe("renderEngineBatch around posts", () => {
           duration_millis: 37_000,
           preview_image: { original_img_url: `https://pbs.twimg.com/${key}.jpg` },
         },
-        get_media_posts_results: [{ rest_id: "61", result: { __typename: "Tweet" } }],
       },
     });
     const videos = renderEngineBatch(
@@ -1707,7 +1843,6 @@ describe("renderEngineBatch around posts", () => {
             views: 9,
             durationMs: 37_000,
             previewUrl: "https://pbs.twimg.com/7_1800000000000000000.jpg",
-            postId: "61",
             createdAt: "2024-06-10T03:00:17.039Z",
           },
           {
@@ -1716,7 +1851,6 @@ describe("renderEngineBatch around posts", () => {
             views: 5,
             durationMs: 37_000,
             previewUrl: "https://pbs.twimg.com/13_1700000000000000000.jpg",
-            postId: "61",
             createdAt: "2023-09-08T04:15:59.129Z",
           },
         ],
@@ -1815,7 +1949,238 @@ describe("renderEngineBatch around posts", () => {
     ]);
   });
 
-  it("reads X's Live analytics: the first page of the user's broadcasts and whether X has more, one broadcast's numbers, and one X no longer has", () => {
+  it("reads a video's own analytics page: its numbers for all time, its chart by day, and its posts", () => {
+    const counts = (video_views: string, watch_time_ms: string) => ({ video_views, watch_time_ms });
+    const detail = (variables: Record<string, unknown>) =>
+      renderEngineBatch("videoDetailsProviderQuery", variables, {
+        data: {
+          viewer_v2: { user_results: { result: { __typename: "User", rest_id: "1" } } },
+          api_media_v2: {
+            media_key: "13_1700000000000000000",
+            video_media_name: "launch clip",
+            total_views: { total: 950 },
+            video_completion_rate: { total: 41.5 },
+            average_watch_time_for_video: 12_400,
+            video_quartile_views: [
+              { stage: "Start", total: "950" },
+              { stage: "25%", total: "700" },
+              { stage: "Complete", total: "394" },
+            ],
+            get_country_distribution_for_video: [{ name: "US", value: 60.2 }],
+            get_client_distribution_for_video: [{ name: "iOS", value: 70 }],
+            video_detail_time_series: {
+              timeseries: [
+                {
+                  timestamp_ms: "1793145600000",
+                  organic_media_counts: counts("40", "120000"),
+                  promoted_media_counts: counts("10", "0"),
+                },
+                {
+                  timestamp_ms: "1793232000000",
+                  organic_media_counts: counts("5", "9000"),
+                  promoted_media_counts: counts("0", "0"),
+                },
+              ],
+              total_media_counts: { total: counts("55", "129000") },
+            },
+            media_info: {
+              __typename: "ApiVideo",
+              duration_millis: 30_000,
+              preview_image: { original_img_url: "https://pbs.twimg.com/clip.jpg" },
+            },
+          },
+        },
+      });
+    // X opens a video on All time: no start, and no granularity.
+    const all = detail({ id: "13_1700000000000000000", end_time_ms: 1793318399999 });
+    expect([all.key, all.videoAnalytics, hasEngineContent(all)]).toEqual([
+      "13_1700000000000000000",
+      {
+        kind: "video",
+        video: {
+          mediaKey: "13_1700000000000000000",
+          name: "launch clip",
+          previewUrl: "https://pbs.twimg.com/clip.jpg",
+          views: 950,
+          completionRate: 41.5,
+          averageWatchMs: 12_400,
+          quartiles: [
+            { stage: "Start", views: 950 },
+            { stage: "25%", views: 700 },
+            { stage: "Complete", views: 394 },
+          ],
+          series: [
+            { at: "2026-10-28T00:00:00.000Z", views: 50, watchMs: 120_000 },
+            { at: "2026-10-29T00:00:00.000Z", views: 5, watchMs: 9000 },
+          ],
+          countries: [{ name: "US", share: 60.2 }],
+          devices: [{ name: "iOS", share: 70 }],
+        },
+      },
+      true,
+    ]);
+    // A range picked on X's own page is not the page Xtend draws.
+    const week = detail({
+      id: "13_1700000000000000000",
+      start_time_ms: 1792713600000,
+      end_time_ms: 1793318399999,
+      granularity: "Daily",
+    });
+    expect([week.key, week.videoAnalytics]).toEqual([null, undefined]);
+
+    const posts = renderEngineBatch(
+      "videoDetailsProviderMediaPostsQuery",
+      { id: "13_1700000000000000000" },
+      {
+        data: {
+          api_media_v2: {
+            media_key: "13_1700000000000000000",
+            get_media_posts_results: [
+              {
+                rest_id: "61",
+                result: {
+                  __typename: "Tweet",
+                  rest_id: "61",
+                  details: {
+                    created_at_ms: Date.UTC(2026, 9, 28, 9),
+                    full_text: "Launch day https://t.co/v",
+                    display_text_range: [0, 10],
+                  },
+                  counts: { favorite_count: 8, reply_count: 1, retweet_count: 2 },
+                  views: { count: "1200" },
+                },
+              },
+            ],
+          },
+        },
+      },
+    );
+    expect([posts.key, posts.videoAnalytics]).toEqual([
+      "13_1700000000000000000",
+      {
+        kind: "posts",
+        mediaKey: "13_1700000000000000000",
+        posts: [
+          {
+            postId: "61",
+            text: "Launch day",
+            createdAt: "2026-10-28T09:00:00.000Z",
+            reply: false,
+            community: false,
+            metrics: { Impressions: 1200, Likes: 8, Replies: 1, Retweets: 2 },
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("reads a post's page of X's account analytics: its totals, who engaged, and its last hour by the minute", () => {
+    const tweet = (fields: Record<string, unknown>) => ({
+      data: {
+        tweet_result_by_rest_id: {
+          rest_id: "42",
+          result: { __typename: "Tweet", rest_id: "42", ...fields },
+        },
+      },
+    });
+    const totals = renderEngineBatch(
+      "postDetailsProviderMetricsTotalQuery",
+      { rest_id: "42", requested_metrics: ["Impressions", "Likes"] },
+      tweet({
+        organic_metrics_total: [
+          { metric_type: "Impressions", metric_value: 4020 },
+          { metric_type: "Likes" },
+        ],
+      }),
+    );
+    expect([totals.key, totals.postAnalytics]).toEqual([
+      "42",
+      { kind: "totals", postId: "42", metrics: { Impressions: 4020, Likes: 0 } },
+    ]);
+
+    const audience = renderEngineBatch(
+      "postDetailsProviderAudienceQuery",
+      {
+        rest_id: "42",
+        dimensions: ["Age", "Gender", "EngagementType", "ClientAppId", "IsInNetwork"],
+      },
+      tweet({
+        uec_metrics_daily_time_series_count: [
+          {
+            engagement_type: "Displayed",
+            count: 70,
+            age: "Age25to34",
+            gender: "Female",
+            client_app_id: 129032,
+            is_in_network: "true",
+          },
+        ],
+        uec_country_metrics_daily_time_series_count: [
+          { engagement_type: "Displayed", count: 50, country: "US" },
+        ],
+      }),
+    );
+    expect([audience.key, audience.postAnalytics]).toEqual([
+      "42",
+      {
+        kind: "audience",
+        postId: "42",
+        rows: [
+          {
+            type: "Displayed",
+            count: 70,
+            age: "Age25to34",
+            gender: "Female",
+            app: "129032",
+            country: null,
+            inNetwork: true,
+          },
+          {
+            type: "Displayed",
+            count: 50,
+            age: null,
+            gender: null,
+            app: null,
+            country: "US",
+            inNetwork: null,
+          },
+        ],
+      },
+    ]);
+
+    // X asks every ten seconds while its page shows: the last hour by the minute, and the last
+    // three hours by the hour, which Xtend leaves to X.
+    const realtime = (granularity: string) =>
+      renderEngineBatch(
+        "postDetailsProviderRealtimeDataQuery",
+        { restId: "42", fromTimestamp: 1793318400000, toTimestamp: 1793322000000, granularity },
+        tweet({
+          uec_instant_refresh: {
+            items: [
+              { timestamp: "1793318460000", engagement_type: "Displayed", count: 12 },
+              { timestamp: "1793318520000", engagement_type: "Fav", count: 1 },
+            ],
+          },
+        }),
+      );
+    expect([realtime("OneMinute").key, realtime("OneMinute").postAnalytics]).toEqual([
+      "42",
+      {
+        kind: "realtime",
+        postId: "42",
+        realtime: {
+          to: "2026-10-30T01:00:00.000Z",
+          minutes: [
+            { at: "2026-10-30T00:01:00.000Z", type: "Displayed", count: 12 },
+            { at: "2026-10-30T00:02:00.000Z", type: "Fav", count: 1 },
+          ],
+        },
+      },
+    ]);
+    expect([realtime("Hour").key, realtime("Hour").postAnalytics]).toEqual([null, undefined]);
+  });
+
+  it("reads X's Live analytics: each page of the user's broadcasts, one broadcast's numbers and hours, and one X no longer has", () => {
     const broadcast = {
       broadcast_id: "1yNGaQLqqwdJj",
       state: "Ended",
@@ -1871,6 +2236,7 @@ describe("renderEngineBatch around posts", () => {
       "live",
       {
         kind: "list",
+        first: true,
         more: true,
         broadcasts: [
           row,
@@ -1889,14 +2255,19 @@ describe("renderEngineBatch around posts", () => {
         ],
       },
     ]);
-    // An empty offset is X's end; X's next pages, as its own list scrolls, are not read.
+    // An empty offset is X's end.
     expect(page(null, [broadcast], "").liveAnalytics).toEqual({
       kind: "list",
+      first: true,
       more: false,
       broadcasts: [row],
     });
-    const next = page({ offset: "MTc5NTUwMDAwMDAwMA" }, [broadcast]);
-    expect([next.key, next.liveAnalytics]).toEqual([null, undefined]);
+    // X's next pages, asked with X's offset as its own list scrolls, add to the first.
+    const next = page({ offset: "MTc5NTUwMDAwMDAwMA" }, [broadcast], "");
+    expect([next.key, next.liveAnalytics]).toEqual([
+      null,
+      { kind: "list", first: false, more: false, broadcasts: [row] },
+    ]);
     // X's own page reads the user's answer without its list as no broadcasts; an error alone,
     // with no user, says nothing.
     const listless = renderEngineBatch(
@@ -1906,9 +2277,19 @@ describe("renderEngineBatch around posts", () => {
         data: { viewer_v2: { user_results: { result: { __typename: "User", broadcasts: null } } } },
       },
     );
-    expect(listless.liveAnalytics).toEqual({ kind: "list", broadcasts: [], more: false });
+    expect(listless.liveAnalytics).toEqual({
+      kind: "list",
+      first: true,
+      broadcasts: [],
+      more: false,
+    });
     // Nor does X's cursor beside a missing list say there are more.
-    expect(page(null, null).liveAnalytics).toEqual({ kind: "list", broadcasts: [], more: false });
+    expect(page(null, null).liveAnalytics).toEqual({
+      kind: "list",
+      first: true,
+      broadcasts: [],
+      more: false,
+    });
     expect(
       renderEngineBatch("liveOverviewProviderQuery", { cursor: null }, { errors: [{}] })
         .liveAnalytics,
@@ -1928,7 +2309,10 @@ describe("renderEngineBatch around posts", () => {
             },
             demographic_counts: {
               total_demographic_counts: {
-                views_by_country: [{ key: "BD", value: "800" }],
+                views_by_country: [
+                  { key: "BD", value: "800" },
+                  { key: null, value: "3" },
+                ],
                 views_by_device: [{ key: "iPhone", value: "700" }],
               },
             },
@@ -1941,9 +2325,69 @@ describe("renderEngineBatch around posts", () => {
       "1yNGaQLqqwdJj",
       {
         kind: "broadcast",
-        broadcast: { ...row, concurrent: [0, 40, 120, 88] },
+        broadcast: {
+          ...row,
+          concurrent: [0, 40, 120, 88],
+          live: { views: 900, viewers: 300, minutesWatched: 3000 },
+          replay: { views: 384, viewers: 102, minutesWatched: 910 },
+          countries: [{ key: "BD", views: 800 }],
+          devices: [{ key: "iPhone", views: 700 }],
+        },
       },
     ]);
+    // A broadcast X counted nothing for yet: no split, no countries, no devices.
+    expect(
+      renderEngineBatch(
+        "liveDetailsQuery",
+        { broadcastId: "1yNGaQLqqwdJj" },
+        { data: { broadcast_by_rest_id: { ...broadcast, counts: null } } },
+      ).liveAnalytics,
+    ).toMatchObject({
+      broadcast: {
+        views: 0,
+        live: { views: 0, viewers: 0, minutesWatched: 0 },
+        countries: [],
+        devices: [],
+      },
+    });
+    // X's range asks for the broadcast's hours from its start: 48H, two days of them.
+    const hours = renderEngineBatch(
+      "liveDetailsTimeSeriesQuery",
+      { broadcastId: "1yNGaQLqqwdJj", startTime: 1795500000000, endTime: 1795672800000 },
+      {
+        data: {
+          broadcast_by_rest_id: {
+            counts_time_series: [
+              { timestamp: 1795500000000, total_counts: { views: "40", minutes_watched: "95" } },
+              { timestamp: 1795503600000, total_counts: { views: 12 } },
+              { total_counts: { views: "1" } },
+            ],
+            id: "QnJvYWRjYXN0OjF5TkdhUUxxcXdkSmo=",
+          },
+        },
+      },
+    );
+    expect([hours.key, hours.liveAnalytics]).toEqual([
+      "1yNGaQLqqwdJj:2",
+      {
+        kind: "hours",
+        broadcastId: "1yNGaQLqqwdJj",
+        from: "2026-11-24T06:00:00.000Z",
+        days: 2,
+        hours: [
+          { at: "2026-11-24T06:00:00.000Z", views: 40, minutesWatched: 95 },
+          { at: "2026-11-24T07:00:00.000Z", views: 12, minutesWatched: 0 },
+        ],
+      },
+    ]);
+    // X's page draws an answer without hours, or an error, as none.
+    expect(
+      renderEngineBatch(
+        "liveDetailsTimeSeriesQuery",
+        { broadcastId: "1yNGaQLqqwdJj", startTime: 1795500000000, endTime: 1796104800000 },
+        { errors: [{}] },
+      ).liveAnalytics,
+    ).toMatchObject({ kind: "hours", days: 7, hours: [] });
     // A broadcast X no longer has (deleted): X answers with none.
     const gone = renderEngineBatch(
       "liveDetailsQuery",
@@ -2132,12 +2576,18 @@ describe("renderEngineBatch around posts", () => {
     const url = (id: string) =>
       `https://x.com/i/api/1.1/friends/following/list.json?include_profile_interstitial_type=1&user_id=${id}&count=3`;
     const known = renderKnownFollowers(url("5"), {
-      users: [{ id_str: "11", screen_name: "amy" }],
+      users: [
+        { id_str: "11", screen_name: "amy", name: "Amy" },
+        { id_str: "not-an-id", screen_name: "broken" },
+      ],
       next_cursor: 0,
       previous_cursor: 0,
       total_count: 75,
     })!;
     expect([known.key, known.knownFollowers, hasEngineContent(known)]).toEqual(["5", 75, true]);
+    expect(known.knownFollowerPreview).toEqual([
+      { userId: "11", handle: "amy", name: "Amy", avatarUrl: null },
+    ]);
     expect(renderKnownFollowers(url("6"), { users: [], total_count: 0 })?.knownFollowers).toBe(0);
     expect(renderKnownFollowers(url("5"), { errors: [{ code: 88 }] })).toBeNull();
   });
@@ -2310,6 +2760,41 @@ describe("renderEngineBatch for live text, edits, threads and people", () => {
       undefined,
     );
   });
+
+  it("reads every version X's Edit History page answers with, under the post it asked for", () => {
+    const chain = { edit_control_initial: { edit_tweet_ids: ["1", "2"], edits_remaining: "4" } };
+    const version = (id: string, text: string) =>
+      item(tweet(id, { full_text: text }, { edit_control: chain }));
+    // bundle.TweetEditHistory: the timeline sits in the post's result.
+    const body = {
+      data: {
+        tweet_result_by_rest_id: {
+          result: {
+            edit_history_timeline: {
+              timeline: {
+                instructions: [
+                  {
+                    type: "TimelineAddEntries",
+                    entries: [version("2", "Second take."), version("1", "First take.")],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    };
+    const batch = renderEngineBatch(
+      "TweetEditHistory",
+      { tweetId: "2", withQuickPromoteEligibilityTweetFields: true },
+      body,
+    );
+    expect(batch.key).toBe("2");
+    expect(batch.posts.map((p) => [p.postId, p.text, p.edits])).toEqual([
+      ["2", "Second take.", ["1", "2"]],
+      ["1", "First take.", ["1", "2"]],
+    ]);
+  });
 });
 
 describe("renderEngineBatch media and the viewer", () => {
@@ -2388,6 +2873,24 @@ describe("renderEngineBatch media and the viewer", () => {
 });
 
 describe("renderEngineBatch entry order, badges and labels", () => {
+  it("reads the Chat count, including zero, with a fallback for legacy DMs", () => {
+    const badges = (badge_counts: Record<string, unknown>, op = "ViewerBadgeCounts") =>
+      renderEngineBatch(
+        op,
+        {},
+        {
+          data: { viewer_v2: { user_results: { result: { __typename: "User", badge_counts } } } },
+        },
+      );
+    expect(badges({ xchat_unread_count: 4, dm_unread_count: 7 }).chatUnread).toBe(4);
+    const cleared = badges({ xchat_unread_count: 0, dm_unread_count: 7 });
+    expect(cleared.chatUnread).toBe(0);
+    expect(hasEngineContent(cleared)).toBe(true);
+    expect(badges({ dm_unread_count: 7 }).chatUnread).toBe(7);
+    expect(hasEngineContent(badges({ xchat_unread_count: -1, dm_unread_count: "7" }))).toBe(false);
+    expect(badges({ xchat_unread_count: 4 }, "Viewer").chatUnread).toBeUndefined();
+  });
+
   it("lists X's entries in order, a pinned one first and a repost as its original", () => {
     const pinned = tweet("1");
     const quoting = tweet(
@@ -2517,6 +3020,18 @@ describe("renderEngineBatch entry order, badges and labels", () => {
       { cursor: "" },
       page([
         module("stories-9", "Today's News", [trend("Rockets launch", "2 hours ago · News")]),
+        {
+          entryId: "event-42",
+          content: {
+            itemContent: {
+              itemType: "TimelineEventSummary",
+              event: { rest_id: "42" },
+              title: "The night sky this week",
+              supporting_text: "Science",
+              url: { url: "twitter://events/timeline/42", urlType: "DeepLink" },
+            },
+          },
+        },
         { entryId: "trend-Halloween", content: { itemContent: trend("Halloween", "Trending") } },
         module("who-to-follow-8", "Who to follow", [
           { itemType: "TimelineUser", user_results: { result: user("12", "zed") } },
@@ -2527,8 +3042,14 @@ describe("renderEngineBatch entry order, badges and labels", () => {
     );
     expect(first.trends.map((t) => [t.name, t.group])).toEqual([
       ["Rockets launch", "Today's News"],
+      ["The night sky this week", null],
       ["Halloween", null],
     ]);
+    expect(first.trends[1]).toMatchObject({
+      kind: "event",
+      context: "Science",
+      url: "https://x.com/i/events/42",
+    });
     expect(first.order).toEqual(["who-to-follow-8", "tweet-1", "1", "2"]);
     expect(first.modules).toEqual([
       { id: "who-to-follow-8", title: "Who to follow", userIds: ["12"] },
@@ -2700,6 +3221,35 @@ describe("renderEngineBatch GIF search", () => {
 });
 
 describe("renderEngineBatch for a profile's Subs", () => {
+  it("reads profile details and action availability from the user's own result", () => {
+    const result = user("50", "maker", {
+      super_following: true,
+      dm_permissions: { can_dm: true },
+      professional: { category: [{ id: 1, name: "Writer", icon_name: "IconBriefcaseStroke" }] },
+      legacy_extended_profile: {
+        birthdate: { month: 2, day: 29, visibility: "Public", year_visibility: "Self" },
+      },
+    });
+    const profile = renderEngineBatch(
+      "UserByScreenName",
+      { screen_name: "maker" },
+      {
+        data: { user: { result } },
+      },
+    ).users[0];
+    expect(profile).toMatchObject({
+      subscribed: true,
+      canMessage: true,
+      profileDetails: {
+        category: "Writer",
+        birthday: { month: 2, day: 29, year: null, visibility: "Public", yearVisibility: "Self" },
+      },
+    });
+    const lite = renderEngineBatch("TweetDetail", {}, { result }).users[0];
+    expect(lite?.subscribed).toBe(true);
+    expect(lite?.profileDetails).toBeUndefined();
+  });
+
   it("names a creator who offers Subscriptions, and reads X's subscribe prompt in place of posts", () => {
     const header = (eligible?: boolean) =>
       renderEngineBatch(
@@ -3432,7 +3982,11 @@ describe("renderEngineBatch for X's Radar", () => {
       viewer({
         insight_rules: {
           items: [
-            rule("1801", { title: "Bitcoin", advanced_query: "bitcoin min_faves:50" }),
+            rule("1801", {
+              title: "Bitcoin",
+              advanced_query: "bitcoin min_faves:50",
+              notifications_enabled: true,
+            }),
             // X's older queries name tags, which its page searches joined by OR.
             rule(
               "1802",
@@ -3458,7 +4012,9 @@ describe("renderEngineBatch for X's Radar", () => {
         insights_config: {
           __typename: "InsightsConfigSuccess",
           saved_query_limit: 3,
-          time_range_limit_days: 3,
+          time_range_limit_days: 30,
+          allow_granularity: ["Hour", "Day"],
+          allow_alert_notifications: true,
         },
       }),
     );
@@ -3482,6 +4038,13 @@ describe("renderEngineBatch for X's Radar", () => {
         },
       }),
     );
+    // X's 1D counts by the hour: its own series beside the days.
+    const hourly = renderEngineBatch(
+      "usePostCountQuery",
+      { id: "1801", granularity: "Hour", from_time: 1_793_577_600, to_time: 1_793_664_000 },
+      viewer({ insight_rule_by_id: { matched_post_counts: { counts: [] } } }),
+    );
+    expect(hourly.key).toBe("1801:Hour");
     const empty = renderEngineBatch(
       "insightsListContextQuery",
       { previewsEnabled: false },
@@ -3499,6 +4062,7 @@ describe("renderEngineBatch for X's Radar", () => {
             { at: "2026-11-01T00:00:00.000Z", count: 40 },
             { at: "2026-11-02T00:00:00.000Z", count: 12 },
           ],
+          alerts: false,
         },
         {
           id: "1801",
@@ -3506,11 +4070,13 @@ describe("renderEngineBatch for X's Radar", () => {
           query: "bitcoin min_faves:50",
           createdAt: "2026-10-28T09:00:00.000Z",
           preview: [],
+          alerts: true,
         },
       ],
     ]);
-    expect([config.radarLimit, counts.key, counts.radarCounts]).toEqual([
+    expect([config.radarLimit, config.radarConfig, counts.key, counts.radarCounts]).toEqual([
       3,
+      { days: 30, hourly: true, alerts: true },
       "1801",
       [
         { at: "2026-10-31T00:00:00.000Z", count: null },
@@ -3538,7 +4104,39 @@ describe("renderEngineBatch for X's Radar", () => {
     expect([done.radarDeleted, hasEngineContent(failed)]).toEqual(["1801", false]);
   });
 
-  it("reads a query's posts in X's newer post shape, keyed by the query and tab without X's range", () => {
+  it("reads a rename and an alerts toggle X took from what the user's click sent", () => {
+    const updated = (op: string, variables: Record<string, unknown>, __typename: string) =>
+      renderEngineBatch(op, variables, {
+        data: {
+          update_insight_rule_v2: {
+            __typename,
+            result: { rest_id: "1801", id: "SW5zaWdodFJ1bGU6MTgwMQ==" },
+          },
+        },
+      });
+    const renamed = updated(
+      "insightProviderUpdateMutation",
+      { id: "1801", title: "Crypto", advanced_query: "bitcoin", notifications_enabled: false },
+      "InsightRuleMutationSuccess",
+    );
+    const alerted = updated(
+      "toggleAlertNotificationMutation",
+      { id: "1801", advancedQuery: "bitcoin", notificationsEnabled: true },
+      "InsightRuleMutationSuccess",
+    );
+    const refused = updated(
+      "toggleAlertNotificationMutation",
+      { id: "1801", advancedQuery: "bitcoin", notificationsEnabled: true },
+      "InsightRuleFailure",
+    );
+    expect([renamed.radarUpdated, alerted.radarUpdated, hasEngineContent(refused)]).toEqual([
+      { id: "1801", title: "Crypto", alerts: false },
+      { id: "1801", alerts: true },
+      false,
+    ]);
+  });
+
+  it("reads a query's posts in X's newer post shape, keyed by the tab, the range's start and the query", () => {
     const post = {
       __typename: "Tweet",
       rest_id: "1900",
@@ -3627,7 +4225,7 @@ describe("renderEngineBatch for X's Radar", () => {
       body,
     );
     expect([top.key, top.posts.length, hasEngineContent(top)]).toEqual([
-      "radar:Top:$GOOGL (buy OR sell)",
+      "radar:Top:2026-10-27:$GOOGL (buy OR sell)",
       1,
       true,
     ]);
@@ -3652,7 +4250,8 @@ describe("renderEngineBatch for X's Radar", () => {
         cashtags: [{ tag: "GOOGL", indices: [0, 6] }],
       },
     });
-    // Latest is its own list; a range ending at until: is still the same query.
+    // Latest is its own list, and each range its own (by X's since:); a range ending at until: is
+    // still the same query.
     expect(
       renderEngineBatch(
         "postListQuery",
@@ -3663,7 +4262,7 @@ describe("renderEngineBatch for X's Radar", () => {
         },
         body,
       ).key,
-    ).toBe("radar:Latest:$GOOGL (buy OR sell)");
+    ).toBe("radar:Latest:2026-10-27:$GOOGL (buy OR sell)");
   });
 });
 
@@ -3815,6 +4414,8 @@ describe("renderEngineBatch for X's Spaces", () => {
     expect(list.key).toBe("spaces");
     expect(list.spaceAnalytics).toEqual({
       kind: "list",
+      first: true,
+      more: true,
       spaces: [
         {
           spaceId: "1YqKDqWqdPLGV",
@@ -3836,8 +4437,32 @@ describe("renderEngineBatch for X's Spaces", () => {
         }),
       ],
     });
-    // X's next pages, as its own list scrolls, are no first page.
-    expect(renderEngineBatch("spacesOverviewProviderQuery", { cursor: "c2" }, {}).key).toBeNull();
+    // X's next pages, as its own list scrolls, are no first page; the last carries no cursor.
+    const next = renderEngineBatch(
+      "spacesOverviewProviderQuery",
+      { cursor: "c2", limit: 30 },
+      {
+        data: {
+          viewer_v2: {
+            user_results: {
+              result: {
+                __typename: "User",
+                created_spaces_slice: {
+                  slice_info: {},
+                  items: [{ rest_id: "1vOxwjaWkDXJB", state: "Ended", metadata: {} }],
+                },
+              },
+            },
+          },
+        },
+      },
+    );
+    expect(next.key).toBeNull();
+    expect(next.spaceAnalytics).toMatchObject({
+      first: false,
+      more: false,
+      spaces: [{ spaceId: "1vOxwjaWkDXJB" }],
+    });
 
     const one = renderEngineBatch(
       "spacesDetailsProviderQuery",
@@ -4266,4 +4891,112 @@ it("reads a sparse MLB live poll and keeps the last half when X advances the inn
     mlbSituation: { inning: 7, half: "BOTTOM", halfOver: true },
   });
   expect(read({ rest_id: "62", live }).games).toBeUndefined();
+});
+
+describe("renderEngineBatch for an account's About", () => {
+  // X's AboutAccountQuery answer, in the fields X's About page asks for (bundle AboutAccountQuery).
+  const about = (extra: Record<string, unknown> = {}) => ({
+    data: {
+      user_result_by_screen_name: {
+        result: {
+          __typename: "User",
+          id: "VXNlcjo1MA==",
+          rest_id: "50",
+          core: { created_at_ms: 1476321484000, screen_name: "Maker", name: "Maker" },
+          avatar: { image_url: "https://pbs.twimg.com/profile_images/50/a_normal.jpg" },
+          about_profile: {
+            created_country: "Canada",
+            created_country_accurate: true,
+            account_based_in: "Norway",
+            location_accurate: false,
+            learn_more_url: "https://help.x.com/managing-your-account/about-x-verified-accounts",
+            affiliate_username: "studio",
+            username_changes: { count: "2", last_changed_at_msec: "1700000000000" },
+            source: "Norway App Store",
+          },
+          verification: { is_blue_verified: true },
+          verification_info: {
+            is_identity_verified: true,
+            reason: { verified_since_msec: "1690000000000" },
+          },
+          identity_profile_labels_highlighted_label: {
+            label: { badge: { url: "https://pbs.twimg.com/profile_images/9/s_bigger.jpg" } },
+          },
+          ...extra,
+        },
+      },
+    },
+  });
+
+  it("reads X's rows under the handle asked for, and lists no person from it", () => {
+    const b = renderEngineBatch("AboutAccountQuery", { screenName: "Maker" }, about());
+    expect(b.key).toBe("maker");
+    // Its person carries no bio, counts or follow state: read as one, it would blank the profile.
+    expect(b.users).toEqual([]);
+    expect(hasEngineContent(b)).toBe(true);
+    expect(b.about).toEqual({
+      userId: "50",
+      handle: "maker",
+      name: "Maker",
+      avatarUrl: "https://pbs.twimg.com/profile_images/50/a_normal.jpg",
+      avatarShape: "Circle",
+      verified: true,
+      verifiedType: null,
+      joinedAt: "2016-10-13T01:18:04.000Z",
+      joinedIn: "Canada",
+      joinedInAccurate: true,
+      basedIn: "Norway",
+      basedInAccurate: false,
+      verifiedSince: "2023-07-22T04:26:40.000Z",
+      idVerified: true,
+      affiliate: {
+        handle: "studio",
+        badgeUrl: "https://pbs.twimg.com/profile_images/9/s_bigger.jpg",
+      },
+      usernameChanges: { count: 2, lastAt: "2023-11-14T22:13:20.000Z" },
+      connectedVia: "Norway App Store",
+    });
+  });
+
+  it("takes X's older date and check, and leaves out rows X sent nothing for", () => {
+    const b = renderEngineBatch(
+      "AboutAccountQuery",
+      { screenName: "maker" },
+      about({
+        core: { created_at: "Thu Oct 13 01:18:04 +0000 2016", screen_name: "maker", name: "M" },
+        about_profile: { username_changes: { count: "0" } },
+        verification: {},
+        is_blue_verified: true,
+        verification_info: {},
+        identity_profile_labels_highlighted_label: {},
+      }),
+    ).about;
+    expect(b).toMatchObject({
+      joinedAt: "2016-10-13T01:18:04.000Z",
+      verified: true,
+      joinedIn: null,
+      basedIn: null,
+      basedInAccurate: true,
+      verifiedSince: null,
+      idVerified: false,
+      affiliate: null,
+      usernameChanges: null,
+      connectedVia: null,
+    });
+  });
+
+  it("says X has no such account, and keeps an error answer out", () => {
+    const none = renderEngineBatch(
+      "AboutAccountQuery",
+      { screenName: "gone" },
+      { data: { user_result_by_screen_name: {} } },
+    );
+    expect([none.key, none.about, hasEngineContent(none)]).toEqual(["gone", null, true]);
+    const limited = renderEngineBatch(
+      "AboutAccountQuery",
+      { screenName: "maker" },
+      { errors: [{ code: 88 }] },
+    );
+    expect(limited.about).toBeUndefined();
+  });
 });

@@ -10,6 +10,7 @@ export function Menu({
   label,
   align = "start",
   onOpenChange,
+  finalFocus,
   children,
 }: {
   readonly trigger: ReactElement;
@@ -18,6 +19,8 @@ export function Menu({
   /** What the list offers, read first by screen readers. */
   readonly label?: string;
   readonly align?: MenuPrimitive.Positioner.Props["align"];
+  /** Where focus goes once the list closes; the trigger by default. */
+  readonly finalFocus?: MenuPrimitive.Popup.Props["finalFocus"];
   readonly children: ReactNode;
 }) {
   return (
@@ -26,6 +29,7 @@ export function Menu({
       <MenuPrimitive.Portal>
         <MenuPrimitive.Positioner side="bottom" align={align} sideOffset={4} className="z-50">
           <MenuPrimitive.Popup
+            {...(finalFocus === undefined ? {} : { finalFocus })}
             aria-label={label}
             className={cn(popupClass, "max-h-80 min-w-44 max-w-80 overflow-y-auto p-1")}
           >

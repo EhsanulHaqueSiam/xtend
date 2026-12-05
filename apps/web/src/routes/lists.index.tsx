@@ -1,15 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import type { EngineList } from "@xtend/contracts";
-import { ListPlus, Lock } from "lucide-react";
+import { ListPlus } from "lucide-react";
 import { useCallback, useEffect } from "react";
 
-import { fmt } from "../components/analyze/ui";
 import { ICON_BUTTON } from "../components/xnative/CommunityHeader";
-import { ListPinButton, useListDialog } from "../components/xnative/ListButtons";
+import { useListDialog } from "../components/xnative/ListButtons";
+import { ListRow } from "../components/xnative/ListRow";
 import { XColumn, XTitle } from "../components/xnative/XColumn";
 import { XRows } from "../components/xnative/XRows";
-import { Avatar } from "../components/xnative/XPostView";
 import { at, engineAtom } from "../state/engine";
 import { xGo, xNavigate } from "../state/x";
 
@@ -17,54 +16,6 @@ type Row =
   | { readonly kind: "group"; readonly name: string }
   | { readonly kind: "list"; readonly list: EngineList }
   | { readonly kind: "none" };
-
-/** One List as X's Lists page shows it: banner, name, owner, members, and on Your Lists X's Pin. */
-function ListRow({ list, handle }: { readonly list: EngineList; readonly handle: string | null }) {
-  const navigate = useNavigate();
-  return (
-    <div className="flex items-center transition-colors duration-150 hover:bg-white/[0.03]">
-      <button
-        type="button"
-        data-x="list-row"
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-4 py-3 text-left"
-        onClick={() => void navigate({ to: "/lists/$id", params: { id: list.listId } })}
-      >
-        {list.bannerUrl === null ? (
-          <span className="size-12 shrink-0 rounded-xl bg-[#333639]" />
-        ) : (
-          <img
-            src={list.bannerUrl}
-            alt=""
-            loading="lazy"
-            className="size-12 shrink-0 rounded-xl object-cover"
-          />
-        )}
-        <span className="min-w-0 flex-1 text-[15px] leading-5">
-          <span className="flex items-center gap-1">
-            <b className="truncate font-bold">{list.name}</b>
-            {list.isPrivate ? <Lock className="size-3.5 shrink-0" /> : null}
-            {list.members === null ? null : (
-              <span className="shrink-0 text-[13px] text-[#71767b]">
-                · {fmt(list.members)} members
-              </span>
-            )}
-          </span>
-          <span className="flex items-center gap-1.5 text-[13px] text-[#71767b]">
-            {list.owner === null ? null : <Avatar url={list.owner.avatarUrl} size={16} />}
-            <span className="truncate">
-              {list.followers === null
-                ? (list.owner?.name ?? "")
-                : `${fmt(list.followers)} followers${list.owner === null ? "" : ` · by ${list.owner.name}`}`}
-            </span>
-          </span>
-        </span>
-      </button>
-      {list.button === "pin" && handle !== null ? (
-        <ListPinButton list={list} handle={handle} />
-      ) : null}
-    </div>
-  );
-}
 
 /** X's Lists page, drawn by Xtend from the engine on x.com/<handle>/lists: yours, then X's picks. */
 function ListsScreen() {

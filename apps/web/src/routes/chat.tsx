@@ -16,9 +16,9 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Virtuoso } from "react-virtuoso";
 
 import { Empty } from "../components/ui/layout";
+import { ChatInfoDialog, ChatPasscodeScreen, usePress } from "../components/xnative/ChatControls";
 import { Menu, MenuItem } from "../components/ui/menu";
 import { Popover } from "../components/ui/popover";
-import { useXPress } from "../components/xnative/useXPress";
 import { XEmpty } from "../components/xnative/XRows";
 import { Avatar } from "../components/xnative/XPostView";
 import { isElectron } from "../env";
@@ -41,7 +41,7 @@ import {
   watchChat,
   xChatEditText,
   xChatFirst,
-  xChatInfo,
+  xChatInfoStep,
   xChatMenu,
   xChatMenuPress,
   xChatNew,
@@ -212,22 +212,6 @@ function useDraft(path: string) {
   const setDraft = (draft: ChatDraft) =>
     setWrite((w) => ({ ...w, drafts: new Map(w.drafts).set(path, draft) }));
   return { draft: write.drafts.get(path) ?? emptyDraft, setDraft, send: write.send, setWrite };
-}
-
-/**
- * The user's click on one of X's own controls: only while Settings lets the session act, and X's
- * refusal (null) said as a toast. Resolves to X's answer, or null.
- */
-function usePress() {
-  const { blocked, setToast } = useXPress();
-  const press = async <A,>(run: () => Promise<A | null>) => {
-    const why = blocked();
-    if (why !== null) return (setToast({ text: why }), null);
-    const answer = await run();
-    if (answer === null) setToast({ text: "X did not take that. Try again in a moment." });
-    return answer;
-  };
-  return { press, setToast };
 }
 
 const DRAFT_HELD = "X's composer holds a draft; finish it in X.";
@@ -498,12 +482,17 @@ function Conversation({
   conversation,
   head,
   group,
+  info,
+  confirm,
   onMoved,
 }: {
   readonly path: string;
   readonly conversation: ChatState["conversation"];
   readonly head: ChatRow | undefined;
   readonly group: boolean;
+  /** X's info on this conversation, while X shows it, and X's confirm over it. */
+  readonly info: ChatState["info"];
+  readonly confirm: ChatState["confirm"];
   /** X may have moved on after a step the user answered in X's page: Chat follows X there. */
   readonly onMoved: () => void;
 }) {
@@ -511,6 +500,17 @@ function Conversation({
   const setOver = useAtomSet(xOverAtom);
   const { press } = usePress();
   const olderAsked = useRef(-1);
+  // Once X's info closes, X may be elsewhere (a conversation deleted or left): Chat follows it.
+  const infoShown = useRef(false);
+  const infoOpen = info !== null;
+  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- follows X where it went once its conversation info closed.
+  useEffect(() => {
+    if (infoOpen) infoShown.current = true;
+    else if (infoShown.current) {
+      infoShown.current = false;
+      onMoved();
+    }
+  }, [infoOpen, onMoved]);
   // Its own messages are how Xtend knows X shows this conversation: with none, X's page writes.
   const known = (conversation?.items ?? []).flatMap((i) => (i.kind === "message" ? [i.id] : []));
   const drawn = known.length > 0;
@@ -530,9 +530,7 @@ function Conversation({
           type="button"
           aria-label="More"
           className={cn("no-drag", ROUND)}
-          onClick={() =>
-            void press(() => xChatInfo(path, setOver)).then((shown) => shown && onMoved())
-          }
+          onClick={() => void press(() => xChatInfoStep(path, { kind: "open" }))}
         >
           <MoreHorizontal className="size-[18px]" />
         </button>
@@ -616,6 +614,12 @@ function Conversation({
           </button>
         </div>
       )}
+      <ChatInfoDialog
+        path={path}
+        info={info}
+        confirm={confirm}
+        onProfile={(handle) => void navigate({ to: "/u/$handle", params: { handle } })}
+      />
     </>
   );
 }
@@ -661,7 +665,14 @@ function ChatScreen() {
     });
     return () => {
       stop.abort();
-      setChat((s) => ({ ...s, locked: false, search: null }));
+      setChat((s) => ({
+        ...s,
+        locked: false,
+        search: null,
+        passcode: null,
+        info: null,
+        confirm: null,
+      }));
     };
   }, [setChat, setWrite]);
   // An open conversation keeps marking what arrives read in X: once the screen is gone, X leaves it.
@@ -670,11 +681,12 @@ function ChatScreen() {
     if (open === null) return;
     return () => xLeave(open, () => isXRoute(router.state.location.pathname));
   }, [open, router]);
-  // X's passcode screen is X's to answer: it shows over the main area until X opens its chats.
-  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- shows the engine over the main area while X asks for its passcode.
+  // A page of X's conversation info Xtend does not draw shows as X's own, until X leaves it.
+  const infoInX = chat.info?.page === "other";
+  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- shows the engine over the main area while X shows an info page Xtend does not draw.
   useEffect(() => {
-    setOver(chat.locked);
-  }, [chat.locked, setOver]);
+    setOver(infoInX);
+  }, [infoInX, setOver]);
   // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- types the search into X's own chat search, a moment after the last key.
   useEffect(() => {
     const q = query.trim();
@@ -712,6 +724,7 @@ function ChatScreen() {
         page, in your session.
       </Empty>
     );
+  if (chat.passcode !== null) return <ChatPasscodeScreen passcode={chat.passcode} />;
 
   const openRow = (row: ChatRow) => {
     if (!isChatPath(row.href)) return;
@@ -877,6 +890,8 @@ function ChatScreen() {
             conversation={conversation}
             head={head}
             group={group}
+            info={chat.info}
+            confirm={chat.confirm}
             onMoved={() => void follow(open)}
           />
         )}

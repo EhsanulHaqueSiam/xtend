@@ -34,7 +34,7 @@ function PeopleScreen() {
   const user = userByHandle(engine, handle);
   // X shows Followers you know only once it counted at least one, never on the user's own profile.
   const own = engine.viewer?.handle.toLowerCase() === handle.toLowerCase();
-  const known = !own && (engine.knownFollowers.get(user?.userId ?? "") ?? 0) > 0;
+  const known = !own && (engine.knownFollowers.get(user?.userId ?? "")?.count ?? 0) > 0;
   const tabs = known ? TABS : TABS.filter((t) => t.id !== "followers_you_follow");
   const url = `https://x.com/${handle}/${tab}`;
   const open = useCallback(() => void xGo(url), [url]);

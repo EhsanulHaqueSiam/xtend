@@ -9,6 +9,7 @@ import * as PlanHandlers from "./plan/PlanHandlers.ts";
 import * as AnalyzeHandlers from "./analyze/AnalyzeHandlers.ts";
 import * as ScoresHandlers from "./scores/ScoresHandlers.ts";
 import * as LibraryHandlers from "./library/LibraryHandlers.ts";
+import * as SearchHandlers from "./search/SearchHandlers.ts";
 import * as EngageHandlers from "./engage/EngageHandlers.ts";
 import * as LeadsHandlers from "./leads/LeadsHandlers.ts";
 import * as AutomateHandlers from "./automate/AutomateHandlers.ts";
@@ -65,6 +66,7 @@ export const layerHandlers = Layer.mergeAll(
   AnalyzeHandlers.layerHandlers,
   ScoresHandlers.layerHandlers,
   LibraryHandlers.layerHandlers,
+  SearchHandlers.layerHandlers,
   EngageHandlers.layerHandlers,
   LeadsHandlers.layerHandlers,
   AutomateHandlers.layerHandlers,

@@ -1,4 +1,5 @@
 import {
+  ARTICLE_LIMITS,
   ComposeError,
   type Draft,
   type DraftPatch,
@@ -53,6 +54,13 @@ export const roomFor = (draft: Draft, blockIndex: number, kind: MediaKind): stri
   if (here.some((m) => m.kind === "video")) return "This post already has a video";
   if (kind === "video" && here.length > 0) return "A video cannot share a post with images";
   if (here.length >= MEDIA_MAX_IMAGES) return `A post holds at most ${MEDIA_MAX_IMAGES} images`;
+  // An Article's body sets (1 and up) share X's limit; its cover is set 0.
+  if (
+    draft.kind === "article" &&
+    blockIndex > 0 &&
+    existing.filter((m) => m.blockIndex > 0).length >= ARTICLE_LIMITS.media
+  )
+    return `An Article holds at most ${ARTICLE_LIMITS.media} media`;
   return null;
 };
 

@@ -68,13 +68,13 @@ port open, any local process can attach to the x.com target and read its cookies
 ## Service supervision
 
 The desktop makes sure a service answers before it opens its window
-(`apps/desktop/src/service/ServiceSupervisor.ts`): a remote URL is only probed, a loaded
-`com.xtend.service` launchd agent is waited for, and otherwise the service runs as a child of
+(`apps/desktop/src/service/ServiceSupervisor.ts`): a remote URL is only probed, a service
+registered with the OS supervisor (launchd, systemd or Task Scheduler) is waited for, and otherwise the service runs as a child of
 the desktop (Electron as Node, `XTEND_SUPERVISOR=child`), restarted with backoff and killed on
 quit. The child also exits when the desktop's end of its stdin pipe closes, so a crashed desktop
-leaves no service holding the port; launchd and shell runs ignore stdin. `xtend service install` writes the launchd agent so schedules fire with the app closed.
+leaves no service holding the port; OS service and shell runs ignore stdin. `xtend service install` registers the OS service so schedules fire with the app closed.
 The service reports `supervisor` in `server.info`; Settings shows it together with how the
-desktop reached the service (child, launchd, remote, none).
+desktop reached the service (child, launchd, systemd, schtasks, remote, none).
 
 The desktop keeps its own `config.json` in userData with the remote service URL and token, so
 a window can point at a Mac mini or VPS without the local DB knowing. Changing it relaunches
