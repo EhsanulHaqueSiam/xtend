@@ -901,7 +901,12 @@ export function XPostView({
           </div>
         )}
         <div className="flex items-center gap-2">
-          <button type="button" className="cursor-pointer" onClick={openProfile}>
+          <button
+            type="button"
+            aria-label={`Profile of @${post.author.handle}`}
+            className="cursor-pointer"
+            onClick={openProfile}
+          >
             <Avatar url={post.avatarUrl} size={40} square={square} />
           </button>
           <div className="min-w-0 text-[15px] leading-5">
@@ -983,6 +988,7 @@ export function XPostView({
         <HoverCard author={post.author} avatarUrl={post.avatarUrl}>
           <button
             type="button"
+            aria-label={`Profile of @${post.author.handle}`}
             className="cursor-pointer"
             onClick={(e) => {
               e.stopPropagation();
