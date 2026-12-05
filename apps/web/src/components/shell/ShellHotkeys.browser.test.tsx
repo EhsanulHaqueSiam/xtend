@@ -77,3 +77,53 @@ it("focuses an open search without discarding its query", async () => {
   await expect.element(page.getByRole("textbox", { name: "Search X" })).toHaveFocus();
   expect(screen.router?.state.location.href).toBe("/library?tab=search&q=founders");
 });
+
+it.each([
+  ["g", "h", "/home"],
+  ["g", "n", "/notifications"],
+  ["g", "e", "/explore"],
+])("jumps on X's %s %s to %s", async (first, second, href) => {
+  await using screen = await render(<ShellHotkeys />);
+  await userEvent.keyboard(first + second);
+  await expect.poll(() => screen.router?.state.location.href).toBe(href);
+});
+
+it.each([
+  ["n", "post", "/home"],
+  ["/", "x-search", "/explore"],
+])("%s opens X's screen and focuses its box", async (key, box, href) => {
+  await using screen = await render(
+    <>
+      <ShellHotkeys />
+      <textarea data-shortcut={box} aria-label="Box" />
+      <button>Other</button>
+    </>,
+  );
+  await userEvent.click(page.getByRole("button", { name: "Other" }));
+  await userEvent.keyboard(key);
+  await expect.poll(() => screen.router?.state.location.href).toBe(href);
+  await expect.element(page.getByRole("textbox", { name: "Box" })).toHaveFocus();
+});
+
+it("u presses the toast's Undo", async () => {
+  let undone = 0;
+  await using _screen = await render(
+    <>
+      <ShellHotkeys />
+      <button data-shortcut="undo" onClick={() => undone++}>
+        Undo
+      </button>
+    </>,
+  );
+  await userEvent.keyboard("u");
+  expect(undone).toBe(1);
+});
+
+it("? lists the shortcuts until Escape", async () => {
+  await using _screen = await render(<ShellHotkeys />);
+  await userEvent.keyboard("?");
+  const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect.element(dialog.getByText("Mute account")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+});

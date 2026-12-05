@@ -128,6 +128,7 @@ export function ReplyComposer({
         <Avatar url={avatarUrl} size={40} />
         <textarea
           ref={box}
+          data-shortcut="reply"
           aria-label="Your reply"
           placeholder={
             mode === "Your own" ? "Post your reply. No AI touches it." : "Post your reply"

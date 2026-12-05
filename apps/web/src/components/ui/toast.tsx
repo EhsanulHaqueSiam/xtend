@@ -36,6 +36,7 @@ export function Toasts() {
         {toast.undo !== undefined ? (
           <button
             type="button"
+            data-shortcut="undo"
             className="h-6 cursor-pointer rounded-full bg-background/10 px-2.5 text-xs hover:bg-background/20"
             onClick={() => {
               const undo = toast.undo!;

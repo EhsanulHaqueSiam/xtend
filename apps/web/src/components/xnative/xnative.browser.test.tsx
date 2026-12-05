@@ -20,6 +20,7 @@ import { synth } from "./engineFixtures";
 import { Poll } from "./PostParts";
 import { ReplyComposer } from "./ReplyComposer";
 import { ReplySort } from "./ReplySort";
+import { ShellHotkeys } from "../shell/ShellHotkeys";
 import { Timeline } from "./Timeline";
 import { resetSurface, updateEngine } from "../../state/engine";
 import { Suspense } from "react";
@@ -548,6 +549,61 @@ it("keeps a follow X took from its own post menu, as X's menu says afterwards", 
     pressed = { kind: "done", toast: null, undo: false };
     await press("Unfollow @theo");
     await expect.poll(() => asked().get("1")).toBe(false);
+  } finally {
+    registerXWebview(null);
+  }
+});
+
+it("keys act on the post under the keyboard through its own buttons, ahead of the app's letters", async () => {
+  const bridge = installFakeBridge();
+  // The store outlives each test; an earlier one left its own posts on Likes.
+  updateEngine((s) => resetSurface(s, "likes"));
+  const scripts: Array<string> = [];
+  registerXWebview({
+    getURL: () => "https://x.com/home",
+    loadURL: () => Promise.resolve(),
+    executeJavaScript: (code: string) => {
+      scripts.push(code);
+      return Promise.resolve(
+        code.includes("item.click()")
+          ? { kind: "done", toast: "You muted @theo", undo: true }
+          : false,
+      );
+    },
+  } as unknown as XWebview);
+  markXReady();
+  try {
+    await using screen = await render(
+      <div style={{ height: 800, display: "flex" }}>
+        <ShellHotkeys />
+        <EngineSync />
+        <Timeline surface="likes" header={null} empty="Loading" onReopen={() => {}} />
+        <textarea data-shortcut="reply" aria-label="Reply box" />
+      </div>,
+      {
+        service: {
+          "settings.get": () => Effect.succeed({ ...settings, sessionPostingEnabled: true }),
+        },
+      },
+    );
+    bridge.emitEngine(batch("Likes", [post("70", "Mute me")]));
+    await expect.element(screen.getByText("Mute me")).toBeVisible();
+
+    // L likes the post; the app's own L (Library) leaves it to the list.
+    await userEvent.keyboard("l");
+    await expect.poll(() => scripts.some((c) => c.includes('/status/70"]'))).toBe(true);
+    expect(screen.router?.state.location.href).toBe("/");
+
+    // M presses X's own "Mute @theo" row, as a click on it in the post's "..." does.
+    await userEvent.keyboard("m");
+    await expect
+      .poll(() => scripts.some((c) => c.includes("item.click()") && c.includes('"Mute @theo"')))
+      .toBe(true);
+
+    // R opens the post with its reply box ready.
+    await userEvent.keyboard("r");
+    await expect.poll(() => screen.router?.state.location.href).toBe("/post/70?h=theo");
+    await expect.element(screen.getByRole("textbox", { name: "Reply box" })).toHaveFocus();
   } finally {
     registerXWebview(null);
   }

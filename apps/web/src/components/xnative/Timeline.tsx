@@ -19,11 +19,12 @@ import {
   showWaiting,
   updateEngine,
 } from "../../state/engine";
-import { loadNewPosts } from "../../state/x";
+import { loadNewPosts, xOverAtom, xPostMenuPress } from "../../state/x";
 import { PostRail } from "./PostRail";
 import { useXScrollParent, XColumn } from "./XColumn";
 import { Avatar, postUrl, XPostView } from "./XPostView";
 import { useMore, WhoToFollow, XEmpty } from "./XRows";
+import { useXPress } from "./useXPress";
 
 const isPost = (item: EnginePost | EngineModule | undefined): item is EnginePost =>
   item !== undefined && "postId" in item;
@@ -145,8 +146,8 @@ function PostList({
 /**
  * A native X list in X's own column: the surface's posts in X's order, virtualized. Reaching the
  * end asks X's own page for more; newer posts wait behind a pill. The rail shows the post under
- * the pointer or the keyboard. J/K move, Enter opens, L like, T repost, B bookmark, S save,
- * O opens on x.com, "." loads newer posts as on X.
+ * the pointer or the keyboard. J/K move, Enter opens, R replies, L like, T repost, B bookmark,
+ * S save, M mutes the author, O opens on x.com, "." loads newer posts as on X.
  */
 export function Timeline({
   surface,
@@ -172,6 +173,9 @@ export function Timeline({
   const engine = useAtomValue(engineAtom);
   const setEngine = useAtomSet(engineAtom);
   const open = useOpenPost();
+  const navigate = useNavigate();
+  const { pressRow } = useXPress();
+  const setOver = useAtomSet(xOverAtom);
   const list = useRef<VirtuosoHandle>(null);
   const [selected, setSelected] = useState(0);
   // Each post as this list shows it (its own "reposted" line and thread place), and X's modules.
@@ -193,7 +197,14 @@ export function Timeline({
   // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- window keyboard listener for j/k/l/b and friends on the list.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || isEditable(event.target)) return;
+      if (
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        isEditable(event.target)
+      )
+        return;
       // Keys in a menu or a dialog, and Enter on a focused button or link, belong to them, not to
       // the list's post under focus.
       if (
@@ -218,8 +229,19 @@ export function Timeline({
         setSelected(next);
         list.current?.scrollIntoView({ index: next, behavior: "auto" });
       } else if (current === undefined) return;
-      else if (event.key === "Enter" || event.key === "r") open(current);
-      else if (event.key === "o") window.desktopBridge?.openExternal(postUrl(current));
+      else if (event.key === "Enter") open(current);
+      else if (event.key === "r")
+        void navigate({
+          to: "/post/$id",
+          params: { id: current.postId },
+          search: { h: current.author.handle },
+        }).then(() => document.querySelector<HTMLElement>('[data-shortcut="reply"]')?.focus());
+      // X's own "Mute @handle" row of the post's "...", pressed as a click on it is.
+      else if (event.key === "m") {
+        const label = `Mute @${current.author.handle}`;
+        const ref = { postId: current.postId, handle: current.author.handle };
+        void pressRow(() => xPostMenuPress(ref, label, setOver));
+      } else if (event.key === "o") window.desktopBridge?.openExternal(postUrl(current));
       else if (label !== undefined)
         document
           .querySelector<HTMLButtonElement>(
@@ -229,9 +251,11 @@ export function Timeline({
       else return;
       event.preventDefault();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [current, open, items, selected]);
+    // On the document, so the list's keys (L like, S save) come before the app's own letters on
+    // the window, which then see them handled.
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [current, open, navigate, pressRow, setOver, items, selected]);
 
   const emptied = items.length === 0;
   // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- forgets the place the list saved as it emptied, so a refreshed list starts at X's top.
