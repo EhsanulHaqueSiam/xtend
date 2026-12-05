@@ -2,12 +2,42 @@ import { PreviewCard } from "@base-ui/react/preview-card";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { EnginePost } from "@xtend/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ReactElement } from "react";
 
 import { engineAtom, userByHandle } from "../../state/engine";
+import { reportAtom } from "../../state/scores";
 import { fmt } from "../analyze/ui";
+import { FollowButton } from "./FollowButton";
 import { RichText } from "./RichText";
 import { Affiliate, Avatar, Verified } from "./XPostView";
+
+/**
+ * Xtend's one line in X's card: the score the account already stored for this person, or the way
+ * to their report. A stored read, never a scoring run, so opening a card costs nothing.
+ */
+function ScoreLine({ handle }: { readonly handle: string }) {
+  const navigate = useNavigate();
+  const report = AsyncResult.getOrElse(useAtomValue(reportAtom(handle)), () => null);
+  const latest = report?.latest ?? null;
+  return (
+    <button
+      type="button"
+      data-x="xtend-line"
+      className="w-fit cursor-pointer font-mono text-xs text-muted-foreground tabular-nums hover:underline"
+      onClick={() => void navigate({ href: `/scores?tab=report&handle=${handle}` })}
+    >
+      {latest === null ? (
+        "Score report"
+      ) : (
+        <>
+          Score <b className="font-medium text-foreground/85">{Math.round(latest.score)}</b> ·{" "}
+          {latest.tier}
+        </>
+      )}
+    </button>
+  );
+}
 
 /** What the card shows: the profile X sent when there is one, else what the post said about them. */
 function Card({
@@ -22,14 +52,17 @@ function Card({
   const followers = user?.followers ?? author.followers;
   const openProfile = () => void navigate({ to: "/u/$handle", params: { handle: author.handle } });
   return (
-    <div className="flex w-[300px] flex-col gap-3 p-4 text-[15px] leading-5">
-      <button type="button" className="w-fit cursor-pointer" onClick={openProfile}>
-        <Avatar
-          url={user?.avatarUrl ?? avatarUrl}
-          size={64}
-          square={user?.avatarShape === "Square"}
-        />
-      </button>
+    <div data-x="hover-card" className="flex w-[300px] flex-col gap-3 p-4 text-[15px] leading-5">
+      <div className="flex items-start justify-between gap-3">
+        <button type="button" className="cursor-pointer" onClick={openProfile}>
+          <Avatar
+            url={user?.avatarUrl ?? avatarUrl}
+            size={64}
+            square={user?.avatarShape === "Square"}
+          />
+        </button>
+        <FollowButton user={user} />
+      </div>
       <div>
         <button
           type="button"
@@ -76,20 +109,14 @@ function Card({
           </Link>
         )}
       </p>
-      <button
-        type="button"
-        className="w-fit cursor-pointer text-[13px] text-[#1d9bf0] hover:underline"
-        onClick={() => void navigate({ href: `/scores?tab=report&handle=${author.handle}` })}
-      >
-        Score report
-      </button>
+      <ScoreLine handle={author.handle} />
     </div>
   );
 }
 
 /**
  * X's hover card on a name or avatar: after 400ms the person's card, from what the engine
- * already received. `children` is the element pointed at.
+ * already received, with X's Follow and Xtend's score line. `children` is the element pointed at.
  */
 export function HoverCard({
   author,
