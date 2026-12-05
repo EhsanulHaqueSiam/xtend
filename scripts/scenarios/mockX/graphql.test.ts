@@ -69,16 +69,25 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
 it("answers every request X's pages make with the batch the made-up fixtures hold, as the capture reads it", () => {
   const state = createMockState();
   const read: Array<EngineBatch> = [];
-  for (const [path, tab = "forYou"] of PAGES)
+  for (const [path, tab = "forYou"] of PAGES) {
+    const page = route(state, path, tab);
     for (const { op, variables } of [
       { op: "Viewer", variables: {} },
       { op: "GetUserClaims", variables: {} },
-      ...route(state, path, tab).requests,
+      ...page.requests,
     ])
       // A response round-trips through JSON on its way to the capture.
       read.push(
         renderEngineBatch(op, variables, JSON.parse(JSON.stringify(state.respond(op, variables)))),
       );
+    for (const rest of page.rest ?? []) {
+      const url = new URL(rest, "https://x.com");
+      const id = url.searchParams.get("user_id");
+      if (id === null) continue;
+      const batch = renderKnownFollowers(url.href, state.knownFollowers(id));
+      if (batch !== null) read.push(batch);
+    }
+  }
 
   // A recording's captions come from X's recording chat, JSON lines no GraphQL call answers.
   const fixtures = Object.values(state.fixtures())
@@ -96,7 +105,17 @@ it("answers every request X's pages make with the batch the made-up fixtures hol
     ];
     expect(got!.users.map((u) => u.userId)).toEqual(expect.arrayContaining(needed));
     const users = new Map(want.users.map((u) => [u.userId, u]));
-    for (const u of got!.users) expect(u).toEqual(users.get(u.userId));
+    for (const u of got!.users) {
+      const expected = users.get(u.userId);
+      expect(u).toEqual(
+        want.op === "UserByScreenName"
+          ? {
+              ...expected,
+              profileDetails: expected?.profileDetails ?? { category: null, birthday: null },
+            }
+          : expected,
+      );
+    }
     // The analytics range a fixture shows is set by dev replay only; X's answers never carry it.
     expect({ ...got!, users: [] }).toEqual({ ...want, users: [], analyticsShown: undefined });
   }

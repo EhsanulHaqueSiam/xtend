@@ -580,6 +580,76 @@ test("A creator's profile has X's Reposts and Subs: Reposts reads X's tab, Subs 
   expect(await enginePath()).toBe(`/${creator.handle}/subs`);
 });
 
+test("Profile details, Message and Subscribe use X's profile and focal post", async () => {
+  const creator = e.mock.state.fixtures().profile!.batches[0]!.users[0]!;
+  const profilePath = `/u/${creator.handle}`;
+  await go(profilePath);
+  const profile = e.app.locator('main [data-x="profile"]');
+  const snapshot = e.mock.state.knownFollowers(creator.userId);
+  const known = profile.getByRole("link", {
+    name: new RegExp(`Followed by ${snapshot.users[0]!.name}`),
+  });
+  await profile.getByText("Writer", { exact: true }).waitFor();
+  await profile.getByText("Born June 12", { exact: true }).waitFor();
+  await known.click();
+  await expect.poll(enginePath).toBe(`/${creator.handle}/followers_you_follow`);
+  await go(profilePath);
+
+  const writes = () => presses().filter((entry) => entry.startsWith("write "));
+  const before = writes();
+  await profile.getByRole("button", { name: "Message", exact: true }).click();
+  await expect.poll(enginePath).toBe(`/messages/compose?recipient_id=${creator.userId}`);
+  await expect.poll(pane).toBe("main");
+  await expect.poll(() => engineHas('[role="dialog"] textarea[aria-label="Message"]')).toBe(true);
+  await e.engine(`document.querySelector('[data-testid="app-bar-close"]').click()`);
+  await expect.poll(pane).toBe("hidden");
+  expect(await enginePath()).toBe(`/${creator.handle}`);
+
+  const subscribe = async (
+    button: ReturnType<typeof profile.getByRole>,
+    id: string,
+    restored: string,
+  ) => {
+    const pressed = () => presses().filter((entry) => entry === `press subscribe ${id}`).length;
+    const previous = pressed();
+    await button.click();
+    await expect.poll(pressed).toBe(previous + 1);
+    await expect.poll(pane).toBe("main");
+    await expect.poll(() => engineHas('#layers [role="dialog"]')).toBe(true);
+    await e.engine(`document.querySelector('#layers [data-testid="app-bar-close"]').click()`);
+    await expect.poll(pane).toBe("hidden");
+    await expect.poll(enginePath).toBe(restored);
+  };
+  await subscribe(
+    profile.getByRole("button", { name: "Subscribe", exact: true }),
+    creator.userId,
+    `/${creator.handle}`,
+  );
+
+  const post = e.mock.state.fixtures().post!.batches[0]!.posts[0]!;
+  await go(`/post/${post.postId}?h=${post.author.handle}`);
+  await subscribe(
+    e.app
+      .locator(`main [data-post="${post.postId}"]`)
+      .getByRole("button", { name: "Subscribe", exact: true }),
+    post.author.userId,
+    `/${post.author.handle}/status/${post.postId}`,
+  );
+  expect(writes()).toEqual(before);
+
+  const subscriber = e.mock.state.user(
+    e.mock.state.fixture("ConnectTabTimeline", "connect:creators")!.people[1]!,
+  )!;
+  await go(`/u/${subscriber.handle}`);
+  await profile.getByText("Subscribed", { exact: true }).waitFor();
+  await profile.getByRole("tab", { name: "Subs", exact: true }).click();
+  await expect.poll(enginePath).toBe(`/${subscriber.handle}/subs`);
+  const timeline = e.mock.state.batchFor("UserSuperFollowTweets", { userId: subscriber.userId })!;
+  expect(timeline.order.length).toBeGreaterThan(0);
+  await expect.poll(nativeIds).toEqual(timeline.order);
+  expect(await profile.getByRole("button", { name: "Subscribe", exact: true }).count()).toBe(0);
+});
+
 test("The Follow page lists X's two tabs with X's buttons, and Follow presses <id>-follow on the engine", async () => {
   await go("/follow");
   const who = e.mock.state.batchFor("ConnectTabTimeline", { context: "{}" })!.people;

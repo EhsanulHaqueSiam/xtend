@@ -875,13 +875,47 @@ it("keeps notifications in X's order, newer on top, people by surface, and follo
   expect([...state.asked]).toEqual([["5", false]]);
   expect(askFollow(state, "5", null).asked.size).toBe(0);
 
-  // A creator's Subscriptions hold when a later response names them without saying.
+  // A timeline can carry less detail than the profile it names.
+  const profileDetails = { category: "Writer", birthday: null };
   state = mergeBatch(
     state,
-    batch("UserByScreenName", [], { users: [{ ...user("5", "theo"), offersSubscriptions: true }] }),
+    batch("UserByScreenName", [], {
+      users: [
+        {
+          ...user("5", "theo"),
+          offersSubscriptions: true,
+          subscribed: true,
+          canMessage: true,
+          profileDetails,
+        },
+      ],
+    }),
   );
   state = mergeBatch(state, batch("Other", [], { users: [user("5", "theo")] }));
-  expect(state.users.get("5")?.offersSubscriptions).toBe(true);
+  expect(state.users.get("5")).toMatchObject({
+    offersSubscriptions: true,
+    subscribed: true,
+    canMessage: true,
+    profileDetails,
+  });
+  state = mergeBatch(
+    state,
+    batch("UserByScreenName", [], {
+      users: [
+        {
+          ...user("5", "theo"),
+          subscribed: false,
+          canMessage: false,
+          profileDetails: { category: null, birthday: null },
+        },
+      ],
+    }),
+  );
+  expect(state.users.get("5")).toMatchObject({
+    subscribed: false,
+    canMessage: false,
+    profileDetails: { category: null },
+  });
 });
 
 it("keeps X's Subs prompt per profile across X's next page, until X lists posts there", () => {

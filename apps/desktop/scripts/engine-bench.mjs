@@ -1062,7 +1062,7 @@ const benchmarks = [
         const known = await until(
           () =>
             store(
-              `$.knownFollowers.has(${JSON.stringify(who.id)}) && { n: $.knownFollowers.get(${JSON.stringify(who.id)}) }`,
+              `$.knownFollowers.has(${JSON.stringify(who.id)}) && { n: $.knownFollowers.get(${JSON.stringify(who.id)}).count }`,
             ),
           15_000,
         );
