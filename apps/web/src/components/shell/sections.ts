@@ -118,7 +118,11 @@ export const SECTIONS = {
       label: "Sent",
       about: "Replies you made, and the ones worth a follow-up. Free.",
     },
-    { id: "dms", label: "DMs", about: "Your direct messages, read through the X API, paid." },
+    {
+      id: "dms",
+      label: "DMs",
+      about: "Your chats from X's Chat beside, free; one page of DM history through X's API, paid.",
+    },
   ],
   "/leads": [
     {
@@ -304,7 +308,7 @@ const X_PAGES: {
     targets: "/home",
     inbox: "/notifications",
     sent: "/notifications",
-    dms: "/messages",
+    dms: "/i/chat",
   },
   "/library": {
     search: "/explore",
