@@ -125,7 +125,7 @@ export function Dms() {
       <PageBody>
         {error !== null ? <ErrorLine>{error}</ErrorLine> : null}
         {view.kind === "locked" ? (
-          // X's passcode is X's to ask and the user's to type, in X's own page.
+          // X's passcode is X's to ask and the user's to type, into X's own field.
           <Empty action={emptyAction}>
             X's Chat is locked with X's passcode. Type it in X's Chat beside, or open Chat.
           </Empty>

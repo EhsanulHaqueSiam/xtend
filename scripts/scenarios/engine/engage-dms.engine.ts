@@ -65,9 +65,11 @@ test("a Chat behind X's passcode says so and opens Chat, where only the user typ
     expect([await rows(locked).count(), dmCalls(locked)]).toEqual([0, 0]);
     await locked.app.locator("main").getByRole("link", { name: "Open Chat", exact: true }).click();
     await expect.poll(() => locked.app.evaluate(() => location.hash.split("?")[0])).toBe("#/chat");
-    await expect
-      .poll(() => locked.app.locator('section[aria-label="x.com"]').getAttribute("data-mode"))
-      .toBe("main");
+    // Chat draws X's passcode screen itself; each key the user types goes into X's own field.
+    await locked.app.getByRole("heading", { name: "Enter Passcode" }).waitFor();
+    expect(
+      await locked.app.locator('section[aria-label="x.com"]').getAttribute("data-mode"),
+    ).not.toBe("main");
   } finally {
     await locked.close();
   }
