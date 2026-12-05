@@ -297,7 +297,7 @@ it("moves the panel to each section's X page and hides it where X has none", asy
   await expect.element(pane).toHaveAttribute("data-mode", "hidden");
   await screen.router!.navigate({ href: "/engage?tab=dms" });
   await expect.element(pane).toHaveAttribute("data-mode", "panel");
-  await expect.poll(() => loads.at(-1)).toBe("https://x.com/messages");
+  await expect.poll(() => loads.at(-1)).toBe("https://x.com/i/chat");
 
   // Home is Xtend's own screen now: x.com stays out of sight under it.
   await userEvent.click(screen.getByRole("button", { name: "Home" }));

@@ -25,8 +25,8 @@ it.
 **Does Xtend read my DMs?**
 Chat shows your chats as X's own page draws them in your session, and what you write goes into
 X's own composer there. They stay in the app's memory: never sent to the service, stored or
-logged. The DMs section reads DM history through the X
-connection on your click.
+logged. Engage's DMs lists the same chats while X's Chat is open beside it, and reads DM history
+through the X connection only on your click.
 
 **Is Grok Xtend's AI?**
 No. Grok is X's, on your X account, and X's page under Xtend runs it; Xtend draws it and sends
