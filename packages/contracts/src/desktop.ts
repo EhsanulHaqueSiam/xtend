@@ -817,6 +817,8 @@ export interface EngineBatch {
   readonly exploreTabs: ReadonlyArray<EngineExploreTab> | null;
   /** The signed-in account, from X's own Viewer call or X's nav. */
   readonly viewer: EngineViewer | null;
+  /** Chat's unread count from X's ViewerBadgeCounts, including zero when cleared. */
+  readonly chatUnread?: number;
   /** X refused this call with 429 (rate-limited the account) until then, an ISO time. */
   readonly rateLimitedUntil?: string;
   /** NBA games in X's order: a team's schedule, the day's scoreboard, one game's own calls. */

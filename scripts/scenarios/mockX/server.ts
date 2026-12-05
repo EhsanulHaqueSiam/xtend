@@ -213,6 +213,7 @@ export async function startMockX(
           url.searchParams.get("boot") === "1"
             ? [
                 { op: "Viewer", variables: {} },
+                { op: "ViewerBadgeCounts", variables: {} },
                 ...(state.sendsClaims ? [{ op: "GetUserClaims", variables: {} }] : []),
               ]
             : [];

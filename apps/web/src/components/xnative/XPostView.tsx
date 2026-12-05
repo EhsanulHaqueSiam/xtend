@@ -436,6 +436,7 @@ export function XPostView({
   threaded = false,
   onOpen,
   onHover,
+  status,
   under,
 }: {
   readonly post: EnginePost;
@@ -446,6 +447,7 @@ export function XPostView({
   readonly threaded?: boolean;
   readonly onOpen?: ((post: EnginePost) => void) | undefined;
   readonly onHover?: (() => void) | undefined;
+  readonly status?: ReactNode;
   /** The focal post's row under its actions, as X draws its reply sort there. */
   readonly under?: ReactNode;
 }) {
@@ -1020,6 +1022,7 @@ export function XPostView({
             Last edited {xStamp(post.createdAt)}
           </button>
         ) : null}
+        {status}
         {actions}
         <XtendLine post={post} />
       </div>
