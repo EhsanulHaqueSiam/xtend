@@ -1225,6 +1225,13 @@ export function encodeBody(
       };
     case "TweetDetail":
       return { data: { threaded_conversation_with_injections_v2: timeline() } };
+    // bundle.TweetEditHistory reads the timeline inside the post's own result.
+    case "TweetEditHistory":
+      return {
+        data: {
+          tweet_result_by_rest_id: { result: { edit_history_timeline: { timeline: timeline() } } },
+        },
+      };
     case "AudioSpaceById": {
       const space = batch.spaces?.[0];
       return space === undefined ? { data: {} } : encodeSpace(space);

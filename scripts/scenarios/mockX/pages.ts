@@ -1771,6 +1771,15 @@ export function route(
             ])}<section data-list>${tab === "quotes" ? postsOf(b ?? null, state) : peopleOf(b ?? null)}</section>`,
         };
       }
+      if (fourth === "history")
+        return {
+          title: "Edit History / X",
+          requests: [
+            r("TweetEditHistory", { tweetId: id, withQuickPromoteEligibilityTweetFields: true }),
+          ],
+          render: ([b]) =>
+            `${header("Edit History")}<section data-list>${postsOf(b ?? null, state)}</section>`,
+        };
       const sort = (q.get("sort_replies") ?? "relevance") as keyof typeof SORTS;
       const mode = MODES[sort] ?? "Relevance";
       return {
