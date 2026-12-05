@@ -714,7 +714,7 @@ const benchmarks = [
       await go(`#/search?q=${encodeURIComponent(SEARCH)}&f=top`);
       const post = await until(() =>
         store(
-          `(() => { const p = at($.lists, ${JSON.stringify(`search:Top:${SEARCH}`)}).map((id) => $.posts.get(id)).find((p) => p.metrics.quotes >= 3 && p.metrics.reposts >= 3); return p && { id: p.postId, handle: p.author.handle }; })()`,
+          `(() => { const p = at($.lists, ${JSON.stringify(`search:Top:${SEARCH}`)}).map((id) => $.posts.get(id)).find((p) => p !== undefined && p.metrics.quotes >= 3 && p.metrics.reposts >= 3); return p && { id: p.postId, handle: p.author.handle }; })()`,
         ),
       );
       if (!post) return false;
