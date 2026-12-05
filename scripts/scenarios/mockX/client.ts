@@ -107,10 +107,10 @@ const SCRIPT = String.raw`
     return div;
   };
 
-  // X's Chat, in its shadow root (its events stay inside it): the passcode screen opens the chats
-  // once four digits are typed, search lists X's matches in place, and X's links open in X's router.
+  // X's Chat, in its shadow root (its events stay inside it): its passcode screens, search listing
+  // X's matches in place, and X's links opening in X's router.
   function chatRoot(root) {
-    const pins = () => [...root.querySelectorAll('[data-testid="pin-code-input-container"] input')];
+    chatPasscode(root);
     // X draws its results in place of the inbox list while a query is typed, and the list again after.
     const list = root.querySelector('[data-testid="dm-conversation-scroller"]');
     const options = root.querySelector("template[data-mock-search]");
@@ -125,11 +125,6 @@ const SCRIPT = String.raw`
     root.addEventListener("input", (event) => {
       const field = event.target;
       if (!(field instanceof HTMLInputElement)) return;
-      if (pins().includes(field)) {
-        if (pins().every((p) => /^\d$/.test(p.value)))
-          void post("/__mock/chat-unlock", {}).then(() => { log("chat:passcode"); cache.clear(); void show(); });
-        return;
-      }
       if (field.dataset.testid === "dm-search-input") search(field.value.trim().toLowerCase());
     });
     root.addEventListener("click", (event) => {
@@ -140,7 +135,7 @@ const SCRIPT = String.raw`
         if (input) input.value = "";
         return search("");
       }
-      const a = el?.closest("a[href]");
+      const a = el?.closest("a[href]:not([data-mock-info])");
       if (a) {
         event.preventDefault();
         log("chat:" + a.getAttribute("href"));
@@ -148,6 +143,94 @@ const SCRIPT = String.raw`
       }
     });
     chatControls(root);
+  }
+
+  // X's passcode screens (the embed's share-sheet-dialog), drawn as X's page draws them: on a new
+  // account its welcome, then Create Passcode and Confirm Passcode showing each digit; on one that
+  // has a passcode, Enter Passcode with a dot per digit. X's field takes a digit per input, and
+  // Backspace takes one back. Mock X's passcode is 2468; only "created" or "entered" is sent.
+  function chatPasscode(root) {
+    const box = root.querySelector("[data-mock-pin]");
+    if (!box) return;
+    let step = box.dataset.mockPin === "new" ? "welcome" : "enter";
+    let pin = "";
+    let first = "";
+    let error = "";
+    const titles = { enter: "Enter Passcode", create: "Create Passcode", confirm: "Confirm Passcode" };
+    const lines = {
+      enter: "Your passcode is required to recover your encryption keys so we can decrypt your previous messages.",
+      create: "A personal key that secures your messages.",
+      confirm: "",
+    };
+    const notes = [
+      ["icon-dms-lock", "End-to-End Encryption", "Messages are end-to-end encrypted across all your devices."],
+      ["icon-dms-shield", "State-of-the-Art Privacy", "There’s no way for anyone, including X, to read your messages."],
+      ["icon-passcode", "Set Passcode", "In order to secure your messages, you’ll need to set up a passcode."],
+    ];
+    const svg = (name) => '<svg data-icon="' + name + '"></svg>';
+    const undock = '<div class="absolute top-4 right-4 z-10"><button type="button" aria-label="Open in a new window"></button></div>';
+    const draw = () => {
+      if (step === "welcome") {
+        box.innerHTML = '<div class="flex flex-col relative w-full">' + undock + '<div class="w-full"><div class="z-10 mx-auto flex h-full max-w-sm grow flex-col items-center justify-center gap-8 px-4"><span data-testid="pin-onboarding-title">Welcome to the new X Chat</span><div class="flex flex-col gap-6">' +
+          notes.map(([icon, title, line]) => '<div class="flex flex-row items-center justify-end gap-4"><div class="h-8 w-8">' + svg(icon) + '</div><div class="flex flex-col items-start justify-center gap-1"><span>' + title + "</span><span>" + line + "</span></div></div>").join("") +
+          '</div><button type="button" data-testid="pin-onboarding-setup-now">Create Passcode</button></div></div></div>';
+        return;
+      }
+      const shown = step !== "enter";
+      const digit = (i) => '<div class="relative"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Digit ' + (i + 1) + ' of 4" data-mock-digit="' + i + '"><div class="absolute inset-0 z-0 flex items-center justify-center">' +
+        (shown ? "<span>" + (pin[i] ?? "") + "</span>" : '<div class="flex w-full items-center justify-center">' + (pin[i] ? '<div class="bg-fg-alpha-100 rounded-full"></div>' : "") + "</div>") + "</div></div>";
+      box.innerHTML = '<div class="flex flex-col w-full relative">' + undock + '<div class="mx-auto flex max-w-md grow flex-col items-center justify-center gap-6 text-center">' + svg("icon-passcode") +
+        '<div class="flex flex-col items-center justify-center gap-3"><span data-testid="pin-title">' + titles[step] + "</span>" + (lines[step] ? "<span>" + lines[step] + "</span>" : "") + "</div>" +
+        '<div class="flex flex-col items-center gap-3"><div class="mt-6 flex flex-col items-center"><div class="flex gap-6" role="group" aria-label="Passcode" data-testid="pin-code-input-container">' + [0, 1, 2, 3].map(digit).join("") + "</div></div>" +
+        (error ? '<span role="alert" data-testid="pin-error">' + error + "</span>" : "") + "</div>" +
+        (step === "enter" ? '<div class="mt-6"><button type="button" data-testid="pin-forgot-pin">Forgot passcode</button></div>' : "") + "</div></div>";
+    };
+    const unlock = (created) =>
+      void post("/__mock/chat-unlock", { created }).then(() => { log("chat:passcode"); cache.clear(); void show(); });
+    const typed = () => {
+      if (pin.length < 4) return draw();
+      if (step === "enter") {
+        if (pin === "2468") return unlock(false);
+        error = "The passcode you entered was incorrect";
+      } else if (step === "create") {
+        first = pin;
+        step = "confirm";
+        error = "";
+      } else if (pin === first) return unlock(true);
+      else {
+        error = "The passcode codes did not match. Please start over.";
+        step = "create";
+      }
+      pin = "";
+      draw();
+    };
+    box.addEventListener("input", (event) => {
+      const field = event.target;
+      if (!(field instanceof HTMLInputElement) || field.dataset.mockDigit === undefined) return;
+      const i = Number(field.dataset.mockDigit);
+      const value = field.value;
+      field.value = "";
+      if (!/^\d$/.test(value)) return;
+      pin = (pin.slice(0, i) + value + pin.slice(i + 1)).slice(0, 4);
+      typed();
+    });
+    box.addEventListener("keydown", (event) => {
+      const field = event.target;
+      if (event.key !== "Backspace" || !(field instanceof HTMLInputElement) || field.dataset.mockDigit === undefined) return;
+      const i = Number(field.dataset.mockDigit);
+      pin = pin[i] === undefined ? pin.slice(0, i - 1) + pin.slice(i) : pin.slice(0, i) + pin.slice(i + 1);
+      draw();
+    });
+    box.addEventListener("click", (event) => {
+      const button = event.target instanceof Element ? event.target.closest("button[data-testid]") : null;
+      if (!button) return;
+      log("chat:" + button.dataset.testid);
+      if (button.dataset.testid === "pin-onboarding-setup-now") {
+        step = "create";
+        draw();
+      }
+    });
+    draw();
   }
 
   // X's controls in a conversation (pin-page-rweb): a message's hover bar once the pointer is over
@@ -224,6 +307,36 @@ const SCRIPT = String.raw`
     });
     root.addEventListener("input", (event) => {
       if (field && event.target === field) swapSend();
+      // X's Nickname turns its Save on once the field holds a nickname other than the one kept.
+      const nickname = event.target instanceof HTMLInputElement ? event.target.dataset.mockNickname : undefined;
+      const save = root.querySelector('[data-mock-info="save"]');
+      if (nickname !== undefined && save) save.disabled = event.target.value.trim() === "" || event.target.value === nickname;
+    });
+    // X's conversation info: its pages switch in place (X keeps the page in its route's state), its
+    // More shows X's list of the rest, and what a row or X's confirm changes goes to mock X.
+    root.addEventListener("click", (event) => {
+      const el = event.target instanceof Element ? event.target.closest("[data-mock-info]") : null;
+      if (!el) return;
+      event.preventDefault();
+      const [kind, arg] = el.dataset.mockInfo.split(/:(.*)/);
+      log("chat:info:" + el.dataset.mockInfo);
+      const redraw = (body) => void write(body).then(show);
+      const page = root.querySelector("[data-mock-info-dialog] [data-mock-info=\"back\"]")?.closest(".h-16") ? "sub" : "info";
+      if (kind === "back")
+        return page === "sub" ? redraw({ kind: "info-page", page: "info" }) : go(location.pathname.replace(/\/info$/, ""), false);
+      if (kind === "page") return redraw({ kind: "info-page", page: arg });
+      if (kind === "more") {
+        const open = root.querySelector("[data-mock-list]");
+        el.setAttribute("aria-expanded", String(!open));
+        if (open) return open.remove();
+        return root.append(root.querySelector("template[data-mock-info-list]").content.firstElementChild.cloneNode(true));
+      }
+      if (kind === "confirm") return redraw({ kind: "confirm", open: true });
+      if (kind === "cancel") return redraw({ kind: "confirm", open: false });
+      if (kind === "ttl") return redraw({ kind: "ttl", text: arg });
+      if (kind === "save") return redraw({ kind: "nickname", text: root.querySelector("[data-mock-nickname]").value });
+      if (kind === "remove-nickname") return redraw({ kind: "nickname", text: "" });
+      if (kind === "verify" || kind === "block" || kind === "mute") return redraw({ kind });
     });
     root.addEventListener("click", (event) => {
       const button = event.target instanceof Element ? event.target.closest('button, [role="menuitem"]') : null;
@@ -289,7 +402,7 @@ const SCRIPT = String.raw`
         return dialog("Delete conversation?", "Are you sure you want to delete this conversation? This action cannot be undone.", [["Cancel"], ["Delete", () => void write({ kind: "decline" }).then(() => go("/i/chat/requests", true))]]);
       if (testid === "dm-conversation-more-button") {
         log("chat:info");
-        go(location.pathname + "/info", false);
+        void write({ kind: "info-page", page: "info" }).then(() => go(location.pathname + "/info", false));
       }
     });
   }
