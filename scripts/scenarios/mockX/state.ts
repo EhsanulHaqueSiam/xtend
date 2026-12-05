@@ -389,6 +389,9 @@ export function createMockState(options: MockOptions = {}) {
         order: [id, ...sorted.map((r) => r.postId)],
       };
     }
+    // A post page whose fixture lists X's rows in a post's place answers as the fixture has it.
+    const whole = fixture("TweetDetail", k);
+    if (whole?.tombstones !== undefined) return live(whole);
     const under = allPosts().filter((r) => r.replyToId === id);
     const above = p.replyToId === null ? [] : [post(p.replyToId)].flatMap((a) => a ?? []);
     const shown = [...above, p, ...under];

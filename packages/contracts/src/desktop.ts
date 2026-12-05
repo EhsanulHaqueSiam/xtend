@@ -300,6 +300,35 @@ export interface EnginePost extends ObservedPost {
   } | null;
   /** The X Space the post's card is (X's `audiospace` card), by its id; absent for none. */
   readonly spaceId?: string;
+  /** X's cover over the post's media until the viewer presses Show; absent when X draws none. */
+  readonly sensitive?: EngineSensitive;
+  /** X's response in place of the post quoted here. */
+  readonly quotedUnavailable?: Pick<EngineTombstone, "text" | "link">;
+}
+
+/**
+ * X's sensitive media warning, in X's words: the categories the author flagged, X's own
+ * interstitial, or X's `possibly_sensitive` flag. X skips it when the viewer's own X setting
+ * shows sensitive media (`EngineBatch.showSensitive`).
+ */
+export interface EngineSensitive {
+  readonly title: string;
+  readonly text: string;
+}
+
+/**
+ * A row X draws in a post's place with only its words: a deleted, withheld or otherwise
+ * unavailable post (X's TweetTombstone, TweetUnavailable, a timeline's TimelineTombstone). With
+ * `reveal` it is X's notice over a post X lets the viewer see, and the post sits under it.
+ */
+export interface EngineTombstone {
+  /** The post's id, or X's entry id where X names no post. */
+  readonly id: string;
+  readonly text: string;
+  /** X's "Learn more" in the text: where it sits and where it goes. */
+  readonly link: { readonly range: EngineRange; readonly url: string } | null;
+  /** X's button that shows the post under the notice ("View"); null when there is none. */
+  readonly reveal: string | null;
 }
 
 /** Someone in an X Space, as X's AudioSpaceById lists them. */
@@ -746,11 +775,13 @@ export interface EngineBatch {
   readonly sections: ReadonlyArray<EnginePeopleSection>;
   /**
    * The entries X listed, in order: posts by id (a pinned post first, a repost as its original)
-   * and `modules` by theirs. A post that only appears quoted inside another is not one, but the
-   * same post listed on its own is.
+   * and `modules` and `tombstones` by theirs. A post that only appears quoted inside another is
+   * not one, but the same post listed on its own is.
    */
   readonly order: ReadonlyArray<string>;
   readonly modules: ReadonlyArray<EngineModule>;
+  /** X's rows in a post's place (see `EngineTombstone`); `order` names a listed one by its id. */
+  readonly tombstones?: ReadonlyArray<EngineTombstone>;
   readonly trends: ReadonlyArray<EngineTrend>;
   readonly notifications: ReadonlyArray<EngineNotification>;
   readonly lists: ReadonlyArray<EngineList>;
@@ -811,6 +842,11 @@ export interface EngineBatch {
    * and italic in the composer.
    */
   readonly claims?: ReadonlyArray<string>;
+  /**
+   * The viewer's own X setting "Display media that may contain sensitive content"
+   * (`display_sensitive_media` in X's account/settings.json): on, X covers no media.
+   */
+  readonly showSensitive?: boolean;
   /**
    * X's Radar queries: all of them in X's order (insightsListContextQuery, keyed `radar`), or the
    * one whose page X opened (insightProviderGetQuery, keyed by its id).

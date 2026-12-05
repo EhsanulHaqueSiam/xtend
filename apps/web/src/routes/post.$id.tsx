@@ -1,14 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createFileRoute, Link, Navigate, useRouter } from "@tanstack/react-router";
+import type { EnginePost, EngineTombstone } from "@xtend/contracts";
 import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
+import { useShown } from "../components/xnative/PostParts";
 import { PostRail } from "../components/xnative/PostRail";
 import { ReplyComposer } from "../components/xnative/ReplyComposer";
 import { REPLY_SORT, ReplySort } from "../components/xnative/ReplySort";
 import { useOpenPost } from "../components/xnative/Timeline";
 import { XColumn, XTitle } from "../components/xnative/XColumn";
-import { XPostView } from "../components/xnative/XPostView";
+import { TombstoneRow, XPostView } from "../components/xnative/XPostView";
 import { XEmpty } from "../components/xnative/XRows";
 import {
   at,
@@ -20,6 +22,25 @@ import {
 } from "../state/engine";
 import { refreshScreen, xGo, xNavigate, xSortReplies } from "../state/x";
 
+type ThreadRow = EnginePost | EngineTombstone;
+
+const isPost = (row: ThreadRow): row is EnginePost => "postId" in row;
+
+function splitThread(
+  rows: ReadonlyArray<ThreadRow>,
+  id: string,
+): {
+  above: ReadonlyArray<ThreadRow>;
+  focal: EnginePost | undefined;
+  below: ReadonlyArray<ThreadRow>;
+} {
+  const index = rows.findIndex((row) => isPost(row) && row.postId === id);
+  const focal = rows[index];
+  return focal === undefined || !isPost(focal)
+    ? { above: [], focal: undefined, below: [] }
+    : { above: rows.slice(0, index), focal, below: rows.slice(index + 1) };
+}
+
 /** One post with the thread above it, joined by X's line, and the replies under it, the composer between. */
 function PostScreen() {
   const { id } = Route.useParams();
@@ -28,6 +49,7 @@ function PostScreen() {
   const router = useRouter();
   const engine = useAtomValue(engineAtom);
   const openPost = useOpenPost();
+  const [viewed] = useShown(`post:${id}`);
   // X's page carries the reply order; each order's thread sits under its own key.
   const param = REPLY_SORT[sort].param;
   const url = `https://x.com/${h}/status/${id}${param === null ? "" : `?sort_replies=${param}`}`;
@@ -64,7 +86,8 @@ function PostScreen() {
   // back fresh, the reply already in place. One through the API left it here: load the thread again.
   const afterReply = () => void xGo(url).then((moved) => moved || refreshScreen());
   // X shows an edited post's newest version: its page moves there, its thread already with it.
-  const newer = engine.latest.get(id);
+  const notice = engine.tombstones.get(id);
+  const newer = notice === undefined ? engine.latest.get(id) : undefined;
   if (newer !== undefined)
     return (
       <Navigate
@@ -74,31 +97,41 @@ function PostScreen() {
         replace
       />
     );
-  const posts = at(engine.lists, surface).flatMap((pid) => postOn(engine, surface, pid) ?? []);
-  const index = posts.findIndex((p) => p.postId === id);
-  const focal = index === -1 ? engine.posts.get(id) : posts[index];
-  const above = index === -1 ? [] : posts.slice(0, index);
-  const below = index === -1 ? [] : posts.slice(index + 1);
+  // The thread in X's order, X's rows in a post's place among it (a deleted post in the thread).
+  const rows = at(engine.lists, surface).flatMap(
+    (pid) => postOn(engine, surface, pid) ?? engine.tombstones.get(pid) ?? [],
+  );
+  const { above, focal: listed, below } = splitThread(rows, id);
+  const focal = listed ?? engine.posts.get(id);
+  const hidden = notice?.reveal != null && !viewed;
   const quoted = (pid: string | null) => (pid === null ? undefined : engine.posts.get(pid));
+  const renderRow = (row: ThreadRow, threaded: boolean) =>
+    isPost(row) ? (
+      <XPostView
+        key={row.postId}
+        post={row}
+        quoted={quoted(row.quotedId)}
+        threaded={threaded}
+        onOpen={openPost}
+      />
+    ) : (
+      <TombstoneRow key={row.id} tombstone={row} />
+    );
   return (
     <XColumn
       refresh={{ surfaces: [surface], load: reload }}
       header={<XTitle title="Post" onBack={() => router.history.back()} />}
-      rail={<PostRail post={focal} seen={engine.posts.values()} />}
+      rail={<PostRail post={hidden ? undefined : focal} seen={engine.posts.values()} />}
     >
       {focal === undefined ? (
-        <XEmpty key={id} empty="Loading the post from X." onReopen={reload} />
+        notice === undefined ? (
+          <XEmpty key={id} empty="Loading the post from X." onReopen={reload} />
+        ) : (
+          <TombstoneRow tombstone={notice} />
+        )
       ) : (
         <>
-          {above.map((p) => (
-            <XPostView
-              key={p.postId}
-              post={p}
-              quoted={quoted(p.quotedId)}
-              threaded
-              onOpen={openPost}
-            />
-          ))}
+          {above.map((row) => renderRow(row, true))}
           <XPostView
             key={focal.postId}
             post={focal}
@@ -124,15 +157,15 @@ function PostScreen() {
               </div>
             }
           />
-          <ReplyComposer
-            post={focal}
-            thread={above.map((p) => p.text)}
-            replies={below}
-            onSent={afterReply}
-          />
-          {below.map((p) => (
-            <XPostView key={p.postId} post={p} quoted={quoted(p.quotedId)} onOpen={openPost} />
-          ))}
+          {hidden ? null : (
+            <ReplyComposer
+              post={focal}
+              thread={above.filter(isPost).map((p) => p.text)}
+              replies={below.filter(isPost)}
+              onSent={afterReply}
+            />
+          )}
+          {below.map((row) => renderRow(row, false))}
         </>
       )}
     </XColumn>

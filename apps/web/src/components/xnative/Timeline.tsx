@@ -1,6 +1,6 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import type { EngineModule, EnginePost } from "@xtend/contracts";
+import type { EngineModule, EnginePost, EngineTombstone } from "@xtend/contracts";
 import {
   type ReactNode,
   type RefObject,
@@ -22,10 +22,13 @@ import {
 import { loadNewPosts } from "../../state/x";
 import { PostRail } from "./PostRail";
 import { useXScrollParent, XColumn } from "./XColumn";
-import { Avatar, postUrl, XPostView } from "./XPostView";
+import { Avatar, postUrl, TombstoneRow, XPostView } from "./XPostView";
 import { useMore, WhoToFollow, XEmpty } from "./XRows";
 
-const isPost = (item: EnginePost | EngineModule | undefined): item is EnginePost =>
+/** What a list shows in X's order: posts, X's modules, and X's rows in a post's place. */
+type Item = EnginePost | EngineModule | EngineTombstone;
+
+const isPost = (item: Item | undefined): item is EnginePost =>
   item !== undefined && "postId" in item;
 
 /** Where each list was left (scroll and measured heights), so Back lands on the same post. */
@@ -92,7 +95,7 @@ function PostList({
 }: {
   readonly surface: AnySurface;
   readonly keepPlace: boolean;
-  readonly items: ReadonlyArray<EnginePost | EngineModule>;
+  readonly items: ReadonlyArray<Item>;
   readonly quoted: (id: string | null) => EnginePost | undefined;
   readonly selected: number;
   readonly setSelected: (i: number) => void;
@@ -119,6 +122,7 @@ function PostList({
       increaseViewportBy={800}
       endReached={more}
       itemContent={(index, item) => {
+        if ("reveal" in item) return <TombstoneRow tombstone={item} />;
         if (!isPost(item)) return <WhoToFollow module={item} />;
         const below = items[index + 1];
         return (
@@ -176,7 +180,8 @@ export function Timeline({
   const [selected, setSelected] = useState(0);
   // Each post as this list shows it (its own "reposted" line and thread place), and X's modules.
   const items = at(engine.lists, surface).flatMap(
-    (id) => postOn(engine, surface, id) ?? engine.modules.get(id) ?? [],
+    (id) =>
+      postOn(engine, surface, id) ?? engine.modules.get(id) ?? engine.tombstones.get(id) ?? [],
   );
   const waiting = at(engine.waiting, surface).flatMap((id) => postOn(engine, surface, id) ?? []);
   const shown = items[Math.min(selected, items.length - 1)];

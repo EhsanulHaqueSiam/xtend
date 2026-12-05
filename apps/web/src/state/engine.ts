@@ -31,6 +31,7 @@ import type {
   EngineBroadcastRow,
   EngineBroadcastStats,
   EngineStory,
+  EngineTombstone,
   EngineTrend,
   EngineUser,
   EngineViewer,
@@ -404,6 +405,12 @@ export interface EngineState {
   readonly pinnedLists: ReadonlySet<string> | null;
   /** X's people modules (Who to follow) by id; a list names one where X put it among the posts. */
   readonly modules: ReadonlyMap<string, EngineModule>;
+  /**
+   * X's rows in a post's place by id. A list names one where X put it.
+   */
+  readonly tombstones: ReadonlyMap<string, EngineTombstone>;
+  /** The viewer's own X setting that shows sensitive media uncovered; null until X's page reads it. */
+  readonly showSensitive: boolean | null;
   /** The newest version X answered for each earlier one of an edited post (see `newestVersions`). */
   readonly latest: ReadonlyMap<string, string>;
   /** Post and module ids per surface, in X's order. */
@@ -603,6 +610,8 @@ export const emptyEngine: EngineState = {
   listPins: new Map(),
   pinnedLists: null,
   modules: new Map(),
+  tombstones: new Map(),
+  showSensitive: null,
   latest: new Map(),
   lists: NONE,
   waiting: NONE,
@@ -794,9 +803,18 @@ function join<A>(
 export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState {
   if (batch.profileSaved !== undefined) return saveProfile(state, batch.profileSaved);
   const posts = new Map(state.posts);
-  for (const post of batch.posts)
+  const tombstones = new Map(state.tombstones);
+  for (const post of batch.posts) {
     // X's Radar sends a post without its media, quote or the viewer's own state: a fuller copy stays.
-    if (batch.op !== "postListQuery" || !posts.has(post.postId)) posts.set(post.postId, post);
+    if (batch.op === "postListQuery" && (posts.has(post.postId) || tombstones.has(post.postId)))
+      continue;
+    posts.set(post.postId, post);
+    tombstones.delete(post.postId);
+  }
+  for (const row of batch.tombstones ?? []) {
+    tombstones.set(row.id, row);
+    if (row.reveal === null) posts.delete(row.id);
+  }
   let users = state.users;
   let asked = state.asked;
   if (batch.users.length > 0) {
@@ -894,6 +912,8 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
       batch.modules.length === 0
         ? state.modules
         : new Map([...state.modules, ...batch.modules.map((m) => [m.id, m] as const)]),
+    tombstones,
+    showSensitive: batch.showSensitive ?? state.showSensitive,
     users,
     asked,
     membership,
@@ -1548,7 +1568,11 @@ function mergeInto(state: EngineState, batch: EngineBatch, surface: AnySurface):
   const list = at(state.lists, surface);
   // X's own entry order; failing that, every post but the ones only quoted inside another.
   const quoted = new Set(batch.posts.flatMap((p) => (p.quotedId === null ? [] : [p.quotedId])));
-  const sent = new Set([...batch.posts.map((p) => p.postId), ...batch.modules.map((m) => m.id)]);
+  const sent = new Set([
+    ...batch.posts.map((p) => p.postId),
+    ...batch.modules.map((m) => m.id),
+    ...(batch.tombstones ?? []).map((t) => t.id),
+  ]);
   const known = new Set([...list, ...at(state.waiting, surface)]);
   // An edit takes its earlier versions' place: an answer still listing one (sent before the edit,
   // or from X's cache) lists the newest instead.
@@ -1556,7 +1580,7 @@ function mergeInto(state: EngineState, batch: EngineBatch, surface: AnySurface):
     (batch.order.length > 0
       ? batch.order.filter((id) => sent.has(id))
       : batch.posts.map((p) => p.postId).filter((id) => !quoted.has(id))
-    ).map((id) => state.latest.get(id) ?? id),
+    ).map((id) => (state.tombstones.has(id) ? id : (state.latest.get(id) ?? id))),
   );
   const fresh = order.filter((id) => !known.has(id));
   const freshPosts = fresh.filter((id) => posts.has(id));
