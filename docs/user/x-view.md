@@ -58,7 +58,7 @@ The box at the top of Home is X's composer: images or a video, a GIF, a poll, wh
 emoji (the system picker, on macOS and Windows) and @mentions suggested from people Xtend has
 already seen on X. Post goes through your session, free, and X's own composer sets the GIF, the
 poll and who can reply. GIFs come from X's own GIF search, so the GIF button shows only while
-session actions are on in the desktop app, and Compose cannot take a GIF. With session actions
+session actions are on in the desktop app, and a GIF does not move to Compose. With session actions
 off, in a browser without the desktop app, or over your limit, the box moves to Compose as a
 draft, where the price is shown. The limit is 280 characters, or 25,000 once X's composer shows
 your account Premium's longer posts.

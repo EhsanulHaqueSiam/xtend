@@ -13,7 +13,7 @@ const COMPOSER = `
 <div id="react-root">
   <div data-testid="tweetTextarea_0" contenteditable="true" role="textbox" style="width:200px;height:24px"></div>
   <div data-x="poll"></div>
-  <div data-x="media"></div>
+  <div data-x="media" data-testid="attachments"></div>
   <button role="button" aria-label="Everyone can reply"><span>Everyone can reply</span></button>
   <button aria-label="Choose audience"><span>Everyone</span></button>
   <div data-testid="toolBar">
@@ -64,6 +64,8 @@ interface FakeOptions {
   readonly twin?: string;
   /** X draws that second row a moment after the others. */
   readonly twinLate?: boolean;
+  /** X's media editor has no ALT tab. */
+  readonly noAltTab?: boolean;
 }
 
 /** X's composer page and its GIF search route, on this document's URL. */
@@ -248,6 +250,20 @@ function fakeX(markup: string, log: Array<string>, options: FakeOptions = {}) {
         "beforeend",
         '<div data-x="attachment"><button aria-label="Remove media">x</button></div>',
       );
+    } else if (target.closest("[data-x=attachment]") !== null && target.textContent === "Edit") {
+      // X's media editor over the composer, for that image; its ALT tab holds the Description.
+      const n = [...(mediaBox?.children ?? [])].indexOf(target.closest("[data-x=attachment]")!);
+      layers?.insertAdjacentHTML(
+        "beforeend",
+        `<div role="dialog" data-x="editor" data-n="${n + 1}"><button role="tab">Crop</button>${options.noAltTab === true ? "" : '<button role="tab">ALT</button>'}<div data-x="pane"></div><button>Save</button></div>`,
+      );
+    } else if (target.getAttribute("role") === "tab" && target.textContent === "ALT") {
+      target.closest("[data-x=editor]")!.querySelector("[data-x=pane]")!.innerHTML =
+        '<textarea placeholder="Description"></textarea>';
+    } else if (target.closest("[data-x=editor]") !== null && target.textContent === "Save") {
+      const editor = target.closest<HTMLElement>("[data-x=editor]")!;
+      log.push(`alt ${editor.dataset.n} ${editor.querySelector("textarea")?.value ?? ""}`);
+      editor.remove();
     } else if (target.dataset.testid === "tweetButton") {
       if (layers?.querySelector('[data-testid="HoverCard"]') !== null) log.push("popover open");
       log.push(`press Post, ${reply?.getAttribute("aria-label")}`);
@@ -352,7 +368,7 @@ function domCdp(log: Array<string>) {
             .querySelector("[data-x=media]")
             ?.insertAdjacentHTML(
               "beforeend",
-              '<div data-x="attachment"><button aria-label="Remove media">x</button></div>',
+              '<div data-x="attachment"><button>Edit</button><button aria-label="Remove media">x</button></div>',
             );
         return {};
       case "Input.dispatchKeyEvent": {
@@ -387,7 +403,8 @@ function domCdp(log: Array<string>) {
           cancelable: true,
         });
         if (!el.dispatchEvent(typed)) return {};
-        if (el instanceof HTMLInputElement) el.value += String(params.text);
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
+          el.value += String(params.text);
         else el.append(String(params.text));
         return {};
       }
@@ -567,6 +584,42 @@ it("picks the GIF in X's own search, paging X's list to reach it, before typing 
   expect(result).toBe("777");
   expect(log).toEqual(["search cat", "gif g3", "type meow", "press Post, Everyone can reply"]);
   expect(composer()).toEqual({ ...EMPTY, text: "meow", media: 1 });
+});
+
+it("describes each image in X's own media editor, its ALT tab and Save, before pressing Post", async () => {
+  const { log, result } = await run(
+    COMPOSER,
+    post({
+      text: "pets",
+      mediaPaths: ["/tmp/a.png", "/tmp/b.png", "/tmp/c.png"],
+      alts: ["A cat asleep", "", "A dog & a ball"],
+    }),
+  );
+  expect(result).toBe("777");
+  expect(log).toEqual([
+    "type pets",
+    "type A cat asleep",
+    "alt 1 A cat asleep",
+    "type A dog & a ball",
+    "alt 3 A dog & a ball",
+    "press Post, Everyone can reply",
+  ]);
+  expect(composer()).toEqual({ ...EMPTY, text: "pets", media: 3 });
+});
+
+it("refuses before Post when X's media editor has no ALT tab, and says the editor may still be open", async () => {
+  const { log, result } = await run(
+    COMPOSER,
+    post({ mediaPaths: ["/tmp/a.png"], alts: ["A cat"] }),
+    { noAltTab: true },
+  );
+  expect(result).toMatchObject({
+    message:
+      "x.com's composer has no ALT tab for image 1; nothing was posted; X's composer may still hold X's media editor",
+    notAttempted: true,
+  });
+  expect(log.some((l) => l.startsWith("press Post"))).toBe(false);
+  expect(composer()).toEqual(EMPTY);
 });
 
 it("leaves X's GIF search a query at a time, only while X is on it, and refuses before Post when the picked GIF is not in it", async () => {

@@ -645,20 +645,26 @@ describe("Publisher", () => {
       expect(calls).toEqual([]);
       expect(on.postIds).toEqual(["10", "20"]);
 
-      // A post may be only its image, and X's composer limits who replies to it.
+      // A post may be only its images, each with its alt text for X's composer, and X's composer
+      // limits who replies to it.
       const photo = yield* drafts.create({ blocks: [{ text: "" }], replySettings: "verified" });
-      yield* drafts.mediaInsert(photo.id, {
-        id: "p",
-        blockIndex: 0,
-        path: "/m/p.png",
-        kind: "image",
-        alt: "",
-      });
+      for (const [id, alt] of [
+        ["p", "A cat asleep on a desk"],
+        ["q", ""],
+      ] as const)
+        yield* drafts.mediaInsert(photo.id, {
+          id,
+          blockIndex: 0,
+          path: `/m/${id}.png`,
+          kind: "image",
+          alt,
+        });
       expect((yield* publisher.post(photo.id, click)).status).toBe("posted");
       expect(desktopCalls.at(-1)).toEqual({
         type: "sessionPost",
         text: "",
-        mediaPaths: ["/m/p.png"],
+        mediaPaths: ["/m/p.png", "/m/q.png"],
+        alts: ["A cat asleep on a desk", ""],
         replySettings: "verified",
       });
     }).pipe(Effect.provide(layerTest)),

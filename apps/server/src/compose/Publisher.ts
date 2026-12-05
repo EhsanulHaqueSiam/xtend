@@ -148,7 +148,9 @@ const make = Effect.gen(function* () {
         yield* Effect.sleep(Duration.seconds(draft.threadDelaySeconds));
       const previous = ids[i - 1] ?? (i === 0 ? (draft.replyToPostId ?? undefined) : undefined);
       const text = blockText(draft, i);
-      const media = draft.media.filter((m) => m.blockIndex === i).map((m) => m.path);
+      const attached = draft.media.filter((m) => m.blockIndex === i);
+      const media = attached.map((m) => m.path);
+      const alts = attached.map((m) => m.alt.trim());
       const replySettings = draft.blocks[i]?.replySettings ?? draft.replySettings;
       const unsure = <E extends ComposeError | XApiError | DesktopUnavailableError>(e: E) =>
         Effect.fail(mayHavePosted(e) ? new Unconfirmed({ post: i + 1, detail: e.message }) : e);
@@ -173,6 +175,7 @@ const make = Effect.gen(function* () {
               .post({
                 text,
                 mediaPaths: media,
+                ...(alts.some((alt) => alt !== "") ? { alts } : {}),
                 replySettings,
                 ...poll,
                 ...picked,
