@@ -209,13 +209,14 @@ it("draws X's media blocks: a GIF, a photo set picked from Insert with its capti
   await userEvent.click(screen.getByRole("textbox", { name: "Article body" }));
   await userEvent.click(screen.getByRole("button", { name: "Insert" }));
   await userEvent.click(page.getByRole("menuitem", { name: "Media" }));
-  const set = screen.container.querySelector<HTMLElement>('[data-kind="media"]');
-  await expect.poll(() => set?.querySelector("img")).toBeTruthy();
-  await userEvent.fill(page.getByLabelText("Caption").first(), "Our desk");
+  const findSet = () => screen.container.querySelector<HTMLElement>('[data-kind="media"]');
+  await expect.poll(() => findSet()?.querySelector("img")).toBeTruthy();
+  const set = page.elementLocator(findSet()!);
+  await userEvent.fill(set.getByLabelText("Caption"), "Our desk");
   await expect
     .poll(() => row.body)
     .toBe("It worked.\n\n![Our desk](media:1)\n\n![](https://media.giphy.com/a.gif)");
-  await userEvent.click(page.elementLocator(set!).getByRole("button", { name: "Delete block" }));
+  await userEvent.click(set.getByRole("button", { name: "Delete block" }));
   await expect.poll(() => calls).toEqual(["add 1 image", "remove m1"]);
   await expect.poll(() => row.body).toBe("It worked.\n\n![](https://media.giphy.com/a.gif)");
   click.mockRestore();
