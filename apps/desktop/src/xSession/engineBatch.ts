@@ -41,6 +41,8 @@ import type {
   EngineRadarCount,
   EngineRadarQuery,
   EngineReportCase,
+  EngineSoccerPlayer,
+  EngineSoccerSide,
   EngineSpace,
   EngineSpacePerson,
   EngineStatLine,
@@ -1256,6 +1258,156 @@ function readMlbGames(op: string, variables: Json, data: Json): ReadonlyArray<En
     : [];
 }
 
+const SOCCER_CALLS = /^(SoccerGame|SoccerGameOdds|SoccerMatchweeks|SoccerSchedule)$/;
+
+/** X's soccer statuses in the other leagues' words; X counts halftime as live. */
+const SOCCER_STATUS: Readonly<Record<string, string>> = {
+  abandoned: "CANCELLED",
+  halftime: "IN_PROGRESS",
+};
+
+/** X's soccer clock rule: "67:12" is the 68th minute, "00:00" no minute at all. */
+function soccerMinute(value: unknown): number | null {
+  const clock = /^(\d+):(\d+)$/.exec(asString(value) ?? "");
+  if (clock === null) return null;
+  const [minutes, seconds] = [Number(clock[1]), Number(clock[2])];
+  return minutes === 0 && seconds === 0 ? null : seconds > 0 ? minutes + 1 : minutes;
+}
+
+/** X turns "Vale, Ines" into "Ines Vale". */
+function soccerName(value: unknown): string | null {
+  const name = nonblank(value);
+  const parts = name?.split(", ");
+  return parts?.length === 2 ? `${parts[1]} ${parts[0]}` : name;
+}
+
+/** X's `{ key, value }` statistics, each rounded as X shows it. */
+const soccerStats = (value: unknown): EngineStatLine =>
+  Object.fromEntries(
+    arr(value)
+      .filter(isRecord)
+      .flatMap((s) =>
+        typeof s.key === "string" && typeof s.value === "number" && Number.isFinite(s.value)
+          ? [[s.key, Math.round(s.value)]]
+          : [],
+      ),
+  );
+
+function readSoccerSide(game: Json, at: "away" | "home"): EngineSoccerSide {
+  const lineup = record(record(game.lineups)[at]);
+  const listed = arr(lineup.players).filter(isRecord);
+  const idOf = (p: Json) => nonblank(record(p.player).rest_id) ?? nonblank(p.sportradar_id);
+  const order = new Map(listed.map((p, i) => [idOf(p), i]));
+  const team = arr(record(game.match_statistics).teams)
+    .filter(isRecord)
+    .find((t) => t.qualifier === at);
+  const players = arr(team?.players)
+    .filter(isRecord)
+    .flatMap((p): ReadonlyArray<EngineSoccerPlayer> => {
+      const playerId = idOf(p);
+      const name = soccerName(p.name);
+      if (playerId === null || name === null) return [];
+      const spot = listed[order.get(playerId) ?? -1];
+      const jersey = asCount(spot?.jersey_number);
+      return [
+        {
+          playerId,
+          name,
+          jersey: jersey === null ? null : String(jersey),
+          position: nonblank(spot?.type),
+          starter: p.starter === true,
+          stats: soccerStats(p.statistics),
+        },
+      ];
+    })
+    .toSorted(
+      (a, b) =>
+        (order.get(a.playerId) ?? Number.MAX_SAFE_INTEGER) -
+        (order.get(b.playerId) ?? Number.MAX_SAFE_INTEGER),
+    );
+  return {
+    stats: team === undefined ? null : soccerStats(team.statistics),
+    players,
+    manager: soccerName(lineup.manager_name),
+  };
+}
+
+/** An EPL match from X's soccer calls: the game's own, or one in its matchweeks or schedule. */
+function readSoccerGame(game: Json, gameId: string): EngineGame {
+  const summary = record(game.summary);
+  const live = record(game.live);
+  const raw = asString(live.status) ?? asString(summary.status);
+  const side = (at: "away" | "home"): EngineGameTeam => {
+    const team = record(summary[at]);
+    const club = record(team.team);
+    const info = record(club.team_information);
+    const teamId = asString(club.rest_id);
+    return {
+      ...(teamId !== undefined && X_ID.test(teamId) ? { teamId } : {}),
+      abbreviation:
+        nonblank(info.abbreviation) ??
+        nonblank(team.abbreviation) ??
+        nonblank(info.short_name) ??
+        nonblank(info.team_name),
+      name: nonblank(info.short_name) ?? nonblank(info.team_name) ?? nonblank(team.name),
+      points: asCount(live[`${at}_goals`]) ?? asCount(team.goals),
+      timeouts: null,
+      bonus: null,
+    };
+  };
+  const minute = soccerMinute(live.match_clock);
+  const venue = nonblank(summary.venue_name);
+  return {
+    ...unknownGame(gameId),
+    league: "epl",
+    status: raw === undefined ? null : (SOCCER_STATUS[raw] ?? raw.toUpperCase()),
+    halftime: raw === undefined ? null : raw === "halftime",
+    startsAt: sportsDate(summary.scheduled_ms)?.toISOString() ?? null,
+    away: side("away"),
+    home: side("home"),
+    period: asCount(live.period),
+    periodType: nonblank(live.period_type),
+    venue: venue === null ? null : { name: venue, city: null },
+    ...(typeof live.match_clock === "string"
+      ? {
+          soccerClock:
+            minute === null ? null : { minute, stoppage: soccerMinute(live.stoppage_time_played) },
+        }
+      : {}),
+    ...(isRecord(game.match_statistics) || isRecord(game.lineups)
+      ? { soccer: { away: readSoccerSide(game, "away"), home: readSoccerSide(game, "home") } }
+      : {}),
+  };
+}
+
+function readSoccerGames(op: string, variables: Json, data: Json): ReadonlyArray<EngineGame> {
+  const listed = (games: unknown, matchweek?: number) =>
+    arr(games)
+      .filter(isRecord)
+      .flatMap((game) => {
+        const id = asString(game.rest_id);
+        return id !== undefined && X_ID.test(id)
+          ? [{ ...readSoccerGame(game, id), ...(matchweek === undefined ? {} : { matchweek }) }]
+          : [];
+      });
+  if (op === "SoccerMatchweeks")
+    return arr(record(data.soccer_matchweeks).matchweeks)
+      .filter(isRecord)
+      .flatMap((week, i) => listed(week.games, asCount(week.index) ?? i));
+  if (op === "SoccerSchedule") return listed(record(data.soccer_games_schedule).games);
+  const id = asString(variables.rest_id);
+  if (id === undefined || !X_ID.test(id)) return [];
+  const game = record(data.soccer_game);
+  if (game.rest_id != null && game.rest_id !== id) return [];
+  if (op === "SoccerGameOdds") {
+    const odds = readOdds(game.betting_odds);
+    return odds === null ? [] : [{ ...unknownGame(id), league: "epl", odds }];
+  }
+  return [game.summary, game.live, game.match_statistics, game.lineups].some(isRecord)
+    ? [readSoccerGame(game, id)]
+    : [];
+}
+
 /** The values of a stat line X sends, by X's own names; nothing else rides along. */
 const statLine = (value: unknown): EngineStatLine | null => {
   if (!isRecord(value)) return null;
@@ -1475,12 +1627,15 @@ const oddsSide = (value: unknown): EngineOddsSide | null => {
     : { spread, total, moneyLine };
 };
 
-/** X's odds card (`betting_odds_v2`); null when X has no market to show. */
+/** X's odds card (`betting_odds_v2`, soccer's `betting_odds`); null when X has no market. */
 function readOdds(value: unknown): EngineGameOdds | null {
   const odds = record(value);
   const away = oddsSide(odds.away_team_odds);
   const home = oddsSide(odds.home_team_odds);
-  return away === null && home === null ? null : { away, home, url: httpsUrl(odds.url) };
+  const draw = oddsSide(odds.draw_odds);
+  return away === null && home === null && draw === null
+    ? null
+    : { away, home, ...(draw === null ? {} : { draw }), url: httpsUrl(odds.url) };
 }
 
 /** A game this response says nothing of but its id: every field is left to the store. */
@@ -1891,7 +2046,9 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
     op === "NBALiveGame" ||
     op === "NBAGameOdds" ||
     (op !== "NHLSchedule" && NHL_GAME_CALLS.test(op)) ||
-    (op !== "MLBSchedule" && MLB_GAME_CALLS.test(op))
+    (op !== "MLBSchedule" && MLB_GAME_CALLS.test(op)) ||
+    op === "SoccerGame" ||
+    op === "SoccerGameOdds"
   )
     return s("rest_id") ?? null;
   if (op === "SportsGameTopTimeline" || op === "SportsGameLatestTimeline")
@@ -2192,6 +2349,8 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   if (nhl) for (const game of readNhlGames(op, variables, data)) games.set(game.gameId, game);
   if (MLB_GAME_CALLS.test(op))
     for (const game of readMlbGames(op, variables, data)) games.set(game.gameId, game);
+  if (SOCCER_CALLS.test(op))
+    for (const game of readSoccerGames(op, variables, data)) games.set(game.gameId, game);
   let prompt: EnginePrompt | undefined;
   let top: string | null = null;
   let bottom: string | null = null;
@@ -2288,6 +2447,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     } else if (
       !nhl &&
       !op.startsWith("MLB") &&
+      !op.startsWith("Soccer") &&
       isRecord(record(node.summary).away) &&
       isRecord(record(node.summary).home) &&
       typeof node.rest_id === "string" &&

@@ -18,6 +18,7 @@ import type {
   EnginePost,
   EngineSpace,
   EngineSpacePerson,
+  EngineSoccerPlayer,
   EngineStatLine,
   EngineTrend,
   EngineUser,
@@ -2113,6 +2114,191 @@ export function synth(): Readonly<Record<string, Fixture>> {
       ),
     ],
   };
+  // EPL: X draws the home side first. A live match, a full-time one whose lineup names no
+  // positions, and one not started, all in one matchweek.
+  const soccerPlayer = (
+    n: number,
+    name: string,
+    position: string | null,
+    starter: boolean,
+    stats: EngineStatLine,
+  ): EngineSoccerPlayer => ({
+    playerId: String(900_000_510_080 + n),
+    name,
+    jersey: String(n + 1),
+    position,
+    starter,
+    stats,
+  });
+  const soccerBase = {
+    ...game(41, "IN_PROGRESS", 0, side("FEN", "Fenwick", 1), side("MIL", "Millbrook", 2)),
+    league: "epl",
+  } as const;
+  const soccer: EngineGame = {
+    ...soccerBase,
+    period: 2,
+    periodType: "regular_period",
+    soccerClock: { minute: 67, stoppage: null },
+    soccer: {
+      home: {
+        stats: {
+          ball_possession: 58,
+          shots_total: 11,
+          shots_on_target: 5,
+          shots_off_target: 4,
+          shots_blocked: 2,
+          shots_saved: 2,
+          corner_kicks: 6,
+          free_kicks: 9,
+          goal_kicks: 4,
+          throw_ins: 14,
+          offsides: 1,
+          fouls: 8,
+          yellow_cards: 1,
+          red_cards: 0,
+        },
+        manager: "Robin Hart",
+        players: [
+          soccerPlayer(0, "Ines Vale", "forward", true, {
+            goals_scored: 2,
+            shots_on_target: 3,
+            shots_off_target: 1,
+          }),
+          soccerPlayer(1, "Theo Marsh", "midfielder", true, {
+            assists: 1,
+            shots_off_target: 2,
+            yellow_cards: 1,
+          }),
+          soccerPlayer(2, "Kai Brandt", "defender", true, { shots_blocked: 1 }),
+          soccerPlayer(3, "Ola Penn", "goalkeeper", true, { shots_saved: 2 }),
+          soccerPlayer(4, "Dami Okafor", "midfielder", false, {
+            substituted_in: 1,
+            shots_on_target: 1,
+          }),
+          soccerPlayer(5, "Lio Grant", "defender", false, {}),
+        ],
+      },
+      away: {
+        stats: {
+          ball_possession: 42,
+          shots_total: 7,
+          shots_on_target: 2,
+          shots_off_target: 3,
+          shots_blocked: 2,
+          shots_saved: 3,
+          corner_kicks: 3,
+          free_kicks: 10,
+          goal_kicks: 7,
+          throw_ins: 11,
+          offsides: 2,
+          fouls: 11,
+          yellow_cards: 2,
+          red_cards: 0,
+        },
+        manager: "Sasha Quill",
+        players: [
+          soccerPlayer(10, "Remy Stone", "forward", true, { goals_scored: 1, shots_on_target: 2 }),
+          soccerPlayer(11, "Juno Hale", "midfielder", true, { yellow_cards: 1 }),
+          soccerPlayer(12, "Bo Lind", "goalkeeper", true, { shots_saved: 3 }),
+        ],
+      },
+    },
+    venue: { name: "Millbrook Park", city: null },
+  };
+  const soccerFinalBase = {
+    ...game(42, "COMPLETED", 0, side("COR", "Corley", 1), side("ASH", "Ashford", 1)),
+    league: "epl",
+  } as const;
+  const soccerFinal: EngineGame = {
+    ...soccerFinalBase,
+    period: 2,
+    soccerClock: null,
+    soccer: {
+      home: {
+        stats: { ball_possession: 51, shots_total: 9, corner_kicks: 4, fouls: 10 },
+        manager: null,
+        players: [
+          soccerPlayer(20, "Ada Rowe", null, true, { goals_scored: 1 }),
+          soccerPlayer(21, "Nils Cobb", null, false, { substituted_in: 1, assists: 1 }),
+        ],
+      },
+      away: {
+        stats: { ball_possession: 49, shots_total: 8, corner_kicks: 2, fouls: 12 },
+        manager: null,
+        players: [soccerPlayer(30, "Pia Moss", null, true, { goals_scored: 1 })],
+      },
+    },
+    venue: { name: "Ashford Lane", city: null },
+  };
+  const soccerNext: EngineGame = {
+    ...game(43, "SCHEDULED", 0, side("DAL", "Dalton", null), side("BRK", "Brookfield", null)),
+    league: "epl",
+  };
+  const epl: Fixture = {
+    meta: meta("epl", "A live EPL match, one at full time, and one not started", [
+      `/epl/game/${soccer.gameId}?tab=stats`,
+      `/epl/game/${soccerFinal.gameId}?tab=stats`,
+    ]),
+    batches: [
+      batch("SoccerGame", soccer.gameId, [], { top: null, bottom: null, games: [soccer] }),
+      batch("SoccerGame", soccerFinal.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [soccerFinal],
+      }),
+      batch("SoccerMatchweeks", null, [], {
+        top: null,
+        bottom: null,
+        games: [soccerBase, soccerFinalBase, soccerNext].map((g) => ({ ...g, matchweek: 10 })),
+      }),
+      // X's live window, polled while a match is on: the clock and score have moved on.
+      batch("SoccerSchedule", null, [], {
+        top: null,
+        bottom: null,
+        games: [
+          {
+            ...soccerBase,
+            away: { ...soccerBase.away, points: 1 },
+            home: { ...soccerBase.home, points: 3 },
+            period: 2,
+            soccerClock: { minute: 90, stoppage: 2 },
+          },
+        ],
+      }),
+      batch("SoccerGameOdds", soccer.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [
+          {
+            ...soccerBase,
+            status: null,
+            startsAt: null,
+            halftime: null,
+            away: { ...soccerBase.away, abbreviation: null, name: null, points: null },
+            home: { ...soccerBase.home, abbreviation: null, name: null, points: null },
+            odds: {
+              home: { spread: null, total: null, moneyLine: { title: null, subTitle: "-450" } },
+              away: { spread: null, total: null, moneyLine: { title: null, subTitle: "+1100" } },
+              draw: { spread: null, total: null, moneyLine: { title: null, subTitle: "+550" } },
+              url: null,
+            },
+          },
+        ],
+      }),
+      batch(
+        "SportsGameTopTimeline",
+        soccer.gameId,
+        [
+          {
+            ...fans[0]!,
+            postId: "700000000941",
+            text: "Millbrook break again and Vale finishes it.",
+          },
+        ],
+        { users: PEOPLE },
+      ),
+    ],
+  };
   const sports: Fixture = {
     meta: meta("sports", "A team's schedule, live NBA game stats, and a pregame matchup", [
       `/u/${team.handle}`,
@@ -2466,6 +2652,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
     sports,
     nhl,
     mlb,
+    epl,
     spaces,
   };
 }

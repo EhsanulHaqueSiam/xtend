@@ -1201,6 +1201,71 @@ test("MLB keeps its innings and box scores through a live poll, and Stats, Odds 
   expect(await situation.count()).toBe(0);
 });
 
+test("EPL draws home first, keeps its stats through X's live window, and Stats, Odds and teams read nothing new", async () => {
+  const id = "900000500041";
+  await go(`/epl/game/${id}`);
+  await expect.poll(enginePath).toBe(`/i/epl/game/${id}`);
+  await e.app.getByText("Millbrook break again and Vale finishes it.", { exact: true }).waitFor();
+  await e.app.getByRole("tab", { name: "Odds", exact: true }).waitFor();
+  // X's live window poll moved the clock and score after the match's own call.
+  const header = e.app.locator('main [data-x="game"]');
+  await header.getByText("90’+2’", { exact: true }).waitFor();
+  expect(await header.locator('[data-x="points"]').allTextContents()).toEqual(["3", "1"]);
+  const strip = e.app.getByRole("navigation", { name: "Today's games" }).getByRole("link");
+  expect((await strip.allTextContents()).slice(0, 2)).toEqual([
+    "MIL 90’+2’ FEN",
+    "ASH Final 1-1 COR",
+  ]);
+  const reads = e.mock.reads.length;
+  const earlier = presses().length;
+
+  await e.app.getByRole("tab", { name: "Stats", exact: true }).click();
+  const team = e.app.locator('main [data-x="team-stats"]');
+  expect(await team.locator("li").first().textContent()).toBe("58%Possession42%");
+  await e.app.locator('main [data-x="set-pieces"]').getByText("Corners").waitFor();
+  await shot(e.app, "epl-stats");
+  const box = e.app.locator('main [data-x="box-score"]');
+  await box.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  expect(
+    await box
+      .getByRole("rowgroup", { name: "Forwards" })
+      .getByRole("row", { name: /Ines Vale/ })
+      .getByRole("cell")
+      .allTextContents(),
+  ).toEqual(["2", "0", "4", "3", "0", "0"]);
+  const midfield = box.getByRole("rowgroup", { name: "Midfielders" });
+  await midfield.getByRole("row", { name: /Dami Okafor/ }).waitFor();
+  expect(await box.getByText("Lio Grant").count()).toBe(0);
+  await shot(e.app, "epl-box-score");
+  await box.getByRole("button", { name: "FEN", exact: true }).click();
+  await box
+    .getByRole("rowgroup", { name: "Forwards" })
+    .getByRole("row", { name: /Remy Stone/ })
+    .waitFor();
+  await e.app.locator('main [data-x="coaching-staff"]').getByText("Robin Hart").waitFor();
+  await e.app.getByRole("tab", { name: "Odds", exact: true }).click();
+  const odds = e.app.locator('main [data-x="game-odds"] tbody th');
+  expect(await odds.allTextContents()).toEqual(["Millbrook", "Fenwick", "Draw"]);
+  await e.app.getByText("+550", { exact: true }).waitFor();
+  await shot(e.app, "epl-odds");
+  expect(e.mock.reads.slice(reads)).toEqual([]);
+  expect(presses().slice(earlier)).toEqual([]);
+
+  // Full time, with a lineup that names no positions: X's Starting XI and Substitutes.
+  await strip.filter({ hasText: "ASH Final 1-1 COR" }).click();
+  await expect.poll(enginePath).toBe("/i/epl/game/900000500042");
+  await e.app.getByRole("tab", { name: "Stats", exact: true }).click();
+  await box
+    .getByRole("rowgroup", { name: "Starting XI" })
+    .getByRole("row", { name: /Ada Rowe/ })
+    .waitFor();
+  await box
+    .getByRole("rowgroup", { name: "Substitutes" })
+    .getByRole("row", { name: /Nils Cobb/ })
+    .waitFor();
+  expect(await e.app.getByRole("tab", { name: "Odds", exact: true }).count()).toBe(0);
+});
+
 test("Library's Radar is X's: its intro without Premium, then X's queries, a query's days and posts, and a new query and a delete through X's own form and dialog", async () => {
   const radar = e.mock.state.radar;
   const earlier = presses().length;

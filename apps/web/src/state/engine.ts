@@ -1518,6 +1518,9 @@ function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
       ...(newer.mlbBoxScore === undefined ? {} : { mlbBoxScore: newer.mlbBoxScore }),
       ...(newer.mlbSituation === undefined ? {} : { mlbSituation: newer.mlbSituation }),
       ...(newer.mlbDecisions === undefined ? {} : { mlbDecisions: newer.mlbDecisions }),
+      ...(newer.soccer === undefined ? {} : { soccer: newer.soccer }),
+      ...(newer.soccerClock === undefined ? {} : { soccerClock: newer.soccerClock }),
+      ...(newer.matchweek === undefined ? {} : { matchweek: newer.matchweek }),
       venue: newer.venue ?? older.venue,
       broadcasts: newer.broadcasts ?? older.broadcasts,
       watchUrl: newer.watchUrl ?? older.watchUrl,
@@ -1525,6 +1528,19 @@ function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
     });
   }
   const ids = fresh.map((g) => gameKey(g.gameId, g.league));
+  // X's soccer strip is the match's matchweek, not its day.
+  const days =
+    batch.op === "SoccerMatchweeks"
+      ? fresh.map((g) => {
+          const week = fresh.filter((other) => other.matchweek === g.matchweek);
+          return [
+            gameKey(g.gameId, g.league),
+            week.map((w) => gameKey(w.gameId, w.league)),
+          ] as const;
+        })
+      : batch.op === "NBASchedule" || batch.op === "NHLSchedule" || batch.op === "MLBSchedule"
+        ? ids.map((id) => [id, ids] as const)
+        : [];
   return {
     ...state,
     games,
@@ -1532,10 +1548,7 @@ function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
       batch.op === "UserSportsProfile" && batch.key !== null
         ? new Map(state.schedules).set(batch.key, ids)
         : state.schedules,
-    gameDays:
-      batch.op === "NBASchedule" || batch.op === "NHLSchedule" || batch.op === "MLBSchedule"
-        ? new Map([...state.gameDays, ...ids.map((id) => [id, ids] as const)])
-        : state.gameDays,
+    gameDays: days.length === 0 ? state.gameDays : new Map([...state.gameDays, ...days]),
     nbaDay: batch.op === "NBASchedule" ? ids : state.nbaDay,
   };
 }

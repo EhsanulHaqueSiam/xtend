@@ -1459,6 +1459,45 @@ it("keeps what each response said of a game, a team's schedule, each game's day,
     at(state.lists, gameSurface("41", "Top")),
     at(state.lists, gameSurface("41", "Latest")),
   ]).toEqual([["7"], ["8"]]);
+
+  // An EPL strip is the match's matchweek. X's matchweeks name no stats or clock, so the match's
+  // own call keeps them until its live record names no minute.
+  const side = { stats: { shots_total: 9 }, players: [], manager: null };
+  const epl = (id: string, extra: Partial<EngineGame>) =>
+    game(id, {
+      ...nothing,
+      league: "epl",
+      away: team(null, null),
+      home: team(null, null),
+      ...extra,
+    });
+  const live = { status: "IN_PROGRESS", soccerClock: { minute: 68, stoppage: null } };
+  state = [
+    batch("SoccerGame", [], {
+      key: "51",
+      games: [epl("51", { ...live, soccer: { away: side, home: side } })],
+    }),
+    batch("SoccerMatchweeks", [], {
+      games: [
+        epl("50", { matchweek: 9 }),
+        epl("51", { matchweek: 10, status: "IN_PROGRESS" }),
+        epl("52", { matchweek: 10 }),
+      ],
+    }),
+  ].reduce(mergeBatch, state);
+  expect([state.gameDays.get("epl:51"), state.gameDays.get("epl:50")]).toEqual([
+    ["epl:51", "epl:52"],
+    ["epl:50"],
+  ]);
+  expect(state.games.get("epl:51")).toMatchObject({ ...live, soccer: { home: side } });
+  state = mergeBatch(
+    state,
+    batch("SoccerGame", [], {
+      key: "51",
+      games: [epl("51", { status: "COMPLETED", soccerClock: null })],
+    }),
+  );
+  expect(state.games.get("epl:51")).toMatchObject({ status: "COMPLETED", soccerClock: null });
 });
 
 it("keeps a game's newest state whichever of X's answers about it lands last", () => {
