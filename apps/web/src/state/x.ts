@@ -579,7 +579,7 @@ export const xPickInspiration = (
 };
 
 let analyticsPresses: Promise<unknown> = Promise.resolve();
-let analyticsLatest: object | null = null;
+const analyticsLatest = new Map<"range" | "metric", object>();
 
 /**
  * The heading each of X's analytics pages draws, or the words that stand for it. X's URL changes
@@ -612,27 +612,47 @@ export const xRunHeld = (code: string, signal: AbortSignal) =>
   });
 
 /**
- * Presses X's range button `label` (7D, 4W, 3M) on X's analytics page `path` once `loaded` settles
- * and X has drawn that page, while the screen has not let it go (`signal`). Another of X's pages
- * under the same URL gets no press. Presses run one at a time; a later pick drops one waiting.
+ * Runs `press(run)`, a script for X's analytics page `path`, once `loaded` settles, while the
+ * screen has not let it go (`signal`). Presses run one at a time; a later pick in the same `group`
+ * drops one still waiting its turn.
+ */
+const pressAnalytics = (
+  path: string,
+  group: "range" | "metric",
+  press: (run: number, drawn: string) => string,
+  loaded: Promise<unknown>,
+  signal: AbortSignal,
+) => {
+  const mine = {};
+  analyticsLatest.set(group, mine);
+  const pressing = analyticsPresses.then(async () => {
+    await loaded;
+    const heading = ANALYTICS_HEADINGS[path];
+    if (signal.aborted || analyticsLatest.get(group) !== mine || heading === undefined)
+      return false;
+    const run = await nextRun();
+    return (await xRunHeld(press(run, analyticsDrawn(path, heading)), signal)) === true;
+  });
+  analyticsPresses = pressing.catch(() => false);
+  return pressing;
+};
+
+/**
+ * Presses X's range button `label` (7D, 4W, 3M) on X's analytics page `path` once X has drawn that
+ * page. Another of X's pages under the same URL gets no press.
  */
 export const xPickAnalyticsRange = (
   path: string,
   label: string,
   loaded: Promise<unknown>,
   signal: AbortSignal,
-) => {
-  const mine = {};
-  analyticsLatest = mine;
-  const press = analyticsPresses.then(async () => {
-    await loaded;
-    const heading = ANALYTICS_HEADINGS[path];
-    if (signal.aborted || analyticsLatest !== mine || heading === undefined) return false;
-    const run = await nextRun();
-    const pressed = await xRunHeld(
-      `(async () => {
+) =>
+  pressAnalytics(
+    path,
+    "range",
+    (run, drawn) => `(async () => {
     for (let i = 0; i < 40 && ${stillMine(run)}; i++) {
-      const button = ${analyticsDrawn(path, heading)}
+      const button = ${drawn}
         ? [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)})
         : undefined;
       if (button !== undefined) {
@@ -643,13 +663,57 @@ export const xPickAnalyticsRange = (
     }
     return false;
   })()`,
-      signal,
-    );
-    return pressed === true;
-  });
-  analyticsPresses = press.catch(() => false);
-  return press;
-};
+    loaded,
+    signal,
+  );
+
+/**
+ * Picks `label` in X's metric dropdown on X's analytics page `path` (Audience's, which asks its
+ * Active times for that metric): the combobox showing one of `labels`, opened, then its option.
+ * Nothing is pressed when X already shows `label`. X's dropdown (Base UI's Select) answers a
+ * pointer's whole press.
+ */
+export const xPickAnalyticsMetric = (
+  path: string,
+  label: string,
+  labels: ReadonlyArray<string>,
+  loaded: Promise<unknown>,
+  signal: AbortSignal,
+) =>
+  pressAnalytics(
+    path,
+    "metric",
+    (run, drawn) => `(async () => {
+    const press = (el) => {
+      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"])
+        el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, isPrimary: true, pointerType: "mouse", button: 0 }));
+      el.click();
+    };
+    const wait = () => new Promise((r) => setTimeout(r, 150));
+    for (let i = 0; i < 40 && ${stillMine(run)}; i++) {
+      const select = ${drawn}
+        ? [...document.querySelectorAll('[role="combobox"]')].find((b) => ${JSON.stringify(labels)}.includes(b.textContent.trim()))
+        : undefined;
+      if (select !== undefined) {
+        if (select.textContent.trim() === ${JSON.stringify(label)}) return true;
+        press(select);
+        for (let j = 0; j < 20 && ${stillMine(run)}; j++) {
+          await wait();
+          const option = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent.trim() === ${JSON.stringify(label)});
+          if (option !== undefined) {
+            press(option);
+            return true;
+          }
+        }
+        return false;
+      }
+      await wait();
+    }
+    return false;
+  })()`,
+    loaded,
+    signal,
+  );
 
 /**
  * The range X's analytics page `path` shows: the label of its range button in X's primary style

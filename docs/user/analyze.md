@@ -68,10 +68,11 @@ paywall, and **Upgrade** opens X's own Premium page.
   have more, **Open on X for all** shows the rest on X's own page. A broadcast opens X's numbers
   for it and, once it is over, its viewers by the minute.
 - **X audience**: who engaged by gender, age, country, device and whether they follow you, for one
-  engagement at a time, and **Active times**: the hours of the week your audience engaged over
-  the last 28 days. Active times counts the engagement X's page asked about, Likes unless you
-  changed it on x.com, and says so when it differs from the one picked here.
-- **X Spaces**: the Spaces you hosted with their state, length, listeners, replays and speakers.
+  engagement at a time, and **Active times**: the hours of the week your audience engaged with it
+  over the last 28 days. Country lists your top five countries and then Other. Picking an
+  engagement here picks it on X's page too.
+- **X Spaces**: the Spaces you hosted with their state, length, listeners, replays and speakers,
+  more of them as you scroll down.
   A Space opens X's numbers for it (total participants, peak listeners at once, replays), its
   listeners over time and its speakers; a recorded one opens its recording.
 

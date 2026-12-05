@@ -1107,6 +1107,55 @@ it("keeps X's account analytics per range and X's claim; answers never pick the 
   expect(state.accountAnalytics.access).toBe(false);
 });
 
+it("keeps X's Active times per metric X's page asked them for, whatever the range", () => {
+  const audience = (days: number, metric: string, count: number) => ({
+    ...batch("audienceOverviewDataQuery", []),
+    key: `audience:${days}`,
+    accountAnalytics: {
+      kind: "audience" as const,
+      days,
+      rows: [],
+      activeMetric: metric,
+      active: [{ at: "2026-11-02T09:00:00.000Z", count }],
+    },
+  });
+  let state = mergeBatch(emptyEngine, audience(7, "Likes", 3));
+  state = mergeBatch(state, audience(7, "Impressions", 40));
+  state = mergeBatch(state, audience(28, "Likes", 5));
+  expect([...state.accountAnalytics.heatmaps].map(([m, h]) => [m, h[0]!.count])).toEqual([
+    ["Likes", 5],
+    ["Impressions", 40],
+  ]);
+});
+
+it("lists X's Spaces page by page as X's list scrolls; X's first page starts the list over", () => {
+  const row = (spaceId: string) => ({
+    spaceId,
+    title: spaceId,
+    state: "Ended",
+    startedAt: null,
+    endedAt: null,
+    scheduledStart: null,
+    listening: null,
+    replays: null,
+    recorded: false,
+    speakers: 0,
+  });
+  const page = (first: boolean, more: boolean, ...ids: ReadonlyArray<string>) => ({
+    ...batch("spacesOverviewProviderQuery", []),
+    spaceAnalytics: { kind: "list" as const, first, more, spaces: ids.map(row) },
+  });
+  let state = mergeBatch(emptyEngine, page(true, true, "a1111111", "b2222222"));
+  // X's next page may repeat a Space its first listed: X lists it once.
+  state = mergeBatch(state, page(false, false, "b2222222", "c3333333"));
+  expect([state.spaceList?.map((s) => s.spaceId), state.spaceMore]).toEqual([
+    ["a1111111", "b2222222", "c3333333"],
+    false,
+  ]);
+  state = mergeBatch(state, page(true, true, "d4444444"));
+  expect([state.spaceList?.map((s) => s.spaceId), state.spaceMore]).toEqual([["d4444444"], true]);
+});
+
 it("replays the range a dev fixture says X's page shows; X's own answer says none", () => {
   const replayed = synth().accountAnalytics!.batches.reduce(mergeBatch, emptyEngine);
   expect([

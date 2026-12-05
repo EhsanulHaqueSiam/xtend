@@ -240,6 +240,40 @@ test("X's Space analytics show X's paywall to an account without Premium", async
   }
 });
 
+test("X's Space analytics read X's next page of Spaces only as the reader scrolls toward the end", async () => {
+  const nextPages = () =>
+    e.mock.reads.filter(
+      (r) => r.op === "spacesOverviewProviderQuery" && typeof r.variables.cursor === "string",
+    ).length;
+  const before = nextPages();
+  await go("/analyze?tab=x-spaces");
+  await expect.poll(enginePath).toBe("/i/account_analytics/spaces");
+  const rows = e.app.locator('main [data-x="space-row"]');
+  await rows.getByText("Earlier Space 3", { exact: true }).waitFor();
+  expect(nextPages()).toBe(before);
+  // The reader heads for the end: X's own list box is scrolled, X asks for its next page, and the
+  // box goes back where it was.
+  await e.app.evaluate(() => {
+    const s = document.querySelector("main [data-virtuoso-scroller]");
+    if (s !== null) s.scrollTop = s.scrollHeight;
+  });
+  await expect.poll(nextPages).toBe(before + 1);
+  await e.app.evaluate(() => {
+    const s = document.querySelector("main [data-virtuoso-scroller]");
+    if (s !== null) s.scrollTop = s.scrollHeight;
+  });
+  await rows.getByText("Earlier Space 31", { exact: true }).waitFor();
+  // X's last page has no more: X's box is back at its top, and X was asked once.
+  await expect
+    .poll(() => e.engine<number>(`document.querySelector("[data-list]").parentElement.scrollTop`))
+    .toBe(0);
+  expect(nextPages()).toBe(before + 1);
+  await e.app.evaluate(() => {
+    const s = document.querySelector("main [data-virtuoso-scroller]");
+    if (s !== null) s.scrollTop = 0;
+  });
+});
+
 test("A recording plays through X's own player and reads as X's captions; X's Space analytics list it with X's numbers", async () => {
   const recorded = e.mock.state.spaces.space(RECORDED_SPACE)!;
   const before = presses().length;
