@@ -7,6 +7,7 @@ import type {
   EngineNotification,
   EnginePost,
   EngineProfileSave,
+  EngineSoccerClock,
   EngineUser,
   EngineXArticle,
 } from "@xtend/contracts";
@@ -1539,6 +1540,24 @@ it("keeps a game's newest state whichever of X's answers about it lands last", (
     order.reduce(mergeBatch, emptyEngine).games.get(gameKey("41", "nhl"));
   expect(nhl([newer, older])).toEqual(nhl([older, newer]));
   expect(nhl([newer, older])).toMatchObject({ clock: "01:05", away: { points: 3 } });
+
+  // A soccer clock counts up.
+  const minute = (soccerClock: EngineSoccerClock, points: number) =>
+    batch("SoccerGame", [], {
+      key: "51",
+      games: [
+        { ...at("00:00", points, "GOAL"), gameId: "51", league: "epl", clock: null, soccerClock },
+      ],
+    });
+  const epl = (order: ReadonlyArray<EngineBatch>) =>
+    order.reduce(mergeBatch, emptyEngine).games.get(gameKey("51", "epl"));
+  const late = minute({ minute: 45, stoppage: 2 }, 1);
+  expect(epl([late, minute({ minute: 45, stoppage: null }, 0)])).toEqual(epl([late]));
+  // An answer without the minute cannot be placed against one with it.
+  const unclocked = minute({ minute: 0, stoppage: null }, 2).games!.map(
+    ({ soccerClock: _, ...g }) => ({ ...g, period: 2 }),
+  );
+  expect(epl([late, batch("SoccerMatchweeks", [], { games: unclocked })])?.away.points).toBe(2);
 });
 
 it("matches NBA pregame data to the teams and date even when the season fallback arrives first", () => {

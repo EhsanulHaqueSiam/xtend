@@ -1429,12 +1429,19 @@ const countdown = (clock: string | null) => {
 
 /**
  * Where a game stands as one answer tells it, most significant first: its period, then the
- * half-inning and outs, or the clock. Null where the answer says nothing.
+ * half-inning and outs, or the clock. Null where the answer says nothing. A soccer minute runs on
+ * across halves, so it needs no period. Only answers measured the same way compare.
  */
-function gameProgress(g: EngineGame): ReadonlyArray<number | null> {
+function gameProgress(g: EngineGame) {
   const mlb = g.mlbSituation;
-  if (mlb !== undefined) return [g.period, mlb.half === "TOP" ? 0 : 1, mlb.halfOver ? 3 : mlb.outs];
-  return [g.period, countdown(g.clock)];
+  if (mlb !== undefined)
+    return {
+      by: "inning",
+      at: [g.period, mlb.half === "TOP" ? 0 : 1, mlb.halfOver ? 3 : mlb.outs],
+    } as const;
+  if (g.soccerClock != null)
+    return { by: "minute", at: [g.soccerClock.minute, g.soccerClock.stoppage ?? 0] } as const;
+  return { by: "clock", at: [g.period, countdown(g.clock)] } as const;
 }
 
 /**
@@ -1447,9 +1454,9 @@ function isBehind(fresh: EngineGame, known: EngineGame) {
   if (freshRank !== undefined && knownRank !== undefined && freshRank !== knownRank)
     return freshRank < knownRank;
   const [a, b] = [gameProgress(fresh), gameProgress(known)];
-  if (a.length !== b.length) return false;
-  for (const [i, x] of a.entries()) {
-    const y = b[i];
+  if (a.by !== b.by) return false;
+  for (const [i, x] of a.at.entries()) {
+    const y = b.at[i];
     if (x == null || y == null) return false;
     if (x !== y) return x < y;
   }
