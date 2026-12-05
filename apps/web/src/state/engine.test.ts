@@ -27,6 +27,7 @@ import {
   communitySurface,
   endAnalyticsPick,
   emptyEngine,
+  gameKey,
   gameSurface,
   type EngineState,
   gifSurface,
@@ -1458,6 +1459,47 @@ it("keeps what each response said of a game, a team's schedule, each game's day,
     at(state.lists, gameSurface("41", "Top")),
     at(state.lists, gameSurface("41", "Latest")),
   ]).toEqual([["7"], ["8"]]);
+});
+
+it("keeps a game's newest state whichever of X's answers about it lands last", () => {
+  const batches = synth().mlb!.batches;
+  const [schedule, hydrate, live] = ["MLBSchedule", "MLBGameHydrate", "MLBLiveGame"].map((op) =>
+    batches.find((b) => b.op === op)!,
+  );
+  const mlb = (order: ReadonlyArray<EngineBatch>) =>
+    order.reduce(mergeBatch, emptyEngine).games.get(gameKey("900000500031", "mlb"));
+  const inOrder = mlb([schedule!, hydrate!, live!]);
+  expect(inOrder?.mlbSituation).toMatchObject({ half: "BOTTOM", bases: ["first", "third"] });
+  // X's page asks for both at once; the starting data can answer after the live update.
+  expect(mlb([schedule!, live!, hydrate!])).toEqual(inOrder);
+
+  // The same race with a game clock: a late answer from earlier in the quarter keeps nothing.
+  const team = { abbreviation: "TOR", name: null, points: 80, timeouts: 3, bonus: null };
+  const at = (clock: string, points: number, kind: string): EngineGame => ({
+    gameId: "41",
+    league: "nhl",
+    status: "IN_PROGRESS",
+    startsAt: null,
+    away: { ...team, points },
+    home: team,
+    period: 3,
+    periodType: "PERIOD",
+    clock,
+    halftime: null,
+    lastPlay: { kind, description: kind },
+    lineScore: null,
+    boxScore: null,
+    venue: null,
+    broadcasts: null,
+    watchUrl: null,
+    odds: null,
+  });
+  const older = batch("NHLGameHydrate", [], { key: "41", games: [at("04:20", 2, "SHOT")] });
+  const newer = batch("NHLLiveGame", [], { key: "41", games: [at("01:05", 3, "GOAL")] });
+  const nhl = (order: ReadonlyArray<EngineBatch>) =>
+    order.reduce(mergeBatch, emptyEngine).games.get(gameKey("41", "nhl"));
+  expect(nhl([newer, older])).toEqual(nhl([older, newer]));
+  expect(nhl([newer, older])).toMatchObject({ clock: "01:05", away: { points: 3 } });
 });
 
 it("matches NBA pregame data to the teams and date even when the season fallback arrives first", () => {
