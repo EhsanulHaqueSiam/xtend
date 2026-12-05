@@ -2231,7 +2231,12 @@ const benchmarks = [
       if (!drawn) return false;
       // Reaching the list's end asks X's page for For you's next page, which goes under the list.
       const before = await store(`at($.lists, ${s})`);
+      // A reader's downward scroll asks; an ask made before X's page settled fetches nothing, and
+      // only the next scroll down asks again, so each try comes back up a little first.
       const grew = await until(async () => {
+        await app(
+          `(() => { const s = document.querySelector("main [data-virtuoso-scroller]"); if (s) s.scrollTop = s.scrollHeight - s.clientHeight - 600; return true; })()`,
+        );
         await app(
           `(() => { const s = document.querySelector("main [data-virtuoso-scroller]"); if (s) s.scrollTop = s.scrollHeight; return true; })()`,
         );
