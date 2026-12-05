@@ -52,6 +52,7 @@ const UNBUDGETED: Readonly<Record<string, string>> = {
       "leads.agentsList",
       "leads.listsList",
       "library.collectionsList",
+      "search.savedList",
       "scores.watchList",
       "scores.watchAdd",
       "scores.watchRemove",

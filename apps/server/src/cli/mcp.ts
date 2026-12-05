@@ -7,6 +7,7 @@ import {
   Library_METHODS,
   Plan_METHODS,
   Scores_METHODS,
+  Search_METHODS,
   WS_METHODS,
 } from "@xtend/contracts";
 import * as Schema from "effect/Schema";
@@ -52,6 +53,21 @@ export const MCP_TOOLS = [
     description: "This month's and today's spend against the budget.",
     inputSchema: { type: "object", properties: {} },
   },
+  {
+    name: "list_saved_searches",
+    description: "List the current account's saved searches in Xtend.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "save_search",
+    description: "Save a query locally for the current account. Free.",
+    inputSchema: { type: "object", properties: { query: text }, required: ["query"] },
+  },
+  {
+    name: "unsave_search",
+    description: "Remove a saved query from the current account. Free.",
+    inputSchema: { type: "object", properties: { query: text }, required: ["query"] },
+  },
 ] as const;
 
 export type Call = (method: string, payload: unknown) => Promise<unknown>;
@@ -94,6 +110,12 @@ const runTool = (name: string, args: Record<string, unknown>, call: Call): Promi
       return call(Library_METHODS.search, { query: args["query"], mode: args["mode"] ?? "top" });
     case "spend_summary":
       return call(WS_METHODS.spendSummary, {});
+    case "list_saved_searches":
+      return call(Search_METHODS.list, {});
+    case "save_search":
+      return call(Search_METHODS.save, { query: args["query"] });
+    case "unsave_search":
+      return call(Search_METHODS.unsave, { query: args["query"] });
     default:
       return Promise.reject(new Error(`unknown tool ${name}`));
   }

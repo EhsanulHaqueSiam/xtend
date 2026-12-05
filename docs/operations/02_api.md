@@ -50,6 +50,9 @@ xtend post "<text>"        create a draft from the text and post it now (paid)
 xtend queue                drafts waiting in the queue
 xtend report <handle>      score report as JSON
 xtend spend                this month's spend against the budget
+xtend saved-searches list  the current account's saved searches as JSON
+xtend saved-searches save "<query>"
+xtend saved-searches unsave "<query>"
 xtend agents run <name>    run a signal agent by name
 xtend mcp                  serve MCP over stdio
 xtend service install      launchd agent that keeps the service running with the app closed
@@ -79,13 +82,16 @@ server:
 }
 ```
 
-| tool             | arguments                          | rpc                                     |
-| ---------------- | ---------------------------------- | --------------------------------------- |
-| `draft_post`     | `text`                             | `compose.draftCreate`                   |
-| `queue_post`     | `text`                             | `compose.draftCreate` then `plan.queue` |
-| `report_handle`  | `handle`                           | `scores.report`                         |
-| `search_library` | `query`, `mode?` (`top`, `latest`) | `library.search` (paid unless cached)   |
-| `spend_summary`  |                                    | `spend.summary`                         |
+| tool                  | arguments                          | rpc                                     |
+| --------------------- | ---------------------------------- | --------------------------------------- |
+| `draft_post`          | `text`                             | `compose.draftCreate`                   |
+| `queue_post`          | `text`                             | `compose.draftCreate` then `plan.queue` |
+| `report_handle`       | `handle`                           | `scores.report`                         |
+| `search_library`      | `query`, `mode?` (`top`, `latest`) | `library.search` (paid unless cached)   |
+| `spend_summary`       |                                    | `spend.summary`                         |
+| `list_saved_searches` |                                    | `search.savedList`                      |
+| `save_search`         | `query`                            | `search.save`                           |
+| `unsave_search`       | `query`                            | `search.unsave`                         |
 
 Tool results are the rpc's JSON as text content; an rpc error comes back as `isError: true`
 with the message, never as a protocol error. A line that is not JSON or a request without a

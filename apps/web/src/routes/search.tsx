@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AdvancedSearch } from "../components/xnative/AdvancedSearch";
 import { ListRow } from "../components/xnative/ListRow";
 import { MediaGrid } from "../components/xnative/MediaGrid";
+import { SaveSearch } from "../components/xnative/SaveSearch";
 import { SearchSuggest } from "../components/xnative/SearchSuggest";
 import { Timeline } from "../components/xnative/Timeline";
 import { XColumn, XSearchBar, XTabs } from "../components/xnative/XColumn";
@@ -66,9 +67,10 @@ function SearchScreen() {
   useEffect(open, [open]);
   // Each query and tab has its own key, so a search X still holds shows at once.
   const surface = searchSurface(PRODUCT[f], q);
+  const savedQuery = q.trim();
   const header = (
     <>
-      <SearchSuggest query={draft}>
+      <SearchSuggest query={draft} onQueryPick={setDraft}>
         <XSearchBar
           label="Search X"
           value={draft}
@@ -76,6 +78,7 @@ function SearchScreen() {
           onSubmit={() => void navigate({ to: "/search", search: { q: draft.trim(), f } })}
           onBack={() => router.history.back()}
         >
+          {savedQuery === "" ? null : <SaveSearch query={savedQuery} />}
           <button
             type="button"
             aria-label="Advanced search"
