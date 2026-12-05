@@ -1,25 +1,29 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import type { EngineRadarCount, EngineRadarQuery } from "@xtend/contracts";
-import { ChevronLeft, Plus, Trash2 } from "lucide-react";
+import type { EngineRadarConfig, EngineRadarCount, EngineRadarQuery } from "@xtend/contracts";
+import { Bell, BellOff, ChevronLeft, Pencil, Plus, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { isElectron } from "../../env";
-import { at, engineAtom, postOn, radarSurface, toXPost } from "../../state/engine";
+import { at, engineAtom, postOn, radarSince, radarSurface, toXPost } from "../../state/engine";
 import {
   RADAR_URL,
   xGo,
   xNavigate,
   xOverAtom,
   xOverEnded,
+  xRadarAlerts,
   xRadarCreate,
   xRadarDelete,
+  xRadarPress,
+  xRadarRename,
   xRadarUpsell,
 } from "../../state/x";
 import { LineChart } from "../analyze/ui";
-import { PageHeader } from "../PageHeader";
+import { HeaderTabs, PageHeader } from "../PageHeader";
 import { Button } from "../ui/button";
 import { inputClass } from "../ui/field";
 import { PageBody, Stat } from "../ui/layout";
+import { Popover } from "../ui/popover";
 import { DetailSplit } from "../ui/split";
 import { OpenOnX } from "../ui/x-link";
 import { XEmpty } from "../xnative/XRows";
@@ -31,9 +35,31 @@ import { RemixButton, SaveButton, useSavedIds } from "./SaveButton";
 const UNTITLED = "Untitled query";
 const day = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-/** X's Posts count: the days it has counted. */
-const total = (days: ReadonlyArray<EngineRadarCount>) =>
-  days.reduce((n, d) => n + (d.count ?? 0), 0);
+const hour = (iso: string) =>
+  new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", timeZone: "UTC" });
+/** X's Posts count: the days it has counted from `since` (a range's first day) on. */
+const total = (days: ReadonlyArray<EngineRadarCount>, since: string) =>
+  days.reduce((n, d) => (d.at >= since ? n + (d.count ?? 0) : n), 0);
+
+/** X's list and a query's page start on 7 days. */
+const FIRST_DAYS = 7;
+/**
+ * X's ranges for the account, as its page offers them: 1D (which X counts by the hour), 7D and
+ * 30D up to X's limit, or, when that leaves one, that many days as a plain label.
+ */
+const rangesFor = (config: EngineRadarConfig) => {
+  const all = [
+    { id: "1", label: "1D" },
+    { id: "7", label: "7D" },
+    { id: "30", label: "30D" },
+  ].filter((r) => Number(r.id) <= config.days && (r.id !== "1" || config.hourly));
+  const days = Math.min(FIRST_DAYS, config.days);
+  return all.length > 1 ? all : [{ id: String(days), label: `${days} Days` }];
+};
+const TABS = [
+  { id: "Top", label: "Top" },
+  { id: "Latest", label: "Latest" },
+] as const;
 
 /** X's own intro for an account without Premium, in X's words. */
 const HIGHLIGHTS = [
@@ -120,8 +146,10 @@ export function RadarTab() {
   if (query !== undefined)
     return (
       <RadarQueryView
+        key={query.id}
         query={query}
-        counts={radar.counts.get(query.id) ?? []}
+        config={radar.config}
+        editable={!single}
         back={single ? null : () => setOpen(null)}
         // X's page for a one-query plan has no list and no Delete; X's own controls are there.
         actions={single ? <OpenOnX href={RADAR_URL} /> : newQuery}
@@ -162,7 +190,7 @@ export function RadarTab() {
                     <span className="flex shrink-0 flex-col items-end">
                       <span className="text-xs text-muted-foreground">Posts</span>
                       <span className="font-mono text-[15px] tabular-nums">
-                        {total(counts).toLocaleString("en")}
+                        {total(counts, radarSince(FIRST_DAYS)).toLocaleString("en")}
                       </span>
                     </span>
                   )}
@@ -210,30 +238,64 @@ function Spark({ days }: { readonly days: ReadonlyArray<EngineRadarCount> }) {
   );
 }
 
-/** One query as its page on X has it: X's Posts count, its days, and its Top posts. */
+/**
+ * One query as its page on X has it: X's Posts count, its days or hours, and its Top or Latest
+ * posts for the range picked, each pick pressing X's own button there. Renaming and X's Radar
+ * Alerts go through X's own title field and toggle.
+ */
 function RadarQueryView({
   query,
-  counts,
+  config,
+  editable,
   back,
   actions,
 }: {
   readonly query: EngineRadarQuery;
-  readonly counts: ReadonlyArray<EngineRadarCount>;
+  readonly config: EngineRadarConfig | null;
+  /** X's page renames only on a plan with more than one query. */
+  readonly editable: boolean;
   readonly back: (() => void) | null;
   readonly actions: ReactNode;
 }) {
   const engine = useAtomValue(engineAtom);
   const saved = useSavedIds();
+  const { blocked, setToast } = useXPress();
   const [selected, setSelected] = useState<string | null>(null);
-  const surface = radarSurface(query.query);
+  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("Top");
+  const ranges = config === null ? [] : rangesFor(config);
+  const [range, setRange] = useState<string | null>(null);
+  const days = Number(range ?? ranges.find((r) => r.id === String(FIRST_DAYS))?.id ?? FIRST_DAYS);
+  const since = radarSince(days);
+  const surface = radarSurface(query.query, tab, since);
   const posts = at(engine.lists, surface).flatMap((id) => {
     const post = postOn(engine, surface, id);
     return post === undefined ? [] : [toXPost(post)];
   });
   const open = posts.find((p) => p.postId === selected);
-  const days = counts.flatMap((d) =>
-    d.count === null ? [] : [{ label: day(d.at), value: d.count }],
+  const counts = engine.radar.counts.get(days === 1 ? `${query.id}:Hour` : query.id) ?? [];
+  const points = counts.flatMap((d) =>
+    d.count === null || d.at < since
+      ? []
+      : [{ label: days === 1 ? hour(d.at) : day(d.at), value: d.count }],
   );
+
+  const pick = (to: string) => {
+    if (to === String(days)) return;
+    setRange(to);
+    void xRadarPress(query.id, ranges.find((r) => r.id === to)?.label ?? "");
+  };
+  const pickTab = (to: typeof tab) => {
+    if (to === tab) return;
+    setTab(to);
+    void xRadarPress(query.id, to);
+  };
+  const alerts = async () => {
+    const why = blocked();
+    if (why !== null) return void setToast({ text: why });
+    if (!(await xRadarAlerts(query.id, !query.alerts)))
+      setToast({ text: "X did not show this query's Radar Alerts. Try again in a moment." });
+  };
+
   return (
     <>
       <PageHeader
@@ -245,8 +307,32 @@ function RadarQueryView({
             </Button>
           )
         }
+        tabs={<HeaderTabs label="Posts" tabs={TABS} value={tab} onChange={pickTab} />}
         detail={query.query}
-        actions={actions}
+        actions={
+          <>
+            {ranges.length > 1 ? (
+              <HeaderTabs label="Range" tabs={ranges} value={String(days)} onChange={pick} />
+            ) : ranges.length === 1 ? (
+              <span className="text-[12.5px] text-muted-foreground">{ranges[0]!.label}</span>
+            ) : null}
+            {config?.alerts === true ? (
+              <Button
+                size="xs"
+                variant={query.alerts ? "secondary" : "ghost"}
+                aria-label="Radar Alerts"
+                aria-pressed={query.alerts}
+                title="Receive a notification every Monday summarizing changes in this trend."
+                onClick={() => void alerts()}
+              >
+                {query.alerts ? <Bell /> : <BellOff />}
+                Alerts
+              </Button>
+            ) : null}
+            {editable ? <Rename query={query} /> : null}
+            {actions}
+          </>
+        }
       />
       <DetailSplit
         closable
@@ -266,8 +352,8 @@ function RadarQueryView({
         }
         list={
           <div className="flex flex-col gap-4 px-6 pb-4">
-            <Stat label="Posts" value={total(counts).toLocaleString("en")} />
-            <LineChart points={days} unit="posts" />
+            <Stat label="Posts" value={total(counts, since).toLocaleString("en")} />
+            <LineChart points={points} unit="posts" />
             {posts.length === 0 ? (
               <p className="text-[13px] text-muted-foreground">
                 No posts from X for this query yet.
@@ -284,6 +370,59 @@ function RadarQueryView({
         }
       />
     </>
+  );
+}
+
+/** X's pencil beside a query's title: the new title goes into X's own field and X saves it. */
+function Rename({ query }: { readonly query: EngineRadarQuery }) {
+  const { blocked, setToast } = useXPress();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState(query.title);
+  const [pending, setPending] = useState(false);
+  const title = text.trim();
+  const save = async () => {
+    const why = blocked();
+    if (why !== null) return void setToast({ text: why });
+    setPending(true);
+    const took = await xRadarRename(query.id, title);
+    setPending(false);
+    if (!took) return void setToast({ text: "X did not show this query's title. Try again." });
+    setOpen(false);
+  };
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(to) => {
+        setOpen(to);
+        if (to) setText(query.title);
+      }}
+      trigger={
+        <Button size="icon-xs" variant="ghost-muted" aria-label="Edit title">
+          <Pencil />
+        </Button>
+      }
+    >
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          // X keeps the title for an empty or unchanged one, as its own field does.
+          if (title === "" || title === query.title || pending) return;
+          void save();
+        }}
+      >
+        <input
+          aria-label="Title"
+          className={inputClass}
+          placeholder={UNTITLED}
+          value={text}
+          onChange={(e) => setText(e.currentTarget.value)}
+        />
+        <Button type="submit" size="sm" disabled={title === "" || title === query.title || pending}>
+          {pending ? "Saving on X" : "Save title"}
+        </Button>
+      </form>
+    </Popover>
   );
 }
 
