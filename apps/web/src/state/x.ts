@@ -38,8 +38,8 @@ const isXUrl = (url: string) => {
 
 let element: XWebview | null = null;
 let ready = false;
-/** The page asked for before the guest could load it, and who waits for it to load. */
-let pending: { url: string; waiters: Array<() => void> } | null = null;
+/** Pages asked for before the guest could load them, oldest first; an aborted `signal` drops one. */
+let asks: Array<{ url: string; done: () => void; signal: AbortSignal | undefined }> = [];
 
 /** Called by XPane: the element exists, and later, its guest can take commands. */
 export const registerXWebview = (el: XWebview | null) => {
@@ -51,15 +51,17 @@ const onPageLoad = new Set<() => void>();
 export const markXReady = () => {
   ready = true;
   for (const loadedAnew of onPageLoad) loadedAnew();
-  const asked = pending;
-  pending = null;
-  if (asked === null || element === null) return;
-  const done = () => asked.waiters.forEach((resolve) => resolve());
+  const waiting = asks;
+  asks = [];
+  if (waiting.length === 0 || element === null) return;
+  const done = () => waiting.forEach((ask) => ask.done());
+  // The newest ask of a screen still open wins; a left screen's page never loads.
+  const url = waiting.findLast((ask) => ask.signal?.aborted !== true)?.url;
   // The guest's first page is often the one asked for; loading it again costs X a second boot.
-  if (element.getURL() === asked.url) done();
+  if (url === undefined || element.getURL() === url) done();
   else
     void element
-      .loadURL(asked.url)
+      .loadURL(url)
       .catch(() => {})
       .then(done);
 };
@@ -88,10 +90,11 @@ let moves = 0;
 
 /**
  * Loads an x.com URL; other hosts are ignored. Resolves once the page has loaded, so an engine
- * step (picking Home's tab) can follow it. Before the guest is ready the last call wins and every
- * caller waits for that load: resolving early would run the step against no page at all.
+ * step (picking Home's tab) can follow it. Before the guest is ready the last call whose `signal`
+ * has not aborted wins and every caller waits for that load: resolving early would run the step
+ * against no page at all.
  */
-export const xNavigate = (url: string): Promise<void> => {
+export const xNavigate = (url: string, signal?: AbortSignal): Promise<void> => {
   if (!isXUrl(url)) return Promise.resolve();
   // X leaves the Space it plays when its page unloads; its router keeps its dock and the audio.
   // The page X already shows refreshes through X's own nav link for it, as a click there does.
@@ -111,9 +114,7 @@ export const xNavigate = (url: string): Promise<void> => {
   }
   moves++;
   if (element !== null && ready) return element.loadURL(url).catch(() => {});
-  return new Promise((resolve) => {
-    pending = { url, waiters: [...(pending?.waiters ?? []), resolve] };
-  });
+  return new Promise((done) => void asks.push({ url, done, signal }));
 };
 
 /** `work`, or null once `signal` aborts or X's page loads anew under it, when it never settles. */
@@ -138,14 +139,19 @@ const heldOn = <A>(work: Promise<A>, signal: AbortSignal) =>
  * `signal`, false once it aborts or X's page loads anew before the move lands.
  */
 export const xGo = (url: string, signal?: AbortSignal): Promise<boolean> =>
-  signal === undefined ? go(url) : heldOn(go(url), signal).then((moved) => moved ?? false);
+  signal === undefined
+    ? go(url)
+    : // Before the guest is ready the move is a queued load, settled once X's first page loads.
+      !ready
+      ? go(url, signal).then((moved) => moved && !signal.aborted)
+      : heldOn(go(url), signal).then((moved) => moved ?? false);
 
 /** The x.com page the engine shows now; null while there is no engine (a browser). */
 export const xHere = () => (element !== null && ready ? element.getURL() : null);
 
-const go = (url: string): Promise<boolean> => {
+const go = (url: string, signal?: AbortSignal): Promise<boolean> => {
   if (!isXUrl(url)) return Promise.resolve(false);
-  const load = () => xNavigate(url).then(() => true);
+  const load = () => xNavigate(url, signal).then(() => true);
   if (element === null || !ready) return load();
   const el = element;
   let here: URL;
