@@ -886,6 +886,20 @@ export function createMockState(options: MockOptions = {}) {
         if (post(id) === undefined) return null;
         return ofPeople(op, id, listPeople(id, op === "Retweeters" ? 1 : 4));
       }
+      case "TweetEditHistory": {
+        // X's Edit History page: the fixtures' own, else every version of the post, latest first.
+        const id = s(variables, "tweetId") ?? "";
+        const held = fixture(op, id);
+        if (held !== undefined) return live(held);
+        const p = post(id);
+        if (p === undefined) return null;
+        const chain = p.edits.length > 0 ? p.edits : [id];
+        return page(
+          op,
+          id,
+          chain.toReversed().flatMap((v) => basePosts.get(v) ?? []),
+        );
+      }
       case "CarouselQuery":
         return live(fixture(op, "communities:mine")!);
       // X's composer's audience card: the same list, as its own call.

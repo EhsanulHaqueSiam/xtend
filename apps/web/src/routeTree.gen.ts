@@ -42,6 +42,7 @@ import { Route as ListsIdRouteImport } from './routes/lists.$id'
 import { Route as CommunitiesIdRouteImport } from './routes/communities.$id'
 import { Route as ArticleIdRouteImport } from './routes/article.$id'
 import { Route as UHandlePeopleRouteImport } from './routes/u.$handle_.people'
+import { Route as PostIdHistoryRouteImport } from './routes/post.$id_.history'
 import { Route as PostIdAnalyticsRouteImport } from './routes/post.$id_.analytics'
 import { Route as PostIdActivityRouteImport } from './routes/post.$id_.activity'
 import { Route as NbaGameIdRouteImport } from './routes/nba.game.$id'
@@ -215,6 +216,11 @@ const UHandlePeopleRoute = UHandlePeopleRouteImport.update({
   path: '/u/$handle/people',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PostIdHistoryRoute = PostIdHistoryRouteImport.update({
+  id: '/post/$id_/history',
+  path: '/post/$id/history',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PostIdAnalyticsRoute = PostIdAnalyticsRouteImport.update({
   id: '/post/$id_/analytics',
   path: '/post/$id/analytics',
@@ -291,6 +297,7 @@ export interface FileRoutesByFullPath {
   '/nba/game/$id': typeof NbaGameIdRoute
   '/post/$id/activity': typeof PostIdActivityRoute
   '/post/$id/analytics': typeof PostIdAnalyticsRoute
+  '/post/$id/history': typeof PostIdHistoryRoute
   '/u/$handle/people': typeof UHandlePeopleRoute
   '/communities/$id/moderation/$queue': typeof CommunitiesIdModerationQueueRoute
   '/communities/$id/tools/settings': typeof CommunitiesIdToolsSettingsRoute
@@ -333,6 +340,7 @@ export interface FileRoutesByTo {
   '/nba/game/$id': typeof NbaGameIdRoute
   '/post/$id/activity': typeof PostIdActivityRoute
   '/post/$id/analytics': typeof PostIdAnalyticsRoute
+  '/post/$id/history': typeof PostIdHistoryRoute
   '/u/$handle/people': typeof UHandlePeopleRoute
   '/communities/$id/moderation/$queue': typeof CommunitiesIdModerationQueueRoute
   '/communities/$id/tools/settings': typeof CommunitiesIdToolsSettingsRoute
@@ -376,6 +384,7 @@ export interface FileRoutesById {
   '/nba/game/$id': typeof NbaGameIdRoute
   '/post/$id_/activity': typeof PostIdActivityRoute
   '/post/$id_/analytics': typeof PostIdAnalyticsRoute
+  '/post/$id_/history': typeof PostIdHistoryRoute
   '/u/$handle_/people': typeof UHandlePeopleRoute
   '/communities/$id_/moderation/$queue': typeof CommunitiesIdModerationQueueRoute
   '/communities/$id_/tools_/settings': typeof CommunitiesIdToolsSettingsRoute
@@ -420,6 +429,7 @@ export interface FileRouteTypes {
     | '/nba/game/$id'
     | '/post/$id/activity'
     | '/post/$id/analytics'
+    | '/post/$id/history'
     | '/u/$handle/people'
     | '/communities/$id/moderation/$queue'
     | '/communities/$id/tools/settings'
@@ -462,6 +472,7 @@ export interface FileRouteTypes {
     | '/nba/game/$id'
     | '/post/$id/activity'
     | '/post/$id/analytics'
+    | '/post/$id/history'
     | '/u/$handle/people'
     | '/communities/$id/moderation/$queue'
     | '/communities/$id/tools/settings'
@@ -504,6 +515,7 @@ export interface FileRouteTypes {
     | '/nba/game/$id'
     | '/post/$id_/activity'
     | '/post/$id_/analytics'
+    | '/post/$id_/history'
     | '/u/$handle_/people'
     | '/communities/$id_/moderation/$queue'
     | '/communities/$id_/tools_/settings'
@@ -547,6 +559,7 @@ export interface RootRouteChildren {
   NbaGameIdRoute: typeof NbaGameIdRoute
   PostIdActivityRoute: typeof PostIdActivityRoute
   PostIdAnalyticsRoute: typeof PostIdAnalyticsRoute
+  PostIdHistoryRoute: typeof PostIdHistoryRoute
   UHandlePeopleRoute: typeof UHandlePeopleRoute
   CommunitiesIdModerationQueueRoute: typeof CommunitiesIdModerationQueueRoute
   CommunitiesIdToolsSettingsRoute: typeof CommunitiesIdToolsSettingsRoute
@@ -785,6 +798,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof UHandlePeopleRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/post/$id_/history': {
+      id: '/post/$id_/history'
+      path: '/post/$id/history'
+      fullPath: '/post/$id/history'
+      preLoaderRoute: typeof PostIdHistoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/post/$id_/analytics': {
       id: '/post/$id_/analytics'
       path: '/post/$id/analytics'
@@ -875,6 +895,7 @@ const rootRouteChildren: RootRouteChildren = {
   NbaGameIdRoute: NbaGameIdRoute,
   PostIdActivityRoute: PostIdActivityRoute,
   PostIdAnalyticsRoute: PostIdAnalyticsRoute,
+  PostIdHistoryRoute: PostIdHistoryRoute,
   UHandlePeopleRoute: UHandlePeopleRoute,
   CommunitiesIdModerationQueueRoute: CommunitiesIdModerationQueueRoute,
   CommunitiesIdToolsSettingsRoute: CommunitiesIdToolsSettingsRoute,

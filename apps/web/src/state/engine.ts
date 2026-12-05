@@ -105,6 +105,7 @@ type KeyedSurface =
   | `communityMedia:${string}`
   | `communityAbout:${string}`
   | `communitySearch:${string}`
+  | `history:${string}`
   | `inspiration:${string}`
   | `communitiesSearch:${string}`
   | `communityPostsSearch:${"Top" | "Latest"}:${string}`
@@ -132,6 +133,8 @@ export const postPeopleSurface = (kind: "reposters" | "likers", postId: string) 
 /** @public A List's members and followers, as X's List members and followers pages list them. */
 export const listPeopleSurface = (kind: "listMembers" | "listFollowers", listId: string) =>
   `${kind}:${listId}` as const;
+/** @public Marks X's answer for a post's Edit History page, which names its latest version. */
+export const historySurface = (postId: string) => `history:${postId}` as const;
 /** A profile's people pages, as X names their paths (x.com/<handle>/followers_you_follow). */
 export type FollowersTab =
   | "verified_followers"
@@ -275,6 +278,7 @@ export function surfacesOf(batch: Pick<EngineBatch, "op" | "key">): ReadonlyArra
   if (key !== null && followers !== undefined) return [followersSurface(followers, key)];
   // The signed-in account's likes, under X's History beside Bookmarks.
   if (op === "Likes") return ["likes"];
+  if (key !== null && op === "TweetEditHistory") return [historySurface(key)];
   if (op === "ListsManagementPageTimeline") return ["lists"];
   const hub = COMMUNITIES_OPS[op];
   if (hub !== undefined) return [hub];

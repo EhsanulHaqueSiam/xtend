@@ -1901,6 +1901,38 @@ export function synth(): Readonly<Record<string, Fixture>> {
     ],
   };
 
+  // An edited post and X's Edit History page for it. Fixed ids, so every other fixture keeps its own.
+  const chain = ["700000000995", "700000000996"];
+  const version = (postId: string, text: string, minutes: number): EnginePost => ({
+    ...focal,
+    postId,
+    text,
+    createdAt: ago(minutes),
+    media: [],
+    hasMedia: false,
+    edits: chain,
+  });
+  const latest = version(
+    chain[1]!,
+    "We just open sourced our design system. MIT licensed, docs included.",
+    40,
+  );
+  const edits: Fixture = {
+    meta: meta("edits", "An edited post: its page and X's Edit History, two versions", [
+      `/post/${latest.postId}/history?h=${latest.author.handle}`,
+      `/post/${latest.postId}?h=${latest.author.handle}`,
+    ]),
+    batches: [
+      batch("TweetDetail", latest.postId, [latest], { users: PEOPLE, bottom: null }),
+      batch(
+        "TweetEditHistory",
+        latest.postId,
+        [latest, version(chain[0]!, "We just open sourced our design system. MIT licensed.", 45)],
+        { users: PEOPLE, top: null, bottom: null },
+      ),
+    ],
+  };
+
   return {
     home,
     post,
@@ -1918,5 +1950,6 @@ export function synth(): Readonly<Record<string, Fixture>> {
     news,
     sports,
     spaces,
+    edits,
   };
 }
