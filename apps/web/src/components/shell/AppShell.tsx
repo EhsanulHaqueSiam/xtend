@@ -207,7 +207,9 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
   return (
     <div
       ref={setFrame}
-      className="relative grid h-full w-full bg-background"
+      // One row, the window's height: an auto row grows to the sidebar's content and scrolls the
+      // page, and a classic scrollbar would take width from the panel breakpoint.
+      className="relative grid h-full w-full grid-rows-[minmax(0,1fr)] bg-background"
       style={{ gridTemplateColumns: columns, paddingTop: titlebar ? 28 : undefined }}
     >
       {titlebar ? <div className="drag-region absolute inset-x-0 top-0 h-7" /> : null}

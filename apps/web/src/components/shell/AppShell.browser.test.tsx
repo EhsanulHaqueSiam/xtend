@@ -334,6 +334,12 @@ it("floats X over the tool below 900px and docks it again from 900px", async () 
   // A narrow window never starts with X over the tool, and the tool keeps the whole width.
   await expect.element(pane).toHaveAttribute("data-mode", "hidden");
   await expect.poll(() => width(main.element())).toBe(556);
+  // The shell is the window's height whatever the sidebar holds: taller, the page would scroll, and
+  // a classic scrollbar (Linux) would take the width the breakpoint is measured on.
+  const sidebar = screen.getByRole("complementary", { name: "Sidebar" }).element();
+  expect(Math.round(sidebar.getBoundingClientRect().bottom)).toBe(
+    Math.round(container.getBoundingClientRect().bottom),
+  );
 
   await userEvent.click(screen.getByRole("button", { name: "Show X panel" }));
   await expect.element(pane).toHaveAttribute("data-mode", "sheet");

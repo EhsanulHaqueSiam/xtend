@@ -15,36 +15,32 @@ beforeAll(async () => {
 });
 afterAll(() => e?.close());
 
-const size = (width: number) =>
-  e.electron.evaluate(
+/** Resizes the window and waits for the page to have the new width (Linux applies it later). */
+const size = async (width: number) => {
+  await e.electron.evaluate(
     ({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, 800),
     width,
   );
+  await expect.poll(() => e.app.evaluate(() => window.innerWidth)).toBe(width);
+};
 const mode = () => e.app.locator('section[aria-label="x.com"]').getAttribute("data-mode");
 const box = async (selector: string) => (await e.app.locator(selector).boundingBox())!;
-/** Opens the panel when it is shut, so both apps are captured with X showing. */
-const showPanel = async () => {
-  const show = e.app.getByRole("button", { name: "Show X panel" });
-  if ((await show.count()) > 0) await show.click();
-  await expect.poll(mode).not.toBe("hidden");
-};
 
 test("Below 900px X floats over the tool and a click on the dimmed tool closes it", async () => {
   await e.app.evaluate(() => void (location.hash = "#/plan"));
   await e.app.locator("main").getByText("Calendar", { exact: true }).waitFor();
   await size(900);
-  await showPanel();
   await expect.poll(mode).toBe("panel");
   const profile = `/${e.mock.state.viewer.handle}`;
   await expect.poll(() => e.engine<string>("location.pathname")).toBe(profile);
   await shot(e.app, "side-panel-900");
 
   await size(600);
-  // Docked beside it the tool would get 196px, under a shut sheet all 556.
-  await expect.poll(async () => (await box("main")).width).toBeOneOf([196, 556]);
-  await showPanel();
-  await shot(e.app, "side-panel-600");
+  // The sheet opens only for the user, so narrowing into it shuts the panel.
+  await expect.poll(mode).toBe("hidden");
+  await e.app.getByRole("button", { name: "Show X panel" }).click();
   await expect.poll(mode).toBe("sheet");
+  await shot(e.app, "side-panel-600");
   expect((await box("main")).width).toBe(556);
   const sheet = await box('section[aria-label="x.com"]');
   expect(sheet.width).toBe(360);
@@ -54,8 +50,14 @@ test("Below 900px X floats over the tool and a click on the dimmed tool closes i
   await e.engine(
     `window.__sheetHits = 0, addEventListener("pointerdown", () => window.__sheetHits++, true), true`,
   );
-  await e.app.mouse.click(sheet.x + sheet.width / 2, sheet.y + sheet.height - 40);
-  await expect.poll(() => e.engine<number>("window.__sheetHits")).toBe(1);
+  // Chromium takes the moved view's input region a frame or two after it moves, so the click
+  // is sent until X's page has one.
+  await expect
+    .poll(async () => {
+      await e.app.mouse.click(sheet.x + sheet.width / 2, sheet.y + sheet.height - 40);
+      return e.engine<number>("window.__sheetHits");
+    })
+    .toBeGreaterThan(0);
   expect(await mode()).toBe("sheet");
 
   await e.app.mouse.click(120, 400);
