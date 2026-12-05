@@ -149,12 +149,11 @@ it("holds back what X would refuse, in X's words, and what each lane cannot carr
   await using screen = await render(editor("a1"), {
     service: service(() => [article({ body: "It worked.\n\n---", media: [cover] })]),
   });
-  // X's paste drops a divider; the X API lane has no media upload, so no way out is open.
+  // X's paste drops a divider, so the X API carries it, its cover uploaded at its price.
   await expect.element(screen.getByText(/go out through the X API/).first()).toBeVisible();
-  await expect
-    .element(screen.getByText(/A cover goes out only with Publish now/).first())
-    .toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Queue", exact: true })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: /^Publish$/ }));
+  const ways = page.getByRole("list", { name: "Ways out" });
+  await expect.element(ways.getByRole("button", { name: /^Queue.*\$0\.025$/ })).toBeEnabled();
 });
 
 it("rewrites the selected passage from the bubble over it, at the assist's price, and Use puts it in place", async () => {

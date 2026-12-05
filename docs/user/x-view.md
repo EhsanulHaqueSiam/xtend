@@ -37,7 +37,7 @@ the title and the body, with X's limits checked beside it, assist, and your othe
 drafts. **Publish** offers three ways out, each with its price: **Publish now** fills X's own
 editor once and presses X's Publish for your click, free, with who can reply and a caption set in
 X's dialog; **Queue** and **Schedule** publish later through the X API ($0.01: a draft and a
-publish request). The X API cannot carry a cover or a reply setting yet, and X's editor takes
+publish request, plus $0.015 to upload a cover). The X API has no reply setting for Articles, and X's editor takes
 code, LaTeX, dividers and embedded posts only from its own Insert menu, so each way out says what
 it cannot carry before you press it; when X's editor cannot take the article, Publish offers the X
 API instead, at its price. Articles you started on x.com are listed and open read-only;
@@ -224,11 +224,10 @@ What you click can go through your own session, free. **Act through X for what I
   session, one at a time at a human pace: at least 8 seconds apart and at most 30 an hour. A
   click the session cannot take right then offers **Try again**, free, or the API now at its
   price. Off, they go through the X API at the price on the button.
-- Posts with media always go through your session, since the API path has no media upload. A
-  queued one waits at its time for your **Post now**; with the switch off it says session
-  actions are off.
+- A post with media you send now goes through your session too, free; with the switch off it
+  goes through the X API, which uploads the media at its price.
 
-Queued posts without media go through the X API at its price. Automations and agents never use
+Queued posts go through the X API at its price, media uploads included. Automations and agents never use
 the session.
 
 ## Links
