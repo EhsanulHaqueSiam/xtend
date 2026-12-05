@@ -70,7 +70,7 @@ account. Chat messages and conversations are read from X's page itself: X's mess
 chat calls its own host (`api.x.com/graphql`, which the capture never reads) and draws from a
 store in its page. Its embed draws into open shadow roots on X's host divs
 (`[data-testid^="xchatEmbed"]`), and `state/chat.ts` reads those by X's test ids while the Chat
-screen is open, into an atom of its own: never an engine batch, the service, a log or the bench,
+screen is open, or Engage's DMs while the side panel shows X's Chat, into an atom of its own: never an engine batch, the service, a log or the bench,
 which counts rows only. Opening a conversation marks it read in X, so the engine opens one only
 for the user's click (a reload, Back, Forward or relaunch opens nothing: a saved conversation URL
 comes back as its Chat list) and leaves it when the screen goes. X's passcode screen shows over the main

@@ -146,6 +146,9 @@ const answerFor = (call: TregCall, posted: Array<string>, nextPostId: () => stri
     return ok({ data: { trends: [{ name: "#buildinpublic", context: null, tweet_count: 1200 }] } });
   if (endpoint === "x/2/users/me")
     return ok({ data: { id: "1234567", username: "siam", name: "Siam" } });
+  // The X connection DM history needs is broken upstream: X's API answers it with an error.
+  if (endpoint === "x/2/dm_events")
+    return { status: 503, cost: 0, body: { error: "X connection unavailable" } };
   if (/^x\/2\/users\/\d+\/mentions$/.test(endpoint))
     return ok({ data: [], includes: { users: [] }, meta: { result_count: 0 } });
   return { status: 404, cost: 0, body: { error: `not faked: ${method} ${endpoint}` } };
