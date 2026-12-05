@@ -23,6 +23,7 @@ import {
 import { createMockArticles } from "./articles.ts";
 import { createMockChat } from "./chat.ts";
 import { createMockGrok } from "./grok.ts";
+import { createMockImagine } from "./imagine.ts";
 import { mockSettings } from "./settings.ts";
 import { encodeBody, encodeFolder, encodeList, encodeRestUser, encodeTweet } from "./graphql.ts";
 import { createMockSpaces } from "./spaces.ts";
@@ -1641,6 +1642,8 @@ export function createMockState(options: MockOptions = {}) {
     chat: createMockChat(options.chatLocked === true, people),
     /** X's Grok: its conversations, X's pick of model, Private, and its free limit. */
     grok,
+    /** X's Imagine: its pictures, the one shown, and the one handed to Edit profile. */
+    imagine: createMockImagine(),
     /** X's Radar: whether the account has Premium, X's query limit, and its queries. */
     radar,
     /** The user's Articles on X; X gives its Articles pages only with Premium (`premium`). */
