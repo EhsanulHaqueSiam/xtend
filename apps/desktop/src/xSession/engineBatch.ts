@@ -5,6 +5,7 @@ import type {
   EngineXArticle,
   EngineRecord,
   EngineBatch,
+  EngineBirthday,
   EngineBookmarkFolder,
   EngineBroadcastRow,
   EngineCard,
@@ -28,6 +29,7 @@ import type {
   EnginePoll,
   EnginePost,
   EnginePrompt,
+  EngineReplyMore,
   EngineRadarCount,
   EngineRadarQuery,
   EngineReportCase,
@@ -601,6 +603,7 @@ function readUser(value: unknown): EngineUser | undefined {
   const pinned = arr(record(user.pinned_items).tweet_ids_str ?? legacy.pinned_tweet_ids_str);
   const privacy = record(user.privacy);
   const flag = (a: unknown, b: unknown) => (typeof a === "boolean" ? a : b === true);
+  const canMessage = record(user.dm_permissions).can_dm ?? legacy.can_dm;
   return {
     userId,
     handle: handle.toLowerCase(),
@@ -635,6 +638,27 @@ function readUser(value: unknown): EngineUser | undefined {
     ...(typeof user.super_follow_eligible === "boolean"
       ? { offersSubscriptions: user.super_follow_eligible }
       : {}),
+    ...(typeof user.super_following === "boolean" ? { subscribed: user.super_following } : {}),
+    ...(typeof canMessage === "boolean" ? { canMessage } : {}),
+  };
+}
+
+function readBirthday(value: unknown): EngineBirthday | null {
+  const birthdate = record(value);
+  const { day, month, year } = birthdate;
+  if (typeof month !== "number" || !Number.isInteger(month) || month < 1 || month > 12) return null;
+  const fullYear =
+    typeof year === "number" && Number.isInteger(year) && year >= 1000 && year <= 9999
+      ? year
+      : null;
+  const lastDay = new Date(Date.UTC(fullYear ?? 2000, month, 0)).getUTCDate();
+  if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > lastDay) return null;
+  return {
+    day,
+    month,
+    year: fullYear,
+    visibility: asString(birthdate.visibility) ?? null,
+    yearVisibility: asString(birthdate.year_visibility) ?? null,
   };
 }
 
@@ -1340,6 +1364,8 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
   // X's Articles page lists Drafts and Published apart.
   if (op === "ArticleEntitiesSlice") return `articles:${s("lifecycle") ?? "Draft"}`;
   if (op === "HomeTimeline") return s("tag") === undefined ? null : `tag:${s("tag")}`;
+  // Following sorted Popular is its own list (X's sort menu); Recent is X's chronological one.
+  if (op === "HomeLatestTimeline") return variables.enableRanking === true ? "popular" : null;
   // A search inside a Community, one list per order and query; Top is X's default, by likes.
   if (op === "CommunityTweetSearchModuleQuery")
     return s("communityId") === undefined || s("query") === undefined
@@ -1376,6 +1402,7 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
         ? id
         : `${id}:${mode}`;
   }
+  if (op === "ModeratedTimeline") return s("rootTweetId") ?? null;
   if (op === "UserByScreenName") return s("screen_name")?.toLowerCase() ?? null;
   // A post's reposters and likers (X's Post activity).
   if (op === "Retweeters" || op === "Favoriters") return s("tweetId") ?? null;
@@ -1713,6 +1740,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   const communityAdmin = new Map<string, EngineCommunityAdmin>();
   const games = new Map<string, EngineGame>();
   let prompt: EnginePrompt | undefined;
+  const replyMore: Array<EngineReplyMore> = [];
   let top: string | null = null;
   let bottom: string | null = null;
   const explore = op === "ExplorePage" || op === "GenericTimelineById";
@@ -1816,6 +1844,15 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
       if (game !== undefined) games.set(game.gameId, game);
     } else if (type === "TimelineMessagePrompt") {
       prompt ??= readPrompt(node);
+    } else if (
+      op === "TweetDetail" &&
+      (node.cursorType === "ShowMoreThreads" || node.cursorType === "ShowMoreThreadsPrompt")
+    ) {
+      // X's prompt draws its line beside a plain "Show": the line is what names the button.
+      const treatment = record(node.displayTreatment);
+      const label = asString(treatment.labelText) ?? asString(treatment.actionText);
+      const cursor = asString(node.value);
+      if (label !== undefined && cursor !== undefined) replyMore.push({ cursor, label });
     } else if (node.cursorType === "Top" || node.cursorType === "Bottom") {
       const value = asString(node.value) ?? null;
       if (node.cursorType === "Top") top ??= value;
@@ -1903,7 +1940,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
             const conversation = conversations.get(p.postId);
             return conversation === undefined ? p : { ...p, conversation };
           }),
-    users: readUsers(body),
+    users: readUsers(body, op === "UserByScreenName" ? result(data.user) : undefined),
     people,
     sections,
     order,
@@ -1924,6 +1961,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
         : {}),
     ...(gifSlice === null ? {} : { gifs: arr(gifSlice.items).flatMap(readGif) }),
     ...(prompt === undefined ? {} : { prompt }),
+    ...(replyMore.length === 0 ? {} : { replyMore }),
     ...readAnalytics(op, data),
     ...readAccountAnalytics(op, variables, data),
     ...readStoryAndLeague(op, data),
@@ -2415,7 +2453,7 @@ function readClaims(op: string, data: Json): ReadonlyArray<string> | undefined {
 }
 
 /** Everyone a response names, in either user shape, first sighting per id. */
-function readUsers(body: unknown): ReadonlyArray<EngineUser> {
+function readUsers(body: unknown, profile?: Json): ReadonlyArray<EngineUser> {
   const found = new Map<string, EngineUser>();
   const stack: Array<unknown> = [body];
   while (stack.length > 0) {
@@ -2431,7 +2469,20 @@ function readUsers(body: unknown): ReadonlyArray<EngineUser> {
       !found.has(node.rest_id)
     ) {
       const user = readUser(node);
-      if (user !== undefined) found.set(user.userId, user);
+      if (user === undefined) continue;
+      found.set(
+        user.userId,
+        node === profile
+          ? {
+              ...user,
+              profileDetails: {
+                category:
+                  asString(record(arr(record(node.professional).category)[0]).name)?.trim() || null,
+                birthday: readBirthday(record(node.legacy_extended_profile).birthdate),
+              },
+            }
+          : user,
+      );
     }
     const values = Object.values(node);
     for (let i = values.length - 1; i >= 0; i--) stack.push(values[i]);
@@ -2456,13 +2507,20 @@ export const isKnownFollowersUrl = (url: string) =>
  */
 export function renderKnownFollowers(url: string, body: unknown): EngineBatch | null {
   const userId = URL.canParse(url) ? new URL(url).searchParams.get("user_id") : null;
-  const count = record(body).total_count;
+  const response = record(body);
+  const count = response.total_count;
   if (userId === null || !X_ID.test(userId) || !Number.isSafeInteger(count) || Number(count) < 0)
     return null;
   return {
     ...renderEngineBatch("FriendsFollowingList", {}, {}),
     key: userId,
     knownFollowers: Number(count),
+    knownFollowerPreview: arr(response.users)
+      .slice(0, 3)
+      .flatMap((value) => {
+        const legacy = record(value);
+        return miniUser({ rest_id: legacy.id_str, legacy });
+      }),
   };
 }
 
@@ -2496,9 +2554,9 @@ export function renderProfileSave(url: string, body: unknown): EngineBatch | nul
   };
 }
 
-/** A batch that only names the signed-in account, as X's nav shows it. */
-export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
-  op: "ViewerFromNav",
+/** A batch for X's call `op` that carries nothing a list draws. */
+const bare = (op: string): EngineBatch => ({
+  op,
   key: null,
   cursor: null,
   top: null,
@@ -2515,8 +2573,27 @@ export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
   communities: [],
   homeTabs: null,
   exploreTabs: null,
+  viewer: null,
+});
+
+/** A batch that only names the signed-in account, as X's nav shows it. */
+export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
+  ...bare("ViewerFromNav"),
   viewer,
 });
+
+/** X answered `op` with 429: its `x-rate-limit-reset` (epoch seconds), else X's 15-minute window. */
+export const rateLimitBatch = (
+  op: string,
+  headers: Readonly<Record<string, unknown>>,
+  now = Date.now(),
+): EngineBatch => {
+  const reset = Number(
+    Object.entries(headers).find(([name]) => name.toLowerCase() === "x-rate-limit-reset")?.[1],
+  );
+  const until = reset * 1000 > now ? reset * 1000 : now + 15 * 60_000;
+  return { ...bare(op), rateLimitedUntil: new Date(until).toISOString() };
+};
 
 /** Whether a batch carries anything a screen draws; X's many housekeeping calls carry nothing. */
 export const hasEngineContent = (b: EngineBatch) =>

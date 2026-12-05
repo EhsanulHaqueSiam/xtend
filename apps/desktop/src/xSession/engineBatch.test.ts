@@ -428,6 +428,7 @@ describe("renderEngineBatch around posts", () => {
         verifiedType: null,
         avatarShape: "Circle",
         affiliate: null,
+        profileDetails: { category: null, birthday: null },
       },
     ]);
     // The observation path reads the same followers count.
@@ -694,6 +695,10 @@ describe("renderEngineBatch around posts", () => {
       ).key,
     ).toBe("tag:19");
     expect(renderEngineBatch("HomeTimeline", {}, {}).key).toBeNull();
+    // Following sorted Popular is its own list; Recent is X's chronological one.
+    const following = (enableRanking: boolean) =>
+      renderEngineBatch("HomeLatestTimeline", { count: 20, enableRanking }, {}).key;
+    expect([following(true), following(false)]).toEqual(["popular", null]);
     expect(
       renderEngineBatch("SearchTimeline", { rawQuery: "from:theo", product: "Latest" }, {}).key,
     ).toBe("Latest:from:theo");
@@ -706,6 +711,10 @@ describe("renderEngineBatch around posts", () => {
       "42:Recency",
       "42:Likes",
     ]);
+    // A post's hidden replies, X's page under the post.
+    expect(renderEngineBatch("ModeratedTimeline", { rootTweetId: "42", count: 20 }, {}).key).toBe(
+      "42",
+    );
     // Post activity's people: who reposted and who liked post 42.
     expect(renderEngineBatch("Retweeters", { tweetId: "42", count: 20 }, {}).key).toBe("42");
     expect(renderEngineBatch("Favoriters", { tweetId: "42", count: 20 }, {}).key).toBe("42");
@@ -806,6 +815,48 @@ describe("renderEngineBatch around posts", () => {
       },
     );
     expect([found.order, found.top, found.bottom]).toEqual([["61", "60"], "c-Top", "c-Bottom"]);
+    // A thread's buttons under its replies, in X's words; a reply's own "Show replies" inside its
+    // conversation is no such button.
+    const button = (cursorType: string, displayTreatment: Record<string, string>) => ({
+      entryId: `cursor-${cursorType.toLowerCase()}-1`,
+      content: {
+        entryType: "TimelineTimelineItem",
+        itemContent: {
+          itemType: "TimelineTimelineCursor",
+          value: `c-${cursorType}`,
+          cursorType,
+          displayTreatment,
+        },
+      },
+    });
+    const thread = renderEngineBatch(
+      "TweetDetail",
+      { focalTweetId: "61" },
+      {
+        data: {
+          threaded_conversation_with_injections_v2: {
+            instructions: [
+              {
+                type: "TimelineAddEntries",
+                entries: [
+                  entry("61"),
+                  button("ShowMore", { actionText: "Show replies" }),
+                  button("ShowMoreThreads", { actionText: "Show more replies" }),
+                  button("ShowMoreThreadsPrompt", {
+                    actionText: "Show",
+                    labelText: "Show probable spam",
+                  }),
+                ],
+              },
+            ],
+          },
+        },
+      },
+    );
+    expect(thread.replyMore).toEqual([
+      { cursor: "c-ShowMoreThreads", label: "Show more replies" },
+      { cursor: "c-ShowMoreThreadsPrompt", label: "Show probable spam" },
+    ]);
     // X's Inspiration names its filters inside the timelineId. An Explore tab's id, one without a
     // language, and a cut-off one are no Inspiration: they keep the id.
     const generic = (timelineId: string) =>
@@ -2132,12 +2183,18 @@ describe("renderEngineBatch around posts", () => {
     const url = (id: string) =>
       `https://x.com/i/api/1.1/friends/following/list.json?include_profile_interstitial_type=1&user_id=${id}&count=3`;
     const known = renderKnownFollowers(url("5"), {
-      users: [{ id_str: "11", screen_name: "amy" }],
+      users: [
+        { id_str: "11", screen_name: "amy", name: "Amy" },
+        { id_str: "not-an-id", screen_name: "broken" },
+      ],
       next_cursor: 0,
       previous_cursor: 0,
       total_count: 75,
     })!;
     expect([known.key, known.knownFollowers, hasEngineContent(known)]).toEqual(["5", 75, true]);
+    expect(known.knownFollowerPreview).toEqual([
+      { userId: "11", handle: "amy", name: "Amy", avatarUrl: null },
+    ]);
     expect(renderKnownFollowers(url("6"), { users: [], total_count: 0 })?.knownFollowers).toBe(0);
     expect(renderKnownFollowers(url("5"), { errors: [{ code: 88 }] })).toBeNull();
   });
@@ -2700,6 +2757,35 @@ describe("renderEngineBatch GIF search", () => {
 });
 
 describe("renderEngineBatch for a profile's Subs", () => {
+  it("reads profile details and action availability from the user's own result", () => {
+    const result = user("50", "maker", {
+      super_following: true,
+      dm_permissions: { can_dm: true },
+      professional: { category: [{ id: 1, name: "Writer", icon_name: "IconBriefcaseStroke" }] },
+      legacy_extended_profile: {
+        birthdate: { month: 2, day: 29, visibility: "Public", year_visibility: "Self" },
+      },
+    });
+    const profile = renderEngineBatch(
+      "UserByScreenName",
+      { screen_name: "maker" },
+      {
+        data: { user: { result } },
+      },
+    ).users[0];
+    expect(profile).toMatchObject({
+      subscribed: true,
+      canMessage: true,
+      profileDetails: {
+        category: "Writer",
+        birthday: { month: 2, day: 29, year: null, visibility: "Public", yearVisibility: "Self" },
+      },
+    });
+    const lite = renderEngineBatch("TweetDetail", {}, { result }).users[0];
+    expect(lite?.subscribed).toBe(true);
+    expect(lite?.profileDetails).toBeUndefined();
+  });
+
   it("names a creator who offers Subscriptions, and reads X's subscribe prompt in place of posts", () => {
     const header = (eligible?: boolean) =>
       renderEngineBatch(

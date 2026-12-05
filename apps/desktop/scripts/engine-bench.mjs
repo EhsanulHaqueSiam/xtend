@@ -1,6 +1,7 @@
-// Benchmarks the X engine under Xtend's own X screens on a running dev desktop
-// (XTEND_REMOTE_DEBUG, see docs/internals/03_native-shell.md). Writes stay dry: X's buttons are only
-// found, never pressed, except one private bookmark that is undone. `--help` lists the flags.
+// Benchmarks the X engine under Xtend's own X screens on a running dev desktop (XTEND_REMOTE_DEBUG,
+// see docs/internals/03_native-shell.md) or an installed build started with --remote-debugging-port.
+// Writes stay dry: X's buttons are only found, never pressed, except one private bookmark that is
+// undone. `--help` lists the flags.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -15,6 +16,7 @@ import {
   pace,
   readSpent,
 } from "./bench-pace.mjs";
+import { releaseNote } from "./bench-note.mjs";
 
 const USAGE = `node scripts/engine-bench.mjs [flags]
   (none)           every check once
@@ -68,10 +70,15 @@ const xSeen = [];
 /** X's API calls by GraphQL operation ("REST" for X's older calls), for a check to say what X asked. */
 const xOps = {};
 const X_API = /^https:\/\/(x\.com\/i\/api\/|api\.x\.com\/)/;
+// The app page: a dev desktop loads it from its web server on localhost, an installed build from
+// its service on 127.0.0.1.
+const APP_PAGE = /^http:\/\/(localhost|127\.0\.0\.1)[:/]/;
 async function session(match) {
   const all = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-  const target = all.find(
-    (t) => t.url.includes(match) && (t.type === "page" || t.type === "webview"),
+  const target = all.find((t) =>
+    match === "app"
+      ? t.type === "page" && APP_PAGE.test(t.url)
+      : t.url.includes(match) && (t.type === "page" || t.type === "webview"),
   );
   if (target === undefined) throw new Error(`no target matching ${match}`);
   const open = sessions.get(match);
@@ -160,7 +167,7 @@ async function evaluate(match, expression) {
   return result?.result?.value;
 }
 
-const app = (expression) => evaluate("localhost", expression);
+const app = (expression) => evaluate("app", expression);
 const engine = (expression) => evaluate("x.com", expression);
 const go = (hash) => app(`location.hash = ${JSON.stringify(hash)}, true`);
 /** The engine store, read in the app page: `$` is the state, `at(per, surface)` one surface. */
@@ -1062,7 +1069,7 @@ const benchmarks = [
         const known = await until(
           () =>
             store(
-              `$.knownFollowers.has(${JSON.stringify(who.id)}) && { n: $.knownFollowers.get(${JSON.stringify(who.id)}) }`,
+              `$.knownFollowers.has(${JSON.stringify(who.id)}) && { n: $.knownFollowers.get(${JSON.stringify(who.id)}).count }`,
             ),
           15_000,
         );
@@ -3008,11 +3015,20 @@ const git = (...args) =>
     encoding: "utf8",
   }).stdout.trim();
 const branch = git("branch", "--show-current");
+// The build under test. Only a dev desktop loads its app page from a web server on localhost.
+const build = {
+  version: await app(`window.desktopBridge.getUpdate().then((u) => u.version)`).catch(() => null),
+  installed: (await app(`location.hostname`).catch(() => "localhost")) !== "localhost",
+  platform: process.platform,
+  arch: process.arch,
+};
 const report = {
   branch: branch || "detached",
+  build,
   // Which account ran it, for pacing: a hash of X's user id, never the handle.
   account: null,
-  commit: git("rev-parse", "HEAD"),
+  // An installed build is not this checkout's commit; its version names it.
+  commit: build.installed ? null : git("rev-parse", "HEAD"),
   startedAt: new Date().toISOString(),
   flags: { runs: RUNS, pause: PAUSE_MS / 1000, only: ONLY ?? null },
   runs: [],
@@ -3023,7 +3039,7 @@ const report = {
 const RESULTS = NodePath.join(NodeOS.homedir(), "Pictures/xtend-ui/bench");
 const reportFile = NodePath.join(
   RESULTS,
-  branch.replaceAll("/", "-") || "detached",
+  build.installed ? `v${build.version}` : branch.replaceAll("/", "-") || "detached",
   `${report.startedAt.replaceAll(":", "-")}.json`,
 );
 // Replaced whole (temp file, then rename): pacing reads these while another run may write one.
@@ -3100,7 +3116,7 @@ async function round(n, planned) {
       `${ok ? "PASS" : "FAIL"}  ${String(Date.now() - started).padStart(6)}ms  ${name}${detail}`,
     );
     if (SHOTS !== undefined) {
-      const { call } = await session("localhost");
+      const { call } = await session("app");
       const shot = await call("Page.captureScreenshot", { format: "png" });
       NodeFS.writeFileSync(
         `${SHOTS}/run${n}-${String(index + 1).padStart(2, "0")}.png`,
@@ -3134,8 +3150,8 @@ const sessionActions = settings?.sessionPostingEnabled;
 if (sessionActions !== true) {
   console.error(
     sessionActions === false
-      ? 'Session actions are off for this dev home, so the press checks cannot pass. Turn on Settings, X session, "Act through my X session for what I click" in the dev desktop, then run again.'
-      : `Could not read the app's settings (got ${JSON.stringify(settings)}); is the dev service up?`,
+      ? 'Session actions are off, so the press checks cannot pass. Turn on Settings, X session, "Act through my X session for what I click" in the desktop, then run again.'
+      : `Could not read the app's settings (got ${JSON.stringify(settings)}); is the desktop's service up?`,
   );
   process.exit(1);
 }
@@ -3228,7 +3244,7 @@ await startFresh();
 
 /** The app window as it is now, to `file`. */
 async function shoot(file) {
-  const { call } = await session("localhost");
+  const { call } = await session("app");
   const shot = await call("Page.captureScreenshot", { format: "png" });
   NodeFS.writeFileSync(file, Buffer.from(shot.result.data, "base64"));
 }
@@ -3312,5 +3328,10 @@ settle();
 report.streak = streak;
 saveReport();
 console.log(`results -> ${reportFile}`);
+if (build.installed) {
+  const note = reportFile.replace(/\.json$/, ".md");
+  NodeFS.writeFileSync(note, releaseNote(report) + "\n");
+  console.log(`release note -> ${note}`);
+}
 for (const { socket } of sessions.values()) socket.close();
 process.exit(streak === RUNS ? 0 : 1);

@@ -33,6 +33,7 @@ it("reads a recording as X's captions, a row each, marking the people the accoun
           request: null,
           mic: null,
           react: false,
+          requested: 0,
           captions: [],
           player: { at: 930_000, length: 2_900_000, playing: true, speed: "Speed 1x" },
         });

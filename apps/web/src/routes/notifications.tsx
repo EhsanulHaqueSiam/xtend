@@ -7,7 +7,7 @@ import { useCallback, useEffect } from "react";
 
 import { useOpenPost } from "../components/xnative/Timeline";
 import { XColumn, XTabs, XTitle } from "../components/xnative/XColumn";
-import { xAge } from "../components/xnative/format";
+import { XAge } from "../components/xnative/XAge";
 import { RichText } from "../components/xnative/RichText";
 import { XRows } from "../components/xnative/XRows";
 import { Avatar, Verified, XPostView } from "../components/xnative/XPostView";
@@ -113,7 +113,12 @@ function EventRow({ n }: { readonly n: EngineNotification }) {
               };
             }),
           )}
-          {n.at === null ? null : <span className="text-[#71767b]"> · {xAge(n.at)}</span>}
+          {n.at === null ? null : (
+            <span className="text-[#71767b]">
+              {" "}
+              · <XAge iso={n.at} />
+            </span>
+          )}
         </span>
         {post === undefined ? null : (
           <span className="line-clamp-3 text-[15px] leading-5 text-[#71767b]">

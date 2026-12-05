@@ -26,6 +26,8 @@ export const DesktopCommand = Schema.Union([
     type: Schema.Literal("sessionPost"),
     text: Schema.String,
     mediaPaths: Schema.Array(Schema.String),
+    /** Each file's alt text, in mediaPaths' order, typed in X's own image description; "" skips one. */
+    alts: Schema.optional(Schema.Array(Schema.String)),
     replyToPostId: Schema.optional(XId),
     /** Set in X's own composer before Post; absent means X's default, everyone. */
     replySettings: Schema.optional(ReplySettings),
@@ -402,6 +404,15 @@ export interface EngineSpace {
   readonly total: number | null;
 }
 
+/** The profile's birthday, with separate visibility for the day and year. */
+export interface EngineBirthday {
+  readonly month: number;
+  readonly day: number;
+  readonly year: number | null;
+  readonly visibility: string | null;
+  readonly yearVisibility: string | null;
+}
+
 /** A person as X lists them (search People, Who to follow, a profile's header). */
 export interface EngineUser {
   readonly userId: string;
@@ -433,6 +444,13 @@ export interface EngineUser {
   } | null;
   /** A creator who offers Subscriptions (X's Subs tab); absent when the response did not say. */
   readonly offersSubscriptions?: boolean;
+  readonly subscribed?: boolean;
+  readonly canMessage?: boolean;
+  /** Only from the user's profile response. Timelines can carry less detail. */
+  readonly profileDetails?: {
+    readonly category: string | null;
+    readonly birthday: EngineBirthday | null;
+  };
 }
 
 /** A trend on Explore; `url` is the x.com page it opens (a search, or X's trend page). */
@@ -731,6 +749,12 @@ export type GrokCapture =
   | { readonly kind: "chunk"; readonly stream: string; readonly line: string }
   | { readonly kind: "end"; readonly stream: string };
 
+/** One of X's buttons under a thread's replies: the cursor it fetches with, and X's words for it. */
+export interface EngineReplyMore {
+  readonly cursor: string;
+  readonly label: string;
+}
+
 export interface EngineBatch {
   readonly op: string;
   readonly key: string | null;
@@ -762,6 +786,8 @@ export interface EngineBatch {
   readonly exploreTabs: ReadonlyArray<EngineExploreTab> | null;
   /** The signed-in account, from X's own Viewer call or X's nav. */
   readonly viewer: EngineViewer | null;
+  /** X refused this call with 429 (rate-limited the account) until then, an ISO time. */
+  readonly rateLimitedUntil?: string;
   /** NBA games in X's order: a team's schedule, the day's scoreboard, one game's own calls. */
   readonly games?: ReadonlyArray<EngineGame>;
   /** X's GIF search results, in X's order: only on GifSearch, empty when X found none. */
@@ -770,6 +796,11 @@ export interface EngineBatch {
   readonly formatting?: boolean;
   /** X's prompt in this timeline, when it lists one (see `EnginePrompt`). */
   readonly prompt?: EnginePrompt;
+  /**
+   * X's buttons under a thread's replies (TweetDetail's ShowMoreThreads and ShowMoreThreadsPrompt
+   * cursors: Show more replies, Show probable spam), in X's order and words.
+   */
+  readonly replyMore?: ReadonlyArray<EngineReplyMore>;
   /**
    * X's Post Analytics for the post `key` names (TweetActivityQuery, only ever the user's own), by
    * X's metric name: `Impressions`, `Engagements`, `DetailExpands`, `ProfileVisits`, `LinkClicks`,
@@ -782,6 +813,10 @@ export interface EngineBatch {
    * you know only when it is above 0.
    */
   readonly knownFollowers?: number;
+  /** The first people named by the same response, for the profile header. */
+  readonly knownFollowerPreview?: ReadonlyArray<
+    Pick<EngineUser, "userId" | "handle" | "name" | "avatarUrl">
+  >;
   /** What one of X's own Edit profile saves just changed on the user's profile. */
   readonly profileSaved?: EngineProfileSave;
   /**

@@ -1,7 +1,17 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { createFileRoute, Link, useNavigate, useRouter } from "@tanstack/react-router";
 import type { EnginePrompt, EngineUser } from "@xtend/contracts";
-import { BellPlus, BellRing, CalendarDays, Link2, MapPin, MoreHorizontal } from "lucide-react";
+import {
+  Balloon,
+  BellPlus,
+  BellRing,
+  BriefcaseBusiness,
+  CalendarDays,
+  Link2,
+  Mail,
+  MapPin,
+  MoreHorizontal,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { fmt } from "../components/analyze/ui";
@@ -12,6 +22,7 @@ import { XTabs, XTitle } from "../components/xnative/XColumn";
 import { FollowButton, SubscribeButton } from "../components/xnative/FollowButton";
 import { useXPress } from "../components/xnative/useXPress";
 import { Menu, MenuItem } from "../components/ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { Affiliate, Avatar, Verified } from "../components/xnative/XPostView";
 import { engineAtom, type ProfileTab, profileSurface, userByHandle } from "../state/engine";
 import {
@@ -23,6 +34,7 @@ import {
   xOverAtom,
   xProfileMenu,
   xProfileMenuPress,
+  xProfileMessage,
   xUrlAtom,
 } from "../state/x";
 
@@ -30,7 +42,7 @@ const TABS = [
   { id: "posts", label: "Posts", path: "" },
   { id: "replies", label: "Replies", path: "/with_replies" },
   { id: "reposts", label: "Reposts", path: "/reposts" },
-  // X shows Subs for creators who offer Subscriptions.
+  // X shows Subs for creators who offer Subscriptions and accounts you subscribe to.
   { id: "subs", label: "Subs", path: "/subs" },
   { id: "highlights", label: "Highlights", path: "/highlights" },
   { id: "articles", label: "Articles", path: "/articles" },
@@ -178,7 +190,11 @@ function SubsPrompt({
   readonly prompt: EnginePrompt | undefined;
 }) {
   return (
-    <section data-x="subs" className="border-b border-border px-4 py-3">
+    <section
+      aria-label="Subscription posts"
+      data-x="subs"
+      className="border-b border-border px-4 py-3"
+    >
       <h2 className="text-[20px] font-extrabold">{name}'s Subscription posts</h2>
       {prompt === undefined ? null : (
         <div className="mt-3 flex flex-col items-start gap-2">
@@ -192,6 +208,28 @@ function SubsPrompt({
 }
 
 const JOINED = new Intl.DateTimeFormat("en", { month: "long", year: "numeric" });
+const BIRTHDAY = new Intl.DateTimeFormat("en", { month: "long", day: "numeric", timeZone: "UTC" });
+const BIRTHDATE = new Intl.DateTimeFormat("en", { dateStyle: "long", timeZone: "UTC" });
+const FOLLOWER_NAMES = new Intl.ListFormat("en");
+
+function birthdayLabel(user: EngineUser | undefined, own: boolean, following: boolean) {
+  const birthday = user?.profileDetails?.birthday;
+  if (birthday == null) return null;
+  const visible = (to: string | null) =>
+    own ||
+    to === "Public" ||
+    (to === "Followers" && following) ||
+    (to === "Following" && user?.followsYou === true) ||
+    (to === "MutualFollow" && following && user?.followsYou === true);
+  if (!visible(birthday.visibility)) return null;
+  const showYear = birthday.year !== null && visible(birthday.yearVisibility);
+  const date = Date.UTC(
+    showYear ? (birthday.year ?? 2000) : 2000,
+    birthday.month - 1,
+    birthday.day,
+  );
+  return (showYear ? BIRTHDATE : BIRTHDAY).format(date);
+}
 
 /**
  * A profile, drawn by Xtend from the engine on x.com/<handle>: X's header (banner, bio, counts)
@@ -235,13 +273,29 @@ function ProfileScreen() {
   )
     setFollowed(undefined);
   const tabs = TABS.filter(
-    (t) => (t.id !== "likes" || own) && (t.id !== "subs" || user?.offersSubscriptions === true),
+    (t) =>
+      (t.id !== "likes" || own) &&
+      (t.id !== "subs" || user?.offersSubscriptions === true || user?.subscribed === true),
   );
   const surface = current.id === "likes" ? "likes" : profileSurface(current.id, userId);
-  const prompt = current.id === "subs" ? engine.prompts.get(surface) : undefined;
+  const prompt =
+    current.id === "subs" && user?.subscribed !== true ? engine.prompts.get(surface) : undefined;
   const name = user?.name ?? seen?.author.name ?? handle;
+  const following = followed?.userId === userId ? followed.following : user?.youFollow === true;
+  const birthday = birthdayLabel(user, own, following);
+  const category = user?.profileDetails?.category ?? null;
+  const known = own ? undefined : engine.knownFollowers.get(userId);
   const { blocked, setToast } = useXPress();
   const setOver = useAtomSet(xOverAtom);
+  const message = async () => {
+    if (user === undefined) return;
+    if (window.desktopBridge === undefined)
+      return setToast({ text: "Message opens X's composer in the desktop app." });
+    const why = blocked();
+    if (why !== null) return setToast({ text: why });
+    if ((await xProfileMessage(handle, setOver)) === null)
+      setToast({ text: "X did not open the message composer. Try again in a moment." });
+  };
   // X's own Edit profile over the main area; what X saves shows here from X's answer. X may end its
   // Set up profile on another page, so the engine comes back to this one after.
   const editProfile = async () => {
@@ -251,6 +305,7 @@ function ProfileScreen() {
     if (why !== null) return setToast({ text: why });
     const shown = await xEditProfile(handle, setOver);
     if (shown === false) setToast({ text: "X did not open Edit profile. Try again in a moment." });
+    else if (shown === "imagine") void navigate({ to: "/imagine" });
     else if (shown) open();
   };
 
@@ -282,23 +337,35 @@ function ProfileScreen() {
             <img src={user.bannerUrl} alt="" className="aspect-[3/1] w-full object-cover" />
           )}
           <div className="px-4 pb-3">
-            <div className="flex items-start justify-between">
-              <span className="-mt-[15%] block rounded-full border-4 border-black bg-black">
+            <div className="flex items-start justify-between gap-2">
+              <span className="-mt-[15%] block shrink-0 rounded-full border-4 border-black bg-black">
                 <Avatar
                   url={user?.avatarUrl ?? seen?.avatarUrl ?? null}
                   size={133}
                   square={user?.avatarShape === "Square"}
                 />
               </span>
-              <div className="flex gap-2 pt-3">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
                 {own ? null : <ProfileMenu handle={handle} />}
+                {!own && user?.canMessage === true ? (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label="Message"
+                          className="grid size-9 cursor-pointer place-items-center rounded-full border border-white/[0.35] transition-colors duration-150 hover:bg-white/[0.06]"
+                          onClick={() => void message()}
+                        />
+                      }
+                    >
+                      <Mail className="size-5" />
+                    </TooltipTrigger>
+                    <TooltipPopup>Message</TooltipPopup>
+                  </Tooltip>
+                ) : null}
                 {own || user === undefined ? null : (
-                  <ProfileBell
-                    handle={handle}
-                    following={
-                      followed?.userId === user.userId ? followed.following : user.youFollow
-                    }
-                  />
+                  <ProfileBell handle={handle} following={following} />
                 )}
                 <button
                   type="button"
@@ -311,6 +378,11 @@ function ProfileScreen() {
                   user={user}
                   onFollowed={(userId, following) => setFollowed({ userId, following })}
                 />
+                {own ? null : user?.subscribed === true ? (
+                  <span className="px-2 text-[14px] font-bold">Subscribed</span>
+                ) : user?.offersSubscriptions === true ? (
+                  <SubscribeButton user={user} />
+                ) : null}
                 {own ? (
                   <button
                     type="button"
@@ -347,6 +419,12 @@ function ProfileScreen() {
             )}
             {user === undefined ? null : (
               <p className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-[15px] text-[#71767b]">
+                {category === null ? null : (
+                  <span className="flex items-center gap-1">
+                    <BriefcaseBusiness className="size-[18px]" />
+                    {category}
+                  </span>
+                )}
                 {user.location === null || user.location === "" ? null : (
                   <span className="flex items-center gap-1">
                     <MapPin className="size-[18px]" />
@@ -370,6 +448,12 @@ function ProfileScreen() {
                   <span className="flex items-center gap-1">
                     <CalendarDays className="size-[18px]" />
                     Joined {JOINED.format(new Date(user.joinedAt))}
+                  </span>
+                )}
+                {birthday === null ? null : (
+                  <span className="flex items-center gap-1">
+                    <Balloon className="size-[18px]" />
+                    Born {birthday}
                   </span>
                 )}
               </p>
@@ -399,6 +483,39 @@ function ProfileScreen() {
                   Followers
                 </Link>
               </p>
+            )}
+            {known === undefined ? null : known.count === 0 ? (
+              <p className="mt-3 text-[13px] text-[#71767b]">
+                Not followed by anyone you're following
+              </p>
+            ) : (
+              <Link
+                to="/u/$handle/people"
+                params={{ handle }}
+                search={{ tab: "followers_you_follow" }}
+                className="mt-3 flex w-fit items-center gap-2 text-[13px] text-[#71767b] hover:underline"
+              >
+                {known.preview.length === 0 ? null : (
+                  <span className="flex shrink-0 -space-x-1.5">
+                    {known.preview.map((person) => (
+                      <span key={person.userId} className="rounded-full ring-2 ring-black">
+                        <Avatar url={person.avatarUrl} size={20} />
+                      </span>
+                    ))}
+                  </span>
+                )}
+                <span>
+                  Followed by{" "}
+                  {FOLLOWER_NAMES.format([
+                    ...known.preview.map((person) => person.name),
+                    ...(known.count > known.preview.length
+                      ? [
+                          `${fmt(known.count - known.preview.length)} ${known.preview.length === 0 ? "people you follow" : "others you follow"}`,
+                        ]
+                      : []),
+                  ])}
+                </span>
+              </Link>
             )}
           </div>
           <TeamSchedule userId={userId} />

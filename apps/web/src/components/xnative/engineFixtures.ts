@@ -452,6 +452,8 @@ export const earlierSpaces = (
   });
 /** A made-up Space X answers with no Space, as for one ended and removed. */
 export const GONE_SPACE = "900000700007";
+/** Someone's made-up scheduled Space, whose page offers Set reminder. */
+export const UPCOMING_SPACE = "900000700008";
 /** The user's own made-up ended broadcast, with X's numbers for it. */
 export const ENDED_BROADCAST = "900000800001";
 /** The made-up news story the first Today's News row opens. */
@@ -827,7 +829,16 @@ export function synth(): Readonly<Record<string, Fixture>> {
     meta: meta("post", "A post page: the focal post with a photo and four replies", [
       `/post/${focal.postId}?h=${focal.author.handle}`,
     ]),
-    batches: [batch("TweetDetail", focal.postId, [focal, ...replies], { users: PEOPLE })],
+    // X's thread with more behind its button; one page, so no cursor to scroll for more.
+    batches: [
+      batch("TweetDetail", focal.postId, [focal, ...replies], {
+        users: PEOPLE.map((user) =>
+          user.userId === focal.author.userId ? { ...user, offersSubscriptions: true } : user,
+        ),
+        bottom: null,
+        replyMore: [{ cursor: "show-more-replies", label: "Show more replies" }],
+      }),
+    ],
   };
 
   // An X Article: its post carries the card, X's reader page the body. Built apart from `say` so
@@ -911,7 +922,15 @@ export function synth(): Readonly<Record<string, Fixture>> {
     ],
   };
 
-  const profileUser = PEOPLE[0]!;
+  const profileUser: EngineUser = {
+    ...PEOPLE[0]!,
+    offersSubscriptions: true,
+    canMessage: true,
+    profileDetails: {
+      category: "Writer",
+      birthday: { month: 6, day: 12, year: 1994, visibility: "Public", yearVisibility: "Self" },
+    },
+  };
   const pinned = say(
     0,
     "Start here: everything I learned growing an account from zero to 48k.",
@@ -930,6 +949,17 @@ export function synth(): Readonly<Record<string, Fixture>> {
         users: [{ ...profileUser, pinnedPostId: pinned.postId }],
       }),
       batch("UserTweets", profileUser.userId, own, { users: PEOPLE }),
+      batch("FriendsFollowingList", profileUser.userId, [], {
+        top: null,
+        bottom: null,
+        knownFollowers: 5,
+        knownFollowerPreview: PEOPLE.slice(3, 6).map(({ userId, handle, name, avatarUrl }) => ({
+          userId,
+          handle,
+          name,
+          avatarUrl,
+        })),
+      }),
     ],
   };
 
@@ -1008,21 +1038,6 @@ export function synth(): Readonly<Record<string, Fixture>> {
             postIds: [mentionPost.postId],
           },
         ],
-      }),
-    ],
-  };
-
-  const query = "design system";
-  const search: Fixture = {
-    meta: meta("search", `Search "${query}": Top posts and People`, [
-      `/search?q=${encodeURIComponent(query)}&f=top`,
-      `/search?q=${encodeURIComponent(query)}&f=people`,
-    ]),
-    batches: [
-      batch("SearchTimeline", `Top:${query}`, [focal, ...forYou.slice(0, 3)], { users: PEOPLE }),
-      batch("SearchTimeline", `People:${query}`, [], {
-        users: PEOPLE,
-        people: PEOPLE.slice(0, 5).map((u) => u.userId),
       }),
     ],
   };
@@ -1161,6 +1176,35 @@ export function synth(): Readonly<Record<string, Fixture>> {
       batch("ListByRestId", `list:${owned.listId}`, [], { lists: [{ ...owned, group: null }] }),
       batch("ListLatestTweetsTimeline", `list:${owned.listId}`, forYou.slice(0, 3), {
         users: PEOPLE,
+      }),
+    ],
+  };
+
+  const query = "design system";
+  const search: Fixture = {
+    meta: meta("search", `Search "${query}": Top posts, People, Media and Lists`, [
+      `/search?q=${encodeURIComponent(query)}&f=top`,
+      `/search?q=${encodeURIComponent(query)}&f=people`,
+      `/search?q=${encodeURIComponent(query)}&f=media`,
+      `/search?q=${encodeURIComponent(query)}&f=lists`,
+    ]),
+    batches: [
+      batch("SearchTimeline", `Top:${query}`, [focal, ...forYou.slice(0, 3)], { users: PEOPLE }),
+      batch("SearchTimeline", `People:${query}`, [], {
+        users: PEOPLE,
+        people: PEOPLE.slice(0, 5).map((u) => u.userId),
+      }),
+      batch(
+        "SearchTimeline",
+        `Media:${query}`,
+        [...new Map([focal, ...following, ...forYou].map((p) => [p.postId, p])).values()].filter(
+          (p) => p.hasMedia,
+        ),
+        { users: PEOPLE },
+      ),
+      // Search results name no section a List sits in.
+      batch("SearchTimeline", `Lists:${query}`, [], {
+        lists: [discover, owned].map((l) => ({ ...l, group: null })),
       }),
     ],
   };
@@ -1865,11 +1909,30 @@ export function synth(): Readonly<Record<string, Fixture>> {
   const gonePost = say(4, "Rewatch our launch Space from last month.", 600, {
     spaceId: GONE_SPACE,
   });
+  const upcomingPost = say(2, "Thursday: an hour on onboarding emails people open.", 45, {
+    spaceId: UPCOMING_SPACE,
+  });
+  const upcoming: EngineSpace = {
+    ...liveSpace,
+    spaceId: UPCOMING_SPACE,
+    state: "NotStarted",
+    title: "Onboarding emails people open",
+    scheduledStart: new Date(Date.parse(SYNTH_AT) + 2 * DAY).toISOString(),
+    startedAt: null,
+    listening: null,
+    people: liveSpace.people.slice(0, 1),
+    total: null,
+  };
   const spaces: Fixture = {
     meta: meta(
       "spaces",
-      "A post with a live Space's card and X's answer for it; your recorded Space with its captions and X's Space analytics",
-      [`/post/${spacePost.postId}`, `/spaces/${RECORDED_SPACE}`, "/analyze?tab=x-spaces"],
+      "A post with a live Space's card and X's answer for it; someone's scheduled Space; your recorded Space with its captions and X's Space analytics",
+      [
+        `/post/${spacePost.postId}`,
+        `/post/${upcomingPost.postId}`,
+        `/spaces/${RECORDED_SPACE}`,
+        "/analyze?tab=x-spaces",
+      ],
     ),
     batches: [
       batch("TweetDetail", spacePost.postId, [spacePost], { users: PEOPLE, bottom: null }),
@@ -1927,6 +1990,8 @@ export function synth(): Readonly<Record<string, Fixture>> {
         },
       }),
       batch("TweetDetail", gonePost.postId, [gonePost], { users: PEOPLE, bottom: null }),
+      batch("TweetDetail", upcomingPost.postId, [upcomingPost], { users: PEOPLE, bottom: null }),
+      batch("AudioSpaceById", UPCOMING_SPACE, [], { spaces: [upcoming] }),
     ],
   };
 

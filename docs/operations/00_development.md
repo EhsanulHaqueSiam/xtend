@@ -203,7 +203,9 @@ Both need `pnpm build` first.
   press checks go through the app's X buttons. A seeded dev home starts with them off; turn on
   Settings, X session, "Act through my X session for what I click" in the dev desktop. Each run's
   results go to `~/Pictures/xtend-ui/bench/<branch>/<time>.json` (every check's pass, time and
-  detail, the commit and flags) for comparing runs and citing in a PR.
+  detail, the commit and flags) for comparing runs and citing in a PR. Against an installed build
+  they go to `bench/v<version>/` instead, beside a one-line release note (see
+  [Nightlies](#nightlies-bench-then-keep-or-roll-back)).
 - The bench paces itself across invocations from those files (any branch, matched by a hash of
   the signed-in user id): each round records the X calls it made, and a round waits, saying until
   when, while the account's rounds in the last 15 minutes plus its own estimate would pass 2,800
@@ -316,11 +318,55 @@ files as workflow artifacts and publishes nothing.
 
 The app (`apps/desktop/src/updates.ts`) follows the channel it was built on until the user picks
 the other in Settings, Service, checks at start and hourly, and shows "Restart to update" once a
-build is downloaded. macOS builds are unsigned until the `CSC_LINK` and `CSC_KEY_PASSWORD`
-secrets exist, and Squirrel.Mac will not install into an unsigned app, so on macOS the app links
-to the release instead; notarization also needs the Apple ID secrets and `mac.notarize: true`
-in `electron-builder.yml`. The repo is public, which the updater needs: GitHub Releases of a
+build is downloaded. CI signs macOS builds once the `CSC_LINK` and `CSC_KEY_PASSWORD` secrets
+exist and notarizes them once `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` do
+(`gh secret set <name>`). Squirrel.Mac installs only into a Developer ID signed app, so the app
+asks `codesign` at start and, unsigned, links to the release instead. The repo is public, which the updater needs: GitHub Releases of a
 private repo need a token the app must not carry.
+
+### Nightlies: bench, then keep or roll back
+
+Each nightly is benched as installed, not only as a dev desktop, and its release says how it went.
+Its notes open with `Engine bench: not run on this build yet.`; CI cannot run the bench, which
+needs your signed-in X account.
+
+1. Install the nightly the usual way (Restart to update, or download it from the release). Quit
+   Xtend, tray included: a second launch hands over to the running one.
+2. Start it with the DevTools port open. While it is open, any local process can read the X
+   session, so quit and start Xtend normally when the bench is done.
+   - Linux: `./Xtend-<version>-x86_64.AppImage --remote-debugging-port=9223`
+   - macOS: `open -a Xtend --args --remote-debugging-port=9223`
+   - Windows: `& "$env:LOCALAPPDATA\Programs\Xtend\Xtend.exe" --remote-debugging-port=9223`
+3. Run the bench the way you would on a dev desktop, from any checkout:
+   `XTEND_REMOTE_DEBUG=9223 node apps/desktop/scripts/engine-bench.mjs --runs 3 --pause 300`.
+   It reads the build's version from the app, writes to `~/Pictures/xtend-ui/bench/v<version>/`,
+   and ends with `release note -> <time>.md`: one line with the build, the machine and the pass
+   counts, never a handle or a post.
+4. Put that line in the release in place of the placeholder:
+
+   ```sh
+   v=0.0.3-nightly.20261204.41
+   note=$(ls -t ~/Pictures/xtend-ui/bench/v$v/*.md | head -1)
+   { cat "$note"; gh release view "v$v" --json body -q .body | grep -v '^Engine bench:'; } > notes.md
+   gh release edit "v$v" --notes-file notes.md && rm notes.md
+   ```
+
+A failing nightly is rolled back on the machine that runs it:
+
+- **Linux.** Before the updater replaces the AppImage it deletes the running one, so the app first
+  keeps it beside the new one as `Xtend-previous.AppImage` (a hard link, `keepPreviousAppImage` in
+  `apps/desktop/src/rollback.ts`). To roll back, quit Xtend and run `Xtend-previous.AppImage`. That
+  build never updates itself, or it would reinstall the build you left; start the newer AppImage
+  again once a fixed nightly is out. Installing by hand, keep the old file until the new one is
+  benched.
+- **Windows.** Run the previous release's `Xtend-<version>-<arch>.exe`; it installs over the
+  newer one. The app downloads the newest nightly again and installs it when you quit, so this
+  rollback lasts until then.
+- **macOS.** Drag the previous release's app from its `.dmg` over the installed one. An unsigned
+  build never installs updates, so it stays; a signed one updates on quit, as on Windows.
+
+Every nightly stays on the Releases page as a prerelease, so any earlier build can be installed
+the same way.
 
 `.github/workflows/desktop-preview.yml` builds an unsigned arm64 macOS app and the AppImage for
 every pull request that touches the app, runs `pnpm release:smoke` on each, and uploads them as

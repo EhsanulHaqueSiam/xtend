@@ -30,6 +30,7 @@ import {
   gameSurface,
   type EngineState,
   gifSurface,
+  hiddenSurface,
   hideTrend,
   inspirationSurface,
   listFollowing,
@@ -151,6 +152,18 @@ it("keeps X's order, leaves quoted posts out of the list, and holds newer posts 
   expect(state.waiting.following).toEqual(["3"]);
   state = showWaiting(state, "following");
   expect(state.lists.following).toEqual(["3", "2", "1", "0"]);
+
+  // Following sorted Popular is its own list, and the sort X shows now.
+  expect(state.followingSort).toBe("Recent");
+  state = mergeBatch(
+    state,
+    batch("HomeLatestTimeline", [post("1", "2026-10-31T01:00:00Z")], { key: "popular" }),
+  );
+  expect([state.followingSort, state.lists["following:popular"], state.lists.following]).toEqual([
+    "Popular",
+    ["1"],
+    ["3", "2", "1", "0"],
+  ]);
 
   // An operation no screen draws only feeds the store.
   state = mergeBatch(state, batch("UserFollowers", [post("7", "2026-10-29T00:00:00Z")]));
@@ -313,11 +326,17 @@ it("files pinned Home tabs, Lists, Communities and Explore tabs under their own 
     "search:Latest:from:theo",
     "search",
   ]);
+  // X's Lists tab is a search of its own, which lists Lists, not posts.
+  expect(surfacesOf({ op: "SearchTimeline", key: "Lists:react" })).toEqual([
+    "search:Lists:react",
+    "search",
+  ]);
   expect(surfacesOf({ op: "TweetDetail", key: "42" })).toEqual(["post:42", "post"]);
   expect(surfacesOf({ op: "TweetDetail", key: "42:Recency" })).toEqual([
     postSurface("42", "Recency"),
     "post",
   ]);
+  expect(surfacesOf({ op: "ModeratedTimeline", key: "42" })).toEqual([hiddenSurface("42")]);
   expect(surfacesOf({ op: "Retweeters", key: "42" })).toEqual(["reposters:42"]);
   expect(surfacesOf({ op: "Favoriters", key: "42" })).toEqual(["likers:42"]);
   expect(surfacesOf({ op: "ListMembers", key: "list:12" })).toEqual(["listMembers:12"]);
@@ -875,13 +894,47 @@ it("keeps notifications in X's order, newer on top, people by surface, and follo
   expect([...state.asked]).toEqual([["5", false]]);
   expect(askFollow(state, "5", null).asked.size).toBe(0);
 
-  // A creator's Subscriptions hold when a later response names them without saying.
+  // A timeline can carry less detail than the profile it names.
+  const profileDetails = { category: "Writer", birthday: null };
   state = mergeBatch(
     state,
-    batch("UserByScreenName", [], { users: [{ ...user("5", "theo"), offersSubscriptions: true }] }),
+    batch("UserByScreenName", [], {
+      users: [
+        {
+          ...user("5", "theo"),
+          offersSubscriptions: true,
+          subscribed: true,
+          canMessage: true,
+          profileDetails,
+        },
+      ],
+    }),
   );
   state = mergeBatch(state, batch("Other", [], { users: [user("5", "theo")] }));
-  expect(state.users.get("5")?.offersSubscriptions).toBe(true);
+  expect(state.users.get("5")).toMatchObject({
+    offersSubscriptions: true,
+    subscribed: true,
+    canMessage: true,
+    profileDetails,
+  });
+  state = mergeBatch(
+    state,
+    batch("UserByScreenName", [], {
+      users: [
+        {
+          ...user("5", "theo"),
+          subscribed: false,
+          canMessage: false,
+          profileDetails: { category: null, birthday: null },
+        },
+      ],
+    }),
+  );
+  expect(state.users.get("5")).toMatchObject({
+    subscribed: false,
+    canMessage: false,
+    profileDetails: { category: null },
+  });
 });
 
 it("keeps X's Subs prompt per profile across X's next page, until X lists posts there", () => {
@@ -1214,6 +1267,35 @@ it("keeps a post's context and ad mark per page, and lets a thread's newer repli
     batch("TweetDetail", [post("3", "2026-10-31T01:00:00Z")], { key: "2", cursor: "t" }),
   );
   expect([at(state.lists, "post:2"), at(state.waiting, "post:2")]).toEqual([["2", "3"], []]);
+});
+
+it("keeps X's buttons under a thread's replies until the page they fetch answers", () => {
+  const at0 = "2026-10-31T00:00:00Z";
+  const more = { cursor: "m", label: "Show more replies" };
+  const spam = { cursor: "s", label: "Show probable spam" };
+  let state = mergeBatch(
+    emptyEngine,
+    batch("TweetDetail", [post("1", at0), post("2", at0)], {
+      key: "1",
+      top: "t",
+      replyMore: [more],
+    }),
+  );
+  expect(state.replyMore["post:1"]).toEqual([more]);
+  // Newer replies on top leave the button where it was.
+  state = mergeBatch(state, batch("TweetDetail", [post("5", at0)], { key: "1", cursor: "t" }));
+  expect(state.replyMore["post:1"]).toEqual([more]);
+  // Show more replies: X's next replies go under the ones shown, with X's next button.
+  state = mergeBatch(
+    state,
+    batch("TweetDetail", [post("3", at0)], { key: "1", cursor: "m", replyMore: [spam] }),
+  );
+  expect([at(state.lists, "post:1"), state.replyMore["post:1"]]).toEqual([
+    ["1", "2", "5", "3"],
+    [spam],
+  ]);
+  state = mergeBatch(state, batch("TweetDetail", [post("4", at0)], { key: "1", cursor: "s" }));
+  expect([at(state.lists, "post:1").at(-1), state.replyMore["post:1"]]).toEqual(["4", []]);
 });
 
 it("lists a pinned post X also shows quoted, in X's entry order", () => {
@@ -1717,4 +1799,19 @@ it("swaps a version in without a phantom pill, merges both threads, and puts a r
   state = mergeBatch(state, batch("CreateTweet", [reply("950", "701")]));
   expect(at(state.lists, postSurface("703"))).toEqual(["703", "950", "900", "600"]);
   expect(state.posts.get("703")?.metrics.replies).toBe(1);
+});
+
+it("holds X's rate limit apart from the lists, so they keep what X sent before it", () => {
+  const listed = mergeBatch(
+    emptyEngine,
+    batch("HomeTimeline", [post("1", "2026-10-29T00:00:00Z")]),
+  );
+  const limited = mergeBatch(
+    listed,
+    batch("HomeTimeline", [], { rateLimitedUntil: "2026-12-04T10:07:00.000Z" }),
+  );
+  expect([limited.rateLimitedUntil, limited.lists]).toEqual([
+    "2026-12-04T10:07:00.000Z",
+    listed.lists,
+  ]);
 });
