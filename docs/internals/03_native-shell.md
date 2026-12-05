@@ -73,8 +73,16 @@ store in its page. Its embed draws into open shadow roots on X's host divs
 screen is open, into an atom of its own: never an engine batch, the service, a log or the bench,
 which counts rows only. Opening a conversation marks it read in X, so the engine opens one only
 for the user's click (a reload, Back, Forward or relaunch opens nothing: a saved conversation URL
-comes back as its Chat list) and leaves it when the screen goes. X's passcode screen shows over the main
-area for the user to type, as X's own dialogs do. In the side panel's width X draws the inbox or
+comes back as its Chat list) and leaves it when the screen goes. X's passcode screens (welcome,
+create, confirm, enter) are drawn natively from X's markup; each key the user types goes straight
+into X's own field as a keystroke, one at a time once X drew the one before, and only the count X's
+field holds is read, so the passcode is never in Xtend's state, logs or the service. X's
+conversation info is a dialog titled out of sight; its pages (info, a time, the safety number, the
+nickname) are told apart by structure and X's icons, never by X's words, which follow the account's
+language. A page Xtend does not draw shows as X's own over the main area. Calls cannot run in the
+session view: X starts one in a popup on call.x.com (`xcalls-sfu-call` in X's embed), which the
+session view's window handler never hosts and whose camera it denies, so Voice and Video show X's
+own info for the user to start it from X. In the side panel's width X draws the inbox or
 a conversation, never both, so the screen keeps the last inbox it read.
 Writing presses X's own controls in those roots, never X's chat API. X draws a message's hover
 bar only for a pointer over it, so the engine sends the bubble a `mouseover` first; X's row

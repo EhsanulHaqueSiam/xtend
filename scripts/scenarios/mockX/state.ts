@@ -152,6 +152,8 @@ export interface MockOptions {
   readonly formatting?: boolean;
   /** X's Chat asks for the account's passcode first, as it does on a new device. */
   readonly chatLocked?: boolean;
+  /** The account has no Chat passcode yet: X's Chat welcomes it and asks it to create one. */
+  readonly chatNoPasscode?: boolean;
   /** The account is past X's free Grok limit: X answers with its SuperGrok upsell. */
   readonly grokLimited?: boolean;
   /** X serves the account its older Grok client (bundle.Grok) at /i/grok, not its newer one. */
@@ -784,7 +786,10 @@ export function createMockState(options: MockOptions = {}) {
   // Bookmark folders, which X keeps to Premium: the fixtures' account has X's claim for them, and
   // a test can take it away. Each folder's posts newest first, with what X's dialogs did since.
   const articles = createMockArticles();
-  const chat = createMockChat(options.chatLocked === true, people);
+  const chat = createMockChat(
+    options.chatLocked === true ? "recover" : options.chatNoPasscode === true ? "new" : null,
+    people,
+  );
   let premium =
     options.premium ?? fixture("GetUserClaims", null)?.claims?.includes(FOLDERS_CLAIM) === true;
   const listed = fixture("BookmarkFoldersSlice", null)?.bookmarkFolders;

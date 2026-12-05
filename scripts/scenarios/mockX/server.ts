@@ -329,7 +329,7 @@ export async function startMockX(
         return send(200, state.spaces.replayChat(id), "text/plain; charset=utf-8");
       }
       case "/__mock/chat-unlock":
-        state.chat.unlock();
+        state.chat.unlock((await readBody(req)).created === true);
         return json({ ok: true });
       case "/__mock/chat":
         return json({ ok: state.chat.write(await readBody(req)) });
