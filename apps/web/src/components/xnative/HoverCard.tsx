@@ -54,7 +54,12 @@ function Card({
   return (
     <div data-x="hover-card" className="flex w-[300px] flex-col gap-3 p-4 text-[15px] leading-5">
       <div className="flex items-start justify-between gap-3">
-        <button type="button" className="cursor-pointer" onClick={openProfile}>
+        <button
+          type="button"
+          aria-label={`Profile of @${author.handle}`}
+          className="cursor-pointer"
+          onClick={openProfile}
+        >
           <Avatar
             url={user?.avatarUrl ?? avatarUrl}
             size={64}
