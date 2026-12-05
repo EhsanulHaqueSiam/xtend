@@ -1,10 +1,12 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import type { EngineModule, EnginePost, EngineTrend } from "@xtend/contracts";
-import { MoreHorizontal, Search } from "lucide-react";
+import { ArrowUpRight, MoreHorizontal, Search } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Menu, MenuItem } from "../components/ui/menu";
+import { XLink } from "../components/ui/x-link";
+import { SearchSuggest } from "../components/xnative/SearchSuggest";
 import { useOpenPost } from "../components/xnative/Timeline";
 import { useXPress } from "../components/xnative/useXPress";
 import { XColumn, XTabs } from "../components/xnative/XColumn";
@@ -17,11 +19,16 @@ import {
   xNavigate,
   xOverAtom,
   xOverEnded,
+  xPanelOpenAtom,
   xPickHomeTab,
   xShows,
   xTrendMenu,
   xTrendMenuPress,
+  xUrlAtom,
 } from "../state/x";
+
+// X's own Trending banner opens this Jetfuel page; X draws its country, category and period filters.
+const GLOBAL_TRENDING = "https://x.com/i/jf/global-trending/home";
 
 type Row =
   | { readonly kind: "group"; readonly name: string }
@@ -149,20 +156,44 @@ function TrendRow({
   );
 }
 
+function EventRow({ trend }: { readonly trend: EngineTrend }) {
+  return (
+    <XLink
+      href={trend.url}
+      className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-white/[0.03]"
+    >
+      <span className="min-w-0">
+        <span className="block truncate text-[15px] font-bold">{trend.name}</span>
+        {trend.context === null ? null : (
+          <span className="block truncate text-[13px] text-muted-foreground">{trend.context}</span>
+        )}
+      </span>
+      <ArrowUpRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+    </XLink>
+  );
+}
+
 /**
  * X's Explore, drawn by Xtend from the engine on x.com/explore: X's own tabs (For you, Trending,
  * News, ...) with their trends, then X's modules and posts in X's order, For you's paging in as it
- * scrolls. A trend opens Xtend's search.
+ * scrolls.
  */
 function ExploreScreen() {
   const { tab } = Route.useSearch();
   const navigate = useNavigate();
   const engine = useAtomValue(engineAtom);
+  const enginePath = URL.parse(useAtomValue(xUrlAtom))?.pathname;
+  const onExplore =
+    enginePath === undefined ||
+    enginePath === "/explore" ||
+    enginePath.startsWith("/explore/tabs/");
+  const panelOpen = useAtomValue(xPanelOpenAtom);
+  const panelWasOpen = useRef(panelOpen);
   const openPost = useOpenPost();
   const [q, setQ] = useState("");
-  const tabs = engine.exploreTabs.map((t) => ({ id: t.timelineId, label: t.label }));
-  const current = tabs.find((t) => t.id === tab) ?? tabs[0];
-  const surface: AnySurface | null = current === undefined ? null : `explore:${current.id}`;
+  const tabs = engine.exploreTabs;
+  const current = tabs.find((t) => t.timelineId === tab) ?? tabs[0];
+  const surface: AnySurface | null = current === undefined ? null : `explore:${current.timelineId}`;
   // X sends a tab whole, so nothing resets here. The first tab is what x.com/explore opens on;
   // the others are picked by their label once it has loaded.
   const label = current === undefined || current === tabs[0] ? null : current.label;
@@ -197,6 +228,11 @@ function ExploreScreen() {
 
   // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- moves the engine (the session view) to this screen's X page while it is open.
   useEffect(open, [open]);
+  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- returns the engine to Explore after the user closes X's event or Global Trending page.
+  useEffect(() => {
+    if (panelWasOpen.current && !panelOpen && !onExplore) open();
+    panelWasOpen.current = panelOpen;
+  }, [onExplore, open, panelOpen]);
 
   const rows: Array<Row> = [];
   if (surface !== null) {
@@ -226,37 +262,49 @@ function ExploreScreen() {
       refresh={{ surfaces: surface === null ? [] : [surface], load: reload }}
       header={
         <>
-          <form
-            className="no-drag mx-4 mt-1.5 mb-1 flex h-[42px] items-center gap-3 rounded-full border border-transparent bg-[#202327] px-4 focus-within:border-[#1d9bf0] focus-within:bg-black"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (q.trim() !== "")
-                void navigate({ to: "/search", search: { q: q.trim(), f: "top" } });
-            }}
-          >
-            <Search className="size-4 shrink-0 text-[#71767b]" />
-            <input
-              aria-label="Search X"
-              placeholder="Search"
-              className="min-w-0 flex-1 bg-transparent text-[15px] outline-hidden placeholder:text-[#71767b]"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
-          </form>
+          <SearchSuggest query={q}>
+            <form
+              className="no-drag mx-4 mt-1.5 mb-1 flex h-[42px] items-center gap-3 rounded-full border border-transparent bg-[#202327] px-4 focus-within:border-[#1d9bf0] focus-within:bg-black"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (q.trim() !== "")
+                  void navigate({ to: "/search", search: { q: q.trim(), f: "top" } });
+              }}
+            >
+              <Search className="size-4 shrink-0 text-[#71767b]" />
+              <input
+                aria-label="Search X"
+                placeholder="Search"
+                className="min-w-0 flex-1 bg-transparent text-[15px] outline-hidden placeholder:text-[#71767b]"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+              />
+            </form>
+          </SearchSuggest>
           {current === undefined ? null : (
             <XTabs
               label="Explore"
-              tabs={tabs}
-              value={current.id}
+              tabs={tabs.map((t) => ({ id: t.timelineId, label: t.label }))}
+              value={current.timelineId}
               onChange={(next) => void navigate({ to: "/explore", search: { tab: next } })}
             />
           )}
+          {current?.id === "trending" ? (
+            <XLink
+              href={GLOBAL_TRENDING}
+              className="no-drag flex items-center justify-between gap-3 border-b border-border px-4 py-3 text-[15px] font-bold hover:bg-white/[0.03]"
+            >
+              Global Trending
+              <ArrowUpRight aria-hidden="true" className="size-4 text-muted-foreground" />
+            </XLink>
+          ) : null}
         </>
       }
     >
       <XRows
         waitKey={surface ?? "explore"}
         onReopen={reload}
+        paged={onExplore}
         items={rows}
         rowKey={(r) =>
           r.kind === "group"
@@ -264,7 +312,9 @@ function ExploreScreen() {
             : r.kind === "rule"
               ? `r:${r.after}`
               : r.kind === "trend"
-                ? `t:${r.trend.name}`
+                ? r.trend.kind === "event"
+                  ? `event:${r.trend.url}`
+                  : `t:${r.trend.name}`
                 : r.kind === "module"
                   ? `m:${r.module.id}`
                   : r.post.postId
@@ -276,7 +326,11 @@ function ExploreScreen() {
           ) : r.kind === "rule" ? (
             <hr className="border-border" />
           ) : r.kind === "trend" ? (
-            <TrendRow key={surface} trend={r.trend} surface={r.surface} index={r.index} />
+            r.trend.kind === "event" ? (
+              <EventRow trend={r.trend} />
+            ) : (
+              <TrendRow key={surface} trend={r.trend} surface={r.surface} index={r.index} />
+            )
           ) : r.kind === "module" ? (
             <WhoToFollow module={r.module} />
           ) : (

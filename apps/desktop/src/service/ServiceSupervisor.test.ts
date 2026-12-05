@@ -27,7 +27,7 @@ class FakeChild extends NodeEvents.EventEmitter {
 
 vi.mock("electron", () => ({ app: { isPackaged: false } }));
 vi.mock("node:child_process", () => ({
-  // No launchd agent loaded.
+  // No OS service loaded.
   spawnSync: () => ({ status: 1 }),
   spawn: (
     _node: string,

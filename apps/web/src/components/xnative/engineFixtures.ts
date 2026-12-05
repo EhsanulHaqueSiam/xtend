@@ -319,10 +319,15 @@ export function scrub(batches: ReadonlyArray<EngineBatch>): ReadonlyArray<Engine
   });
   const trend = (t: EngineTrend, n: number): EngineTrend => {
     const shownName = text(t.name);
+    const eventId = t.kind === "event" ? /\/i\/events\/(\d+)/.exec(t.url)?.[1] : undefined;
     return {
+      ...(eventId === undefined ? {} : { kind: "event" }),
       name: shownName,
       context: t.context === null ? null : text(t.context),
-      url: `https://x.com/search?q=${encodeURIComponent(shownName)}`,
+      url:
+        eventId === undefined
+          ? `https://x.com/search?q=${encodeURIComponent(shownName)}`
+          : `https://x.com/i/events/${id(eventId)}`,
       images: t.images.map((_, i) => placeholder(`trend-${n}-${i}`, 120, 120)),
       group: t.group,
     };
@@ -427,10 +432,20 @@ export const RECORDED_SPACE = "900000700003";
 const SCHEDULED_SPACE = "900000700004";
 /** A made-up Space X answers with no Space, as for one ended and removed. */
 export const GONE_SPACE = "900000700007";
+/** Someone's made-up scheduled Space, whose page offers Set reminder. */
+export const UPCOMING_SPACE = "900000700008";
 /** The user's own made-up ended broadcast, with X's numbers for it. */
 export const ENDED_BROADCAST = "900000800001";
 /** The made-up news story the first Today's News row opens. */
 const STORY_ID = "900000600001";
+export const EXPLORE_EVENT = {
+  kind: "event",
+  name: "The night sky this week",
+  context: "Science",
+  url: "https://x.com/i/events/900000600002",
+  images: [],
+  group: null,
+} satisfies EngineTrend;
 /** One team's made-up standing, the rest of X's columns filled in from its record. */
 const standing = (
   n: string,
@@ -802,7 +817,16 @@ export function synth(): Readonly<Record<string, Fixture>> {
     meta: meta("post", "A post page: the focal post with a photo and four replies", [
       `/post/${focal.postId}?h=${focal.author.handle}`,
     ]),
-    batches: [batch("TweetDetail", focal.postId, [focal, ...replies], { users: PEOPLE })],
+    // X's thread with more behind its button; one page, so no cursor to scroll for more.
+    batches: [
+      batch("TweetDetail", focal.postId, [focal, ...replies], {
+        users: PEOPLE.map((user) =>
+          user.userId === focal.author.userId ? { ...user, offersSubscriptions: true } : user,
+        ),
+        bottom: null,
+        replyMore: [{ cursor: "show-more-replies", label: "Show more replies" }],
+      }),
+    ],
   };
 
   // An X Article: its post carries the card, X's reader page the body. Built apart from `say` so
@@ -886,7 +910,15 @@ export function synth(): Readonly<Record<string, Fixture>> {
     ],
   };
 
-  const profileUser = PEOPLE[0]!;
+  const profileUser: EngineUser = {
+    ...PEOPLE[0]!,
+    offersSubscriptions: true,
+    canMessage: true,
+    profileDetails: {
+      category: "Writer",
+      birthday: { month: 6, day: 12, year: 1994, visibility: "Public", yearVisibility: "Self" },
+    },
+  };
   const pinned = say(
     0,
     "Start here: everything I learned growing an account from zero to 48k.",
@@ -897,14 +929,50 @@ export function synth(): Readonly<Record<string, Fixture>> {
   );
   const own = [pinned, ...following.filter((p) => p.author.userId === profileUser.userId)];
   const profile: Fixture = {
-    meta: meta("profile", `@${profileUser.handle}'s profile: header, pinned post, posts`, [
-      `/u/${profileUser.handle}`,
-    ]),
+    meta: meta(
+      "profile",
+      `@${profileUser.handle}'s profile: header, pinned post, posts, and X's About this account`,
+      [`/u/${profileUser.handle}`, `/u/${profileUser.handle}/about`],
+    ),
     batches: [
       batch("UserByScreenName", profileUser.handle, [], {
         users: [{ ...profileUser, pinnedPostId: pinned.postId }],
       }),
       batch("UserTweets", profileUser.userId, own, { users: PEOPLE }),
+      batch("FriendsFollowingList", profileUser.userId, [], {
+        top: null,
+        bottom: null,
+        knownFollowers: 5,
+        knownFollowerPreview: PEOPLE.slice(3, 6).map(({ userId, handle, name, avatarUrl }) => ({
+          userId,
+          handle,
+          name,
+          avatarUrl,
+        })),
+      }),
+      batch("AboutAccountQuery", profileUser.handle, [], {
+        top: null,
+        bottom: null,
+        about: {
+          userId: profileUser.userId,
+          handle: profileUser.handle,
+          name: profileUser.name,
+          avatarUrl: profileUser.avatarUrl,
+          avatarShape: profileUser.avatarShape,
+          verified: profileUser.verified,
+          verifiedType: profileUser.verifiedType,
+          joinedAt: profileUser.joinedAt,
+          joinedIn: "Portugal",
+          joinedInAccurate: true,
+          basedIn: "Portugal",
+          basedInAccurate: false,
+          verifiedSince: "2023-04-01T00:00:00.000Z",
+          idVerified: true,
+          affiliate: { handle: PEOPLE[2]!.handle, badgeUrl: PEOPLE[2]!.avatarUrl },
+          usernameChanges: { count: 2, lastAt: "2024-08-01T00:00:00.000Z" },
+          connectedVia: "Portugal App Store",
+        },
+      }),
     ],
   };
 
@@ -987,21 +1055,6 @@ export function synth(): Readonly<Record<string, Fixture>> {
     ],
   };
 
-  const query = "design system";
-  const search: Fixture = {
-    meta: meta("search", `Search "${query}": Top posts and People`, [
-      `/search?q=${encodeURIComponent(query)}&f=top`,
-      `/search?q=${encodeURIComponent(query)}&f=people`,
-    ]),
-    batches: [
-      batch("SearchTimeline", `Top:${query}`, [focal, ...forYou.slice(0, 3)], { users: PEOPLE }),
-      batch("SearchTimeline", `People:${query}`, [], {
-        users: PEOPLE,
-        people: PEOPLE.slice(0, 5).map((u) => u.userId),
-      }),
-    ],
-  };
-
   const saved = [forYou[3]!, following[4]!, focal].map((p) => ({ ...p, bookmarked: true }));
   // A Premium account's folders (X's claim for them first): one with two posts, one empty.
   const folders = [
@@ -1062,6 +1115,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
       images: [],
       group: null,
     },
+    EXPLORE_EVENT,
   ];
   // Then Who to follow, and Posts For You: the start of the feed X pages in as it scrolls.
   const recommended = [forYou[1]!, following[0]!, following[1]!, forYou[3]!];
@@ -1073,7 +1127,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
     meta: meta(
       "explore",
       "Explore: For you with Today's News, trends, Who to follow and Posts For You",
-      ["/explore"],
+      ["/explore", "/explore?tab=explore-trending"],
     ),
     batches: [
       batch("ExplorePage", "explore-for-you", recommended, {
@@ -1083,6 +1137,18 @@ export function synth(): Readonly<Record<string, Fixture>> {
         people: whoToFollow.userIds,
         order: [...exploreModules.map((m) => m.id), ...recommended.map((p) => p.postId)],
         modules: exploreModules,
+      }),
+      batch("GenericTimelineById", "explore-trending", [], {
+        trends: Array.from({ length: 30 }, (_, index) => {
+          const name = `#${index + 1}: ${recommended[index % recommended.length]!.text.split(" ").slice(0, 4).join(" ")}`;
+          return {
+            name,
+            context: "Trending",
+            url: `https://x.com/search?q=${encodeURIComponent(name)}`,
+            images: [],
+            group: null,
+          };
+        }),
       }),
     ],
   };
@@ -1136,6 +1202,35 @@ export function synth(): Readonly<Record<string, Fixture>> {
       batch("ListByRestId", `list:${owned.listId}`, [], { lists: [{ ...owned, group: null }] }),
       batch("ListLatestTweetsTimeline", `list:${owned.listId}`, forYou.slice(0, 3), {
         users: PEOPLE,
+      }),
+    ],
+  };
+
+  const query = "design system";
+  const search: Fixture = {
+    meta: meta("search", `Search "${query}": Top posts, People, Media and Lists`, [
+      `/search?q=${encodeURIComponent(query)}&f=top`,
+      `/search?q=${encodeURIComponent(query)}&f=people`,
+      `/search?q=${encodeURIComponent(query)}&f=media`,
+      `/search?q=${encodeURIComponent(query)}&f=lists`,
+    ]),
+    batches: [
+      batch("SearchTimeline", `Top:${query}`, [focal, ...forYou.slice(0, 3)], { users: PEOPLE }),
+      batch("SearchTimeline", `People:${query}`, [], {
+        users: PEOPLE,
+        people: PEOPLE.slice(0, 5).map((u) => u.userId),
+      }),
+      batch(
+        "SearchTimeline",
+        `Media:${query}`,
+        [...new Map([focal, ...following, ...forYou].map((p) => [p.postId, p])).values()].filter(
+          (p) => p.hasMedia,
+        ),
+        { users: PEOPLE },
+      ),
+      // Search results name no section a List sits in.
+      batch("SearchTimeline", `Lists:${query}`, [], {
+        lists: [discover, owned].map((l) => ({ ...l, group: null })),
       }),
     ],
   };
@@ -1840,11 +1935,30 @@ export function synth(): Readonly<Record<string, Fixture>> {
   const gonePost = say(4, "Rewatch our launch Space from last month.", 600, {
     spaceId: GONE_SPACE,
   });
+  const upcomingPost = say(2, "Thursday: an hour on onboarding emails people open.", 45, {
+    spaceId: UPCOMING_SPACE,
+  });
+  const upcoming: EngineSpace = {
+    ...liveSpace,
+    spaceId: UPCOMING_SPACE,
+    state: "NotStarted",
+    title: "Onboarding emails people open",
+    scheduledStart: new Date(Date.parse(SYNTH_AT) + 2 * DAY).toISOString(),
+    startedAt: null,
+    listening: null,
+    people: liveSpace.people.slice(0, 1),
+    total: null,
+  };
   const spaces: Fixture = {
     meta: meta(
       "spaces",
-      "A post with a live Space's card and X's answer for it; your recorded Space with its captions and X's Space analytics",
-      [`/post/${spacePost.postId}`, `/spaces/${RECORDED_SPACE}`, "/analyze?tab=x-spaces"],
+      "A post with a live Space's card and X's answer for it; someone's scheduled Space; your recorded Space with its captions and X's Space analytics",
+      [
+        `/post/${spacePost.postId}`,
+        `/post/${upcomingPost.postId}`,
+        `/spaces/${RECORDED_SPACE}`,
+        "/analyze?tab=x-spaces",
+      ],
     ),
     batches: [
       batch("TweetDetail", spacePost.postId, [spacePost], { users: PEOPLE, bottom: null }),
@@ -1898,6 +2012,40 @@ export function synth(): Readonly<Record<string, Fixture>> {
         },
       }),
       batch("TweetDetail", gonePost.postId, [gonePost], { users: PEOPLE, bottom: null }),
+      batch("TweetDetail", upcomingPost.postId, [upcomingPost], { users: PEOPLE, bottom: null }),
+      batch("AudioSpaceById", UPCOMING_SPACE, [], { spaces: [upcoming] }),
+    ],
+  };
+
+  // An edited post and X's Edit History page for it. Fixed ids, so every other fixture keeps its own.
+  const chain = ["700000000995", "700000000996"];
+  const version = (postId: string, text: string, minutes: number): EnginePost => ({
+    ...focal,
+    postId,
+    text,
+    createdAt: ago(minutes),
+    media: [],
+    hasMedia: false,
+    edits: chain,
+  });
+  const latest = version(
+    chain[1]!,
+    "We just open sourced our design system. MIT licensed, docs included.",
+    40,
+  );
+  const edits: Fixture = {
+    meta: meta("edits", "An edited post: its page and X's Edit History, two versions", [
+      `/post/${latest.postId}/history?h=${latest.author.handle}`,
+      `/post/${latest.postId}?h=${latest.author.handle}`,
+    ]),
+    batches: [
+      batch("TweetDetail", latest.postId, [latest], { users: PEOPLE, bottom: null }),
+      batch(
+        "TweetEditHistory",
+        latest.postId,
+        [latest, version(chain[0]!, "We just open sourced our design system. MIT licensed.", 45)],
+        { users: PEOPLE, top: null, bottom: null },
+      ),
     ],
   };
 
@@ -1918,5 +2066,6 @@ export function synth(): Readonly<Record<string, Fixture>> {
     news,
     sports,
     spaces,
+    edits,
   };
 }

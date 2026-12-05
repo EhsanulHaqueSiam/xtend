@@ -61,7 +61,7 @@ export function xtendRoute(href: string): string | null {
   }
   if (first === undefined || first === "i" || first === "home") return null;
   if (second === "status" && third !== undefined && /^\d+$/.test(third))
-    return `/post/${third}?h=${first}`;
+    return fourth === "hidden" ? `/post/${third}/hidden?h=${first}` : `/post/${third}?h=${first}`;
   // An X Article's reader, by the post that carries it.
   if (second === "article" && third !== undefined && /^\d+$/.test(third))
     return `/article/${third}?h=${first}`;

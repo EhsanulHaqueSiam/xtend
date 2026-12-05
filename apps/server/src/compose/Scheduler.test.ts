@@ -5,9 +5,9 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Events from "../events/Events.ts";
@@ -42,6 +42,7 @@ const xStub = xClientStub({
         });
       return { postId: String(calls.length), costUsd: 0.015 };
     }),
+  uploadMedia: () => Effect.succeed({ mediaId: "9", category: "tweet_image" }),
 });
 
 const layerTest = Scheduler.layerService.pipe(
@@ -57,6 +58,7 @@ const layerTest = Scheduler.layerService.pipe(
       xStub,
       TokenCipher.layerTest,
       Events.layer,
+      FileSystem.layerNoop({ readFile: () => Effect.succeed(new Uint8Array(3)) }),
       desktopStub([], () => Effect.die("no desktop in this test")),
     ),
   ),
@@ -185,7 +187,7 @@ describe("Scheduler", () => {
   );
 
   it.effect(
-    "a due post with media waits queued for the user's click; the session is never driven unattended",
+    "a due post with media goes out at its time through the X API upload; the session is never driven unattended",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW);
@@ -203,20 +205,10 @@ describe("Scheduler", () => {
         });
         yield* drafts.reschedule(d.id, past);
 
-        // The desktop stub dies if anything reaches it. No client is listening yet.
-        expect(yield* scheduler.tick).toEqual([]);
-        // A client connecting after the service started is still told the post needs a click.
-        const heard = yield* (yield* Events.Events).stream.pipe(
-          Stream.take(1),
-          Stream.runCollect,
-          Effect.forkChild,
-        );
-        yield* Effect.yieldNow;
-        expect(yield* scheduler.tick).toEqual([]);
-        const [event] = yield* Fiber.join(heard);
-        expect(event?.payload).toMatchObject({ draftId: d.id, needsClick: true });
-        const after = yield* drafts.get(d.id);
-        expect([after.status, after.attempts, calls]).toEqual(["queued", 0, []]);
+        // The desktop stub dies if anything reaches it.
+        const [posted] = yield* scheduler.tick;
+        expect(posted?.status).toBe("posted");
+        expect(calls).toMatchObject([{ text: "look", mediaIds: ["9"] }]);
       }).pipe(Effect.provide(layerTest)),
   );
 
