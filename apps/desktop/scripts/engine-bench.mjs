@@ -2096,7 +2096,7 @@ const benchmarks = [
     ),
   ],
   [
-    `A profile's "..." holds X's own rows, and About this account opens X's page over the main area`,
+    `A profile's "..." holds X's own rows, and About this account draws X's answer natively`,
     async () => {
       await go("#/u/theo");
       const more = `document.querySelector('[data-x="profile"] button[aria-label="More"]')`;
@@ -2122,20 +2122,27 @@ const benchmarks = [
       await app(
         `[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((m) => m.textContent === "About this account")?.click(), true`,
       );
-      const over = await until(
+      // X's About page loads under Xtend's own screen, which draws X's rows from its answer.
+      const about = await until(
         async () =>
-          (await app(mode)) === "main" &&
+          (await app(mode)) !== "main" &&
           (await enginePath()) === "/theo/about" &&
-          (await app(`location.hash`)).startsWith("#/u/theo"),
+          (await app(`location.hash`)).startsWith("#/u/theo/about") &&
+          (await app(
+            `document.querySelectorAll('ul[aria-label="About this account"] li').length`,
+          )) > 0 &&
+          (await app(
+            `document.querySelector('ul[aria-label="About this account"]').textContent.trim()`,
+          )),
         15_000,
       );
-      // Out of X's page with X's own back arrow.
-      await engine(`document.querySelector('[data-testid="app-bar-back"]')?.click(), true`);
+      await app(`history.back(), true`);
       const back = await until(
-        async () => (await app(mode)) === "hidden" && (await enginePath()) === "/theo",
+        async () => (await enginePath()) === "/theo" && (await app(`location.hash`)) === "#/u/theo",
         10_000,
       );
-      return over && back && `${rows.length} rows in ${ms}ms`;
+      if (!about || !back) console.log(`      ${JSON.stringify({ about, back })}`);
+      return about && back && `${rows.length} rows in ${ms}ms; About: ${about}`;
     },
   ],
   [
