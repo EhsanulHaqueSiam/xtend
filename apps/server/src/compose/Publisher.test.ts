@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
-  ARTICLE_MEDIA_BLOCKED,
+  type ArticleUpload,
   type DesktopCommand,
   DesktopUnavailableError,
   type DraftPatch,
@@ -47,7 +47,8 @@ const article = {
   failure: null as XApiError | null,
   published: null as { readonly articleId: string; readonly postId: string } | null,
   calls: 0,
-  cover: undefined as { readonly mediaId: string; readonly category: string } | undefined,
+  cover: undefined as ArticleUpload | undefined,
+  sets: undefined as ReadonlyMap<number, ReadonlyArray<ArticleUpload>> | undefined,
 };
 // Completed by the next post X accepts, and by the next draft marked posted: a test whose caller
 // leaves mid-thread waits on these instead of on time.
@@ -75,10 +76,11 @@ const draftsWatched = Layer.effect(
   }),
 ).pipe(Layer.provide(DraftStore.layer));
 const articlesFake = Layer.succeed(Articles.Articles)({
-  publish: (_draft, _purpose, cover) =>
+  publish: (_draft, _purpose, cover, sets) =>
     Effect.suspend(() => {
       article.calls++;
       article.cover = cover;
+      article.sets = sets;
       return article.failure !== null
         ? Effect.fail(article.failure)
         : article.published !== null
@@ -162,6 +164,7 @@ const reset = () => {
   article.published = null;
   article.calls = 0;
   article.cover = undefined;
+  article.sets = undefined;
   next.post = null;
   next.posted = null;
 };
@@ -489,9 +492,46 @@ describe("Publisher", () => {
           {
             type: "sessionArticle",
             title: "Two plans",
-            html: "<h1>Why</h1><p>It <strong>worked</strong></p>",
+            parts: [{ kind: "paste", html: "<h1>Why</h1><p>It <strong>worked</strong></p>" }],
             replySettings: "following",
             caption: "Read it",
+          },
+        ]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "a clicked article places its photo sets and GIFs at their blocks through X's own editor",
+    () =>
+      Effect.gen(function* () {
+        reset();
+        const drafts = yield* DraftStore.DraftStore;
+        const publisher = yield* Publisher.Publisher;
+        const d = yield* drafts.create({
+          kind: "article",
+          title: "Desk",
+          body: 'Before\n\n![Our desk](media:1)\n\n![](https://media.giphy.com/b.gif "giphy_b cat")\n\nAfter',
+        });
+        for (const [id, blockIndex, path] of [
+          ["cover", 0, "/m/cover.png"],
+          ["a", 1, "/m/a.png"],
+          ["b", 1, "/m/b.png"],
+        ] as const)
+          yield* drafts.mediaInsert(d.id, { id, blockIndex, path, kind: "image", alt: "" });
+        // The articles fake dies on publish, so the API lane would fail the test.
+        const out = yield* publisher.post(d.id, { ...postNow, clicked: true, sessionOnly: true });
+        expect([out.status, uploads]).toEqual(["posted", []]);
+        expect(desktopCalls).toEqual([
+          {
+            type: "sessionArticle",
+            title: "Desk",
+            parts: [
+              { kind: "paste", html: "<p>Before</p>" },
+              { kind: "media", paths: ["/m/a.png", "/m/b.png"], caption: "Our desk" },
+              { kind: "gif", gif: { id: "giphy_b", query: "cat" }, caption: "" },
+              { kind: "paste", html: "<p>After</p>" },
+            ],
+            coverPath: "/m/cover.png",
           },
         ]);
       }).pipe(Effect.provide(layerTest)),
@@ -514,15 +554,14 @@ describe("Publisher", () => {
           (yield* publisher.post(divided.id, { ...postNow, clicked: true, sessionOnly: true }))
             .error,
         ).toContain("Insert menu");
-        // Images and GIFs go out from neither lane: X's paste drops them, the API uploads none.
+        // X's API has no GIF entity: a GIF goes out only through X's own editor.
         const gif = yield* drafts.create({
           kind: "article",
           title: "T",
-          body: "a\n\n![](https://media.giphy.com/a.gif)",
+          body: 'a\n\n![](https://media.giphy.com/a.gif "giphy_a cat")',
         });
-        expect((yield* publisher.post(gif.id, scheduled)).error).toContain(ARTICLE_MEDIA_BLOCKED);
-        expect((yield* publisher.post(gif.id, { ...postNow, clicked: true })).error).toContain(
-          ARTICLE_MEDIA_BLOCKED,
+        expect((yield* publisher.post(gif.id, scheduled)).error).toContain(
+          "GIFs in the body go out only through Publish now: X's API takes photos",
         );
         expect([desktopCalls, article.calls]).toEqual([[], 0]);
         // X's publish endpoint takes no reply setting.
@@ -774,33 +813,41 @@ describe("Publisher", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("an article's cover goes up through the X API once, with X's draft", () =>
+  it.effect("an article's cover and photo sets go up through the X API once, with X's draft", () =>
     Effect.gen(function* () {
       reset();
       article.published = { articleId: "5", postId: "81" };
       const drafts = yield* DraftStore.DraftStore;
       const publisher = yield* Publisher.Publisher;
       const covered = Effect.gen(function* () {
-        const d = yield* drafts.create({ kind: "article", title: "T", body: "a" });
-        yield* drafts.mediaInsert(d.id, {
-          id: `c-${d.id}`,
-          blockIndex: 0,
-          path: "/m/cover.webp",
-          kind: "image",
-          alt: "",
-        });
+        const d = yield* drafts.create({ kind: "article", title: "T", body: "a\n\n![](media:1)" });
+        for (const [blockIndex, path] of [
+          [0, "/m/cover.webp"],
+          [1, "/m/desk.png"],
+        ] as const)
+          yield* drafts.mediaInsert(d.id, {
+            id: `${blockIndex}-${d.id}`,
+            blockIndex,
+            path,
+            kind: "image",
+            alt: "",
+          });
         return d;
       });
       expect((yield* publisher.post((yield* covered).id, scheduled)).status).toBe("posted");
-      expect([uploads, article.cover]).toEqual([
-        [{ kind: "image", ext: "webp", alt: "", purpose: "plan.scheduler" }],
+      expect([uploads, article.cover, article.sets]).toEqual([
+        [
+          { kind: "image", ext: "webp", alt: "", purpose: "plan.scheduler" },
+          { kind: "image", ext: "png", alt: "", purpose: "plan.scheduler" },
+        ],
         { mediaId: "u1", category: "tweet_image" },
+        new Map([[1, [{ mediaId: "u2", category: "tweet_image" }]]]),
       ]);
-      // A retry after X's draft was made reuses it, cover and all.
+      // A retry after X's draft was made reuses it, cover, photos and all.
       const retried = yield* covered;
       yield* drafts.setOutcome(retried.id, { articleId: "5" });
       expect((yield* publisher.post(retried.id, scheduled)).status).toBe("posted");
-      expect([uploads.length, article.cover]).toEqual([1, undefined]);
+      expect([uploads.length, article.cover, article.sets]).toEqual([2, undefined, new Map()]);
     }).pipe(Effect.provide(layerTest)),
   );
 

@@ -1,4 +1,5 @@
 import {
+  type ArticlePart,
   DESKTOP_COMMAND_LIMIT_MS,
   Desktop_METHODS,
   type DesktopCommand,
@@ -1583,10 +1584,90 @@ const PASTE = `function (html) {
   return this.textContent.trim() !== "";
 }`;
 
+/** The last match of `selector` once there are more than `count`; fails at `deadline`. */
+async function moreThan(
+  cdp: Cdp,
+  selector: string,
+  count: number,
+  deadline: number,
+): Promise<number> {
+  const nodes = await query(cdp, selector);
+  if (nodes.length > count) return nodes.at(-1)!;
+  if (Date.now() >= deadline) throw new Error(`x.com drew nothing new for ${selector}`);
+  await sleep(POLL_MS);
+  return moreThan(cdp, selector, count, deadline);
+}
+
+const FOCUS = "function () { this.focus(); return true; }";
+
 /**
- * Publishes an Article through X's own editor, as the user would: X's create on its Articles page,
- * the title typed, the cover picked in X's own file input and applied in X's crop dialog, the body
- * pasted once, then X's Publish, who can reply and the caption in X's dialog, and its Publish.
+ * The caret at the end of X's Article body, moved by the browser's own command as the End key
+ * moves it, so X's editor (Draft.js) reads it from the page's selection as it does a user's.
+ */
+async function caretToEnd(cdp: Cdp, body: number): Promise<void> {
+  await callOn(cdp, body, FOCUS);
+  for (const type of ["rawKeyDown", "keyUp"] as const)
+    await cdp("Input.dispatchKeyEvent", {
+      type,
+      key: "End",
+      code: "End",
+      windowsVirtualKeyCode: 35,
+      commands: type === "rawKeyDown" ? ["moveToEndOfDocument"] : [],
+    });
+}
+
+/**
+ * Places a photo set (or video) or a GIF at the end of X's Article body as X's own Insert menu
+ * does: Insert, then Media with the files in the file input its dialog opens, or GIF with the
+ * query typed in X's GIF search and the same tile pressed; then X's caption under it.
+ */
+async function insertArticleMedia(
+  cdp: Cdp,
+  part: Exclude<ArticlePart, { readonly kind: "paste" }>,
+  deadline: number,
+): Promise<void> {
+  const step = (ms: number) => Math.min(Date.now() + ms, deadline);
+  await caretToEnd(cdp, await waitForNode(cdp, X_ARTICLE.body, step(CONTROL_TIMEOUT_MS)));
+  const placed = (await query(cdp, X_ARTICLE.bodyMedia)).length;
+  const inputs = (await query(cdp, X_ARTICLE.fileInput)).length;
+  await click(
+    cdp,
+    await waitForText(
+      cdp,
+      'button, [role="button"]',
+      X_ARTICLE.insertWord,
+      step(CONTROL_TIMEOUT_MS),
+    ),
+  );
+  const word = part.kind === "media" ? X_ARTICLE.mediaWord : X_ARTICLE.gifWord;
+  await click(cdp, await waitForText(cdp, X_ARTICLE.insertRow, word, step(CONTROL_TIMEOUT_MS)));
+  if (part.kind === "media") {
+    const input = await moreThan(cdp, X_ARTICLE.fileInput, inputs, step(COMPOSER_TIMEOUT_MS));
+    await cdp("DOM.setFileInputFiles", { nodeId: input, files: [...part.paths] });
+  } else {
+    const field = await waitForNode(cdp, X_COMPOSER.gifSearch, step(COMPOSER_TIMEOUT_MS));
+    if ((await callOn(cdp, field, FILL, part.gif.query)) !== true)
+      throw new Error("x.com's GIF search did not take the query");
+    // X's id is the provider's behind X's prefix (giphy_<id>), and the preview's URL holds it.
+    const path = `/${part.gif.id.replace(/^[a-z]+_/, "")}/`;
+    const tile = await findTile(cdp, path, step(COMPOSER_TIMEOUT_MS)).catch(() => {
+      throw new Error(`x.com's GIF search showed no "${part.gif.id}" for "${part.gif.query}"`);
+    });
+    await cdp("DOM.scrollIntoViewIfNeeded", { nodeId: tile });
+    await click(cdp, tile);
+    await waitForGone(cdp, X_COMPOSER.gifSearch, step(CONTROL_TIMEOUT_MS));
+  }
+  // The upload may take what is left.
+  await moreThan(cdp, X_ARTICLE.bodyMedia, placed, deadline);
+  if (part.caption.trim() === "") return;
+  // Blocks go in from the top, so the last caption is this one's.
+  await click(cdp, await waitForNode(cdp, X_ARTICLE.blockCaption, step(CONTROL_TIMEOUT_MS)));
+  await cdp("Input.insertText", { text: part.caption });
+}
+
+/**
+ * Publishes an Article through X's own editor, as the user would: X's create, the title, the cover
+ * through X's file input and crop step, the body's parts in order, then X's Publish and its sheet's.
  * Before that last press a failure has published nothing, though X keeps the draft it made.
  */
 async function articleThroughEditor(
@@ -1626,9 +1707,16 @@ async function articleThroughEditor(
       // The upload may take what is left.
       await waitForNode(cdp, X_ARTICLE.coverSaved, deadline);
     }
-    const body = await waitForNode(cdp, X_ARTICLE.body, step(CONTROL_TIMEOUT_MS));
-    if ((await callOn(cdp, body, PASTE, command.html)) !== true)
-      throw new Error("x.com's editor did not take the paste");
+    for (const part of command.parts) {
+      if (part.kind !== "paste") {
+        await insertArticleMedia(cdp, part, deadline);
+        continue;
+      }
+      const body = await waitForNode(cdp, X_ARTICLE.body, step(CONTROL_TIMEOUT_MS));
+      await caretToEnd(cdp, body);
+      if ((await callOn(cdp, body, PASTE, part.html)) !== true)
+        throw new Error("x.com's editor did not take the paste");
+    }
     // X saves the content a few seconds after the paste; Publish stays off until it has.
     // Found in the whole page, wherever X's layout puts the editor's app bar.
     const opener = await enabledText(cdp, "body", X_ARTICLE.publishWord, deadline);

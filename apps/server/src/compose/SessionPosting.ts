@@ -1,4 +1,5 @@
 import {
+  type ArticlePart,
   ComposeError,
   DESKTOP_COMMAND_LIMIT_MS,
   type DesktopUnavailableError,
@@ -90,7 +91,7 @@ export class SessionPosting extends Context.Service<
      */
     readonly article: (input: {
       readonly title: string;
-      readonly html: string;
+      readonly parts: ReadonlyArray<ArticlePart>;
       readonly coverPath?: string;
       readonly replySettings: ReplySettings;
       readonly caption?: string;
@@ -212,7 +213,7 @@ const make = Effect.gen(function* () {
 
   const article = Effect.fn("SessionPosting.article")(function* (input: {
     readonly title: string;
-    readonly html: string;
+    readonly parts: ReadonlyArray<ArticlePart>;
     readonly coverPath?: string;
     readonly replySettings: ReplySettings;
     readonly caption?: string;
@@ -224,7 +225,7 @@ const make = Effect.gen(function* () {
     const { postId } = yield* desktop.request({
       type: "sessionArticle",
       title: input.title,
-      html: input.html,
+      parts: input.parts,
       ...(input.coverPath === undefined ? {} : { coverPath: input.coverPath }),
       ...(input.replySettings === "everyone" ? {} : { replySettings: input.replySettings }),
       ...(input.caption === undefined || input.caption.trim() === ""

@@ -1,19 +1,20 @@
 import {
-  ARTICLE_MEDIA_BLOCKED,
+  ARTICLE_GIF_REPICK,
+  articleApiMediaBlocker,
   articleBlocker,
   charCount,
   ComposeError,
   type DesktopUnavailableError,
   type Draft,
   type DraftMedia,
-  hasArticleMedia,
   hasLink,
   MEDIA_UPLOAD_MAX_BYTES,
   mediaCostUsd,
   type PickedGif,
   type PostCommunity,
+  parseArticle,
   postLimit,
-  toPasteHtml,
+  toSessionParts,
   type XApiError,
   XId,
 } from "@xtend/contracts";
@@ -271,26 +272,23 @@ const make = Effect.gen(function* () {
     // Already published by an attempt that failed afterwards; publishing again would pay twice.
     if (draft.postIds.length > 0) return [...draft.postIds];
     const cover = draft.media.find((m) => m.blockIndex === 0 && m.kind === "image");
-    if (hasArticleMedia(draft.body))
-      return yield* new ComposeError({
-        operation: "articlePublish",
-        detail: ARTICLE_MEDIA_BLOCKED,
-      });
     // A click tries X's own editor first, free, when it can carry the article: X's paste keeps
-    // only text blocks. Otherwise, or when the session refused before pressing anything, a click
-    // that was priced for the API (Plan's Post now, the editor's API way out) takes the API.
-    const html = clicked ? toPasteHtml(draft.body) : null;
-    if (clicked && html === null && sessionOnly)
+    // text blocks and its Insert menu places photo sets and GIFs. Otherwise, or when the session
+    // refused before pressing anything, a click that was priced for the API (Plan's Post now, the
+    // editor's API way out) takes the API.
+    const parts = clicked ? toSessionParts(draft.body, draft.media) : null;
+    if (clicked && parts === null && sessionOnly)
       return yield* new ComposeError({
         operation: "articlePublish",
-        detail:
-          "X's editor takes code, Markdown, LaTeX, dividers and posts only from its own Insert menu: publish through the X API instead",
+        detail: parseArticle(draft.body).some((b) => b.kind === "gif" && b.pick === null)
+          ? ARTICLE_GIF_REPICK
+          : "X's editor takes code, Markdown, LaTeX, dividers and posts only from its own Insert menu: publish through the X API instead",
       });
-    if (html !== null) {
+    if (parts !== null) {
       const sent = yield* session
         .article({
           title: draft.title,
-          html,
+          parts,
           replySettings: draft.replySettings,
           ...(cover === undefined ? {} : { coverPath: cover.path }),
           ...(caption === undefined ? {} : { caption }),
@@ -312,20 +310,39 @@ const make = Effect.gen(function* () {
         return [sent.postId];
       }
     }
+    const apiMedia = articleApiMediaBlocker(draft.body, draft.media);
+    if (apiMedia !== null)
+      return yield* new ComposeError({ operation: "articlePublish", detail: apiMedia });
     // X's draft and publish routes take no reply setting or caption.
     if (draft.replySettings !== "everyone")
       return yield* new ComposeError({
         operation: "articlePublish",
         detail: "Through the X API everyone can reply: Publish now sets who can reply",
       });
-    // A retry reuses X's draft, which already holds the cover.
-    const [coverMedia] =
-      cover === undefined || draft.articleId !== null
+    // A retry reuses X's draft, which already holds the cover and the photos. Otherwise they all
+    // go up together, priced and held against the budget at once.
+    const sets = new Set(
+      parseArticle(draft.body).flatMap((b) => (b.kind === "media" ? [b.set] : [])),
+    );
+    const photos =
+      draft.articleId !== null
         ? []
-        : yield* upload([cover], purpose, articles.quote.articleUsd * 2);
+        : draft.media
+            .filter((m) => sets.has(m.blockIndex))
+            .toSorted((a, b) => a.blockIndex - b.blockIndex || a.position - b.position);
+    const covered = cover !== undefined && draft.articleId === null;
+    const files = [...(covered ? [cover] : []), ...photos];
+    const uploaded =
+      files.length === 0 ? [] : yield* upload(files, purpose, articles.quote.articleUsd * 2);
+    const placed = new Map<number, Array<(typeof uploaded)[number]>>();
+    photos.forEach((m, i) => {
+      const at = placed.get(m.blockIndex) ?? [];
+      at.push(uploaded[i + (covered ? 1 : 0)]!);
+      placed.set(m.blockIndex, at);
+    });
     // A publish that timed out may be live on X; like a post, it is never retried on its own.
     const { articleId, postId } = yield* articles
-      .publish(draft, purpose, coverMedia)
+      .publish(draft, purpose, covered ? uploaded[0] : undefined, placed)
       .pipe(
         Effect.catch((e) =>
           Effect.fail(mayHavePosted(e) ? new Unconfirmed({ post: 1, detail: e.message }) : e),

@@ -558,7 +558,7 @@ const SCRIPT = String.raw`
   document.addEventListener("input", (event) => {
     const field = event.target;
     const entry = shown;
-    if (!(field instanceof HTMLInputElement) || field.placeholder !== "Search for GIFs" || !entry) return;
+    if (!(field instanceof HTMLInputElement) || field.placeholder !== "Search for GIFs" || !entry || field.closest("[data-article-gif]")) return;
     const mine = ++typed;
     setTimeout(() => {
       if (mine !== typed) return;
@@ -743,6 +743,7 @@ const SCRIPT = String.raw`
 
   const removedTrends = new Map();
   async function run(step) {
+    if (step.articleInsert) return articleInsert(step.articleInsert);
     if (step.trend) {
       const { name, hidden } = step.trend;
       await post("/__mock/trend", { name, hidden, path: here() });
@@ -1889,11 +1890,24 @@ const SCRIPT = String.raw`
     canPublish();
     setTimeout(() => void articleOp(op, variables).finally(() => { saving--; canPublish(); }), 400);
   };
+  // The body's blocks as X saves them; a block Insert placed carries its files and its caption.
+  const saveContent = () => {
+    const box = document.querySelector('[data-mock-article] [data-testid="composer"] [contenteditable="true"]');
+    const blocks = [...box.querySelectorAll(":scope > *, :scope > ul > li, :scope > ol > li")]
+      .filter((el) => el.tagName !== "UL" && el.tagName !== "OL" && !(el.tagName === "P" && el.textContent === ""))
+      .map((el) => el.tagName === "FIGURE"
+        ? { type: "atomic", text: "", media: { kind: el.dataset.kind, items: JSON.parse(el.dataset.items), caption: el.querySelector("textarea").value } }
+        : { type: el.tagName === "LI" ? (el.parentElement.tagName === "OL" ? "ordered-list-item" : "unordered-list-item") : BLOCK_TYPES[el.tagName] ?? "unstyled", text: el.textContent });
+    save("ArticleEntityUpdateContent", { article_entity: articleId(), content_state: { blocks, entityMap: [] } });
+  };
   document.addEventListener("input", (event) => {
     const field = event.target;
     if (!(field instanceof HTMLTextAreaElement) || !field.closest("[data-mock-article]")) return;
+    if (field.closest("figure")) return saveContent();
     save("ArticleEntityUpdateTitle", { articleEntityId: articleId(), title: field.value });
   });
+  // X's editor puts a paste where the caret is; the driver keeps it at the end of the body, so
+  // the mock adds the paste's blocks there (over the empty line Insert leaves after a block).
   document.addEventListener("paste", (event) => {
     const box = event.target instanceof Element ? event.target.closest('[data-testid="composer"] [contenteditable]') : null;
     if (!box) return;
@@ -1901,12 +1915,64 @@ const SCRIPT = String.raw`
     const html = event.clipboardData.getData("text/html");
     log("article:paste", html);
     // X's editor keeps the paste's blocks and styles (convertFromHTML); the mock keeps the markup.
-    box.innerHTML = html;
-    const blocks = [...box.querySelectorAll(":scope > *, :scope > ul > li, :scope > ol > li")]
-      .filter((el) => el.tagName !== "UL" && el.tagName !== "OL")
-      .map((el) => ({ type: el.tagName === "LI" ? (el.parentElement.tagName === "OL" ? "ordered-list-item" : "unordered-list-item") : BLOCK_TYPES[el.tagName] ?? "unstyled", text: el.textContent }));
-    save("ArticleEntityUpdateContent", { article_entity: articleId(), content_state: { blocks, entityMap: [] } });
+    const last = box.lastElementChild;
+    if (last?.tagName === "P" && last.textContent === "") last.remove();
+    box.insertAdjacentHTML("beforeend", html);
+    saveContent();
   }, true);
+  // X's Insert menu (Mobbin's "Adding a media"): Media opens X's "Insert" dialog and its file
+  // input, GIF X's GIF search; what is picked lands at the end of the body over "Provide a
+  // caption (optional)", with an empty line after it, as X's atomic blocks do.
+  document.addEventListener("click", (event) => {
+    const el = event.target instanceof Element ? event.target.closest("[data-article-insert]") : null;
+    if (!el) return;
+    event.stopPropagation();
+    void openMenu(el, "article:insert", ["Media", "GIF", "Posts", "Divider", "Code", "LaTeX"].map((label) => ({ label, articleInsert: label })));
+  }, true);
+  let inserted = 0;
+  const place = (kind, items, pictures) => {
+    closeArticleSheet();
+    const box = document.querySelector('[data-mock-article] [data-testid="composer"] [contenteditable="true"]');
+    const figure = document.createElement("figure");
+    figure.contentEditable = "false";
+    figure.dataset.kind = kind;
+    figure.dataset.items = JSON.stringify(items);
+    figure.innerHTML = pictures.map((src) => '<img alt="" src="' + src + '">').join("") + '<textarea placeholder="Provide a caption (optional)"></textarea>';
+    const last = box.lastElementChild;
+    if (last?.tagName === "P" && last.textContent === "") last.remove();
+    box.append(figure, Object.assign(document.createElement("p"), { innerHTML: "<br>" }));
+    saveContent();
+  };
+  const articleGifs = async (sheet, query) => {
+    const view = await load("/i/foundmedia/search?q=" + encodeURIComponent(query));
+    sheet.querySelector("[data-list]").replaceChildren(...(fragment(view.html).querySelector("[data-list]")?.childNodes ?? []));
+  };
+  function articleInsert(label) {
+    if (label === "Media") {
+      log("article:insert:media");
+      return articleSheet("Insert", '<div data-article-media><p>Choose a file or drag it here.</p><p>Each block can include a GIF, video or photo set (up to 4 photos per set).</p><input type="file" multiple accept="image/*,video/*"></div>', "");
+    }
+    if (label !== "GIF") return;
+    log("article:insert:gif");
+    articleSheet("Choose a GIF", '<div data-article-gif><input placeholder="Search for GIFs"><section data-list></section></div>', "");
+    const sheet = document.querySelector("[data-article-gif]");
+    void articleGifs(sheet, "");
+    sheet.querySelector("input").addEventListener("input", (e) => void articleGifs(sheet, e.target.value));
+    sheet.addEventListener("click", (e) => {
+      const tile = e.target instanceof Element ? e.target.closest("button")?.querySelector('[data-testid="gifSearchGifImage"]') : null;
+      if (!tile) return;
+      const url = /url\("?(.*?)"?\)/.exec(tile.style.backgroundImage)?.[1] ?? "";
+      log("article:gif", url);
+      place("gif", [url], [url]);
+    });
+  }
+  document.addEventListener("change", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || !input.closest("[data-article-media]")) return;
+    const names = [...input.files].map((f) => f.name);
+    log("article:media", names.join(","));
+    place("photos", names, names.map(() => "https://pbs.twimg.com/media/" + String(1_970_000_000_000_000_000n + BigInt(++inserted)) + ".jpg"));
+  });
   // X's composer: each picked file drawn in its attachments, under its upload's media id, with
   // its Edit and ✕. Edit opens X's media editor, whose ALT tab holds the Description and Save
   // (Mobbin's "Adding a description").

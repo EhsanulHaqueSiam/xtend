@@ -187,6 +187,21 @@ export const X_ARTICLE = {
   /** The editor's only plain text field: X's title (its name and hint follow the account's language). */
   title: "main textarea",
   body: '[data-testid="composer"] [contenteditable="true"]',
+  /**
+   * X's Insert in the editor's toolbar, its menu's rows for a photo set or video and for a GIF
+   * (Mobbin's "Adding a media"); only X's words name them.
+   */
+  insertWord: "Insert",
+  insertRow: '[role="menuitem"]',
+  mediaWord: "Media",
+  gifWord: "GIF",
+  /** Every file input X draws: Insert's Media opens one more, in X's "Insert" dialog. */
+  fileInput: 'input[type="file"]',
+  /** What X draws in the body for each placed photo, video or GIF. */
+  bodyMedia:
+    '[data-testid="composer"] [contenteditable="true"] img, [data-testid="composer"] [contenteditable="true"] video',
+  /** "Provide a caption (optional)" under a placed block; X's Publish sheet has its own. */
+  blockCaption: '[data-testid="composer"] textarea[placeholder="Provide a caption (optional)"]',
   /** X's cover picker, the one file input X draws until Insert's Media opens another. */
   coverInput: 'main input[type="file"]',
   /** X's crop step after a cover is picked (a dialog, or the whole route when compact); its Apply uploads it. */
