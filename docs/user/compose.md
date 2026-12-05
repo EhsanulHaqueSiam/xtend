@@ -32,7 +32,11 @@ once the desktop app has seen X's composer offer them; queued and scheduled post
 can reply, move up or down, remove, add below.
 
 - Paste plain text with blank lines between paragraphs and each paragraph becomes a post.
-- Up to four images or a video per post. Drag to reorder. Alt text cannot reach X yet.
+- Up to four images or a video per post. Drag to reorder. Each image's alt text goes into X's
+  own image description when your session posts it.
+- **GIF** on the first post picks from X's own GIF search when session actions are on in the
+  desktop app. A GIF posts only on **Post now**, through your session, free: Queue and Schedule
+  are off while one is picked, and a draft does not keep it.
 - A link to an x.com post as its own line becomes a quote. The quoted post shows as a card
   when the Library has it; otherwise the bare link, which is what X will get. The quote rides
   on the first post and counts against its limit.

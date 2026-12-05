@@ -1,4 +1,10 @@
-import type { DevicePrefs, EngineBatch, GrokCapture, XSkinToggle } from "@xtend/contracts";
+import type {
+  DevicePrefs,
+  EngineBatch,
+  GrokCapture,
+  ServiceSupervisor,
+  XSkinToggle,
+} from "@xtend/contracts";
 
 /**
  * What the Electron preload exposes to the web app. Kept here rather than in
@@ -34,7 +40,7 @@ export type UpdateState = { readonly channel: UpdateChannel; readonly version: s
   | { readonly status: "error"; readonly message: string }
 );
 
-export type ServiceMode = "child" | "launchd" | "remote" | "none";
+export type ServiceMode = ServiceSupervisor | "remote";
 
 interface RemoteConfig {
   readonly url: string;
@@ -52,7 +58,7 @@ export interface DesktopBridge {
   readonly platform: NodeJS.Platform;
   /** The service token the desktop holds; the page uses it instead of asking the service. */
   readonly serviceToken: string;
-  /** How the desktop found its service: spawned child, launchd agent, remote URL, or something else local. */
+  /** How the desktop found its service: spawned child, OS service, remote URL, or something else local. */
   readonly serviceMode: ServiceMode;
   /** The remote service the desktop is pointed at, if any. */
   readonly remote: RemoteConfig | null;

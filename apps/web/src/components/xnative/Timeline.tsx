@@ -1,15 +1,8 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import type { EngineModule, EnginePost } from "@xtend/contracts";
-import {
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-import { type StateSnapshot, Virtuoso, type VirtuosoHandle } from "react-virtuoso";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 
 import {
   type AnySurface,
@@ -20,6 +13,7 @@ import {
   updateEngine,
 } from "../../state/engine";
 import { loadNewPosts } from "../../state/x";
+import { useForgetPlace, useKeepPlace } from "./keepPlace";
 import { PostRail } from "./PostRail";
 import { useXScrollParent, XColumn } from "./XColumn";
 import { Avatar, postUrl, XPostView } from "./XPostView";
@@ -27,9 +21,6 @@ import { useMore, WhoToFollow, XEmpty } from "./XRows";
 
 const isPost = (item: EnginePost | EngineModule | undefined): item is EnginePost =>
   item !== undefined && "postId" in item;
-
-/** Where each list was left (scroll and measured heights), so Back lands on the same post. */
-const places = new Map<AnySurface, StateSnapshot>();
 
 const isEditable = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
@@ -42,6 +33,49 @@ const KEY_BUTTONS: Readonly<Record<string, string>> = {
   b: "Bookmark on X",
   s: "Save to Library",
 };
+
+/**
+ * The first post of the self-thread `index` ends, when it ends one: the last post of a
+ * conversation X grouped on the list, all by one author. A reply under someone else's post is
+ * a conversation too, but no thread of theirs.
+ */
+const threadStart = (
+  items: ReadonlyArray<EnginePost | EngineModule>,
+  index: number,
+): EnginePost | undefined => {
+  const last = items[index];
+  if (!isPost(last) || last.conversation === null) return undefined;
+  const { id, index: at, size } = last.conversation;
+  if (size < 2 || at !== size - 1) return undefined;
+  const module = items.slice(index - at, index + 1);
+  const same = module.every(
+    (p) => isPost(p) && p.conversation?.id === id && p.author.userId === last.author.userId,
+  );
+  return same && isPost(module[0]) ? module[0] : undefined;
+};
+
+/** X's row under a self-thread on a list: the author's face on the thread's line, and the link. */
+function ShowThread({
+  start,
+  onOpen,
+}: {
+  readonly start: EnginePost;
+  readonly onOpen: (p: EnginePost) => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-x="show-thread"
+      className="group grid w-full cursor-pointer grid-cols-[40px_minmax(0,1fr)] items-center gap-x-3 border-b border-border px-4 pb-3 text-left text-[15px] leading-5 text-[#1d9bf0] transition-colors duration-150 hover:bg-white/[0.03]"
+      onClick={() => onOpen(start)}
+    >
+      <span className="flex justify-center">
+        <Avatar url={start.avatarUrl} size={32} />
+      </span>
+      <span className="group-hover:underline">Show this thread</span>
+    </button>
+  );
+}
 
 /** Opens a post in Xtend's own post screen. */
 export const useOpenPost = () => {
@@ -101,41 +135,41 @@ function PostList({
 }) {
   const scroller = useXScrollParent();
   const more = useMore(scroller, surface, items.length);
-  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- saves where the list was left as it unmounts, before its handle detaches, even mid-scroll.
-  useLayoutEffect(
-    () => () => {
-      if (keepPlace) list.current?.getState((state) => places.set(surface, state));
-    },
-    [keepPlace, list, surface],
-  );
+  const place = useKeepPlace(list, surface, keepPlace);
   if (scroller === null) return null;
   return (
     <Virtuoso
       ref={list}
       customScrollParent={scroller}
       data={items}
-      {...(keepPlace && places.has(surface) ? { restoreStateFrom: places.get(surface)! } : {})}
+      {...place}
       computeItemKey={(_, item) => (isPost(item) ? item.postId : item.id)}
       increaseViewportBy={800}
       endReached={more}
       itemContent={(index, item) => {
         if (!isPost(item)) return <WhoToFollow module={item} />;
         const below = items[index + 1];
+        const start = threadStart(items, index);
         return (
-          <XPostView
-            post={item}
-            // X joins a conversation it groups on a timeline (a self-thread, a reply under its
-            // post) with a line from each avatar down to the next.
-            threaded={
-              item.conversation !== null &&
-              isPost(below) &&
-              below.conversation?.id === item.conversation.id
-            }
-            quoted={quoted(item.quotedId)}
-            selected={index === selected}
-            onOpen={onOpen}
-            onHover={() => setSelected(index)}
-          />
+          <>
+            <XPostView
+              post={item}
+              // X joins a conversation it groups on a timeline (a self-thread, a reply under its
+              // post) with a line from each avatar down to the next, and a self-thread on to
+              // its Show this thread.
+              threaded={
+                start !== undefined ||
+                (item.conversation !== null &&
+                  isPost(below) &&
+                  below.conversation?.id === item.conversation.id)
+              }
+              quoted={quoted(item.quotedId)}
+              selected={index === selected}
+              onOpen={onOpen}
+              onHover={() => setSelected(index)}
+            />
+            {start === undefined ? null : <ShowThread start={start} onOpen={onOpen} />}
+          </>
         );
       }}
     />
@@ -182,13 +216,6 @@ export function Timeline({
   const shown = items[Math.min(selected, items.length - 1)];
   const current = isPost(shown) ? shown : undefined;
   const quoted = (id: string | null) => (id === null ? undefined : engine.posts.get(id));
-  const [, setMinute] = useState(0);
-  // Ages ("4m") move on while the list sits open; one re-render a minute is enough.
-  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- minute interval so post ages re-render.
-  useEffect(() => {
-    const timer = setInterval(() => setMinute((n) => n + 1), 60_000);
-    return () => clearInterval(timer);
-  }, []);
 
   // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- window keyboard listener for j/k/l/b and friends on the list.
   useEffect(() => {
@@ -233,11 +260,7 @@ export function Timeline({
     return () => window.removeEventListener("keydown", onKey);
   }, [current, open, items, selected]);
 
-  const emptied = items.length === 0;
-  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- forgets the place the list saved as it emptied, so a refreshed list starts at X's top.
-  useEffect(() => {
-    if (emptied) places.delete(surface);
-  }, [emptied, surface]);
+  useForgetPlace(surface, items.length === 0);
   const showNew = () => {
     setEngine(updateEngine((s) => showWaiting(s, surface)));
     setSelected(0);

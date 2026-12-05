@@ -24,6 +24,8 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
   ["/notifications/mentions"],
   ["/search?q=design%20system&src=typed_query"],
   ["/search?q=design%20system&src=typed_query&f=user"],
+  ["/search?q=design%20system&src=typed_query&f=media"],
+  ["/search?q=design%20system&src=typed_query&f=list"],
   ["/i/bookmarks"],
   ["/i/bookmarks/800000000001"],
   ["/i/bookmarks/800000000002"],
@@ -57,6 +59,7 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
   ["/i/nba/players"],
   ["/sam_sato/status/700000000034"],
   ["/ines_berg/status/700000000035"],
+  ["/noor_lind/status/700000000036"],
   ["/i/spaces/900000700001/peek"],
   ["/i/spaces/900000700003/peek"],
   ["/i/account_analytics/spaces"],
@@ -151,6 +154,21 @@ it("answers every request X's pages make with the batch the made-up fixtures hol
   expect(roundTrip("UserSuperFollowTweets", subs).prompt).toEqual(
     state.batchFor("UserSuperFollowTweets", subs)!.prompt,
   );
+
+  // The fixture's thread: Show more replies brings X's next replies and Show probable spam, which
+  // brings the last; its author's hidden replies are their own page.
+  const thread = state.fixtures().post!.batches[0]!;
+  const pressed = (cursor: string) =>
+    roundTrip("TweetDetail", { focalTweetId: thread.key, rankingMode: "Relevance", cursor });
+  const more = pressed(thread.replyMore![0]!.cursor);
+  expect([more.key, more.posts.length, more.replyMore]).toEqual([
+    thread.key,
+    2,
+    [{ cursor: "show-probable-spam", label: "Show probable spam" }],
+  ]);
+  expect(pressed("show-probable-spam").replyMore).toBeUndefined();
+  const hidden = roundTrip("ModeratedTimeline", { rootTweetId: thread.key, count: 20 });
+  expect([hidden.key, hidden.posts.length]).toEqual([thread.key, 2]);
 
   // X's REST count of followers you know, for someone with them and someone with none.
   const known = (handle: string) => {

@@ -6,9 +6,11 @@ import type { OverlaySave } from "../ipc/channels.ts";
 import {
   commandRunner,
   dmThroughComposer,
-  editCreates,
+  editOf,
+  createRequests,
   likeOnPage,
   overlaySaver,
+  postOf,
   postThroughComposer,
 } from "./DesktopCommands.ts";
 
@@ -58,19 +60,19 @@ it("types into the compose modal, not the inline composer behind it, and presses
       case "DOM.setFileInputFiles":
         log.push(`files ${params.nodeId} ${String(params.files)}`);
         return {};
+      case "Runtime.evaluate":
+        return { result: { value: loaded.length > 0 ? "/compose/post" : "/home" } };
       default:
         throw new Error(`unexpected ${method}`);
     }
   };
 
+  const creates = createRequests();
   const posting = postThroughComposer(
     { loadURL: async (url) => void loaded.push(url) },
-    cdp,
+    answering(cdp, creates, () => "777", "42"),
     { type: "sessionPost", text: "hello", mediaPaths: ["/tmp/a.png"], replyToPostId: "42" },
-    () => {
-      log.push("listening for CreateTweet");
-      return Promise.resolve("777");
-    },
+    creates,
     T0 + 60_000,
   );
   await vi.runAllTimersAsync();
@@ -82,7 +84,6 @@ it("types into the compose modal, not the inline composer behind it, and presses
     "press 200,70",
     "type hello",
     "files 22 /tmp/a.png",
-    "listening for CreateTweet",
     "button disabled",
     "press 530,218",
   ]);
@@ -91,6 +92,43 @@ it("types into the compose modal, not the inline composer behind it, and presses
 afterEach(() => {
   vi.useRealTimers();
 });
+
+type Cdp = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+let sent = 0;
+/**
+ * X behind `cdp`: a press of Post (530 is the middle of its box) sends a create request for the
+ * text typed since the last press, a reply to `replyTo`, as the capture hands it to `creates`;
+ * X answers it with `id()`, unless that is undefined.
+ */
+const answering =
+  (
+    cdp: Cdp,
+    creates: ReturnType<typeof createRequests>,
+    id: () => string | Promise<string> | undefined,
+    replyTo?: string,
+  ): Cdp =>
+  async (method, params = {}) => {
+    const answer = await cdp(method, params);
+    if (method === "Input.insertText") typed += String(params.text);
+    if (
+      method === "Input.dispatchMouseEvent" &&
+      params.type === "mousePressed" &&
+      params.x === 530
+    ) {
+      const request = `r${++sent}`;
+      const reply = replyTo === undefined ? undefined : { in_reply_to_tweet_id: replyTo };
+      creates.request(
+        request,
+        Promise.resolve(JSON.stringify({ variables: { tweet_text: typed, reply } })),
+      );
+      typed = "";
+      const postId = id();
+      if (postId !== undefined)
+        void Promise.resolve(postId).then((p) => creates.answered(request, p));
+    }
+    return answer;
+  };
+let typed = "";
 
 /** The compose modal over CDP; Post stays disabled until `uploadedAt`. Logs what a user would see happen. */
 const composer = (log: Array<string>, uploadedAt = 0) => ({
@@ -121,6 +159,17 @@ const composer = (log: Array<string>, uploadedAt = 0) => ({
         return {};
       case "DOM.setFileInputFiles":
         return {};
+      // X's composer as a page of its own once loaded, Home again once it has the post.
+      case "Runtime.evaluate":
+        return {
+          result: {
+            value: log
+              .findLast((l) => l.startsWith("load ") || l === "press Post")
+              ?.startsWith("load ")
+              ? "/compose/post"
+              : "/home",
+          },
+        };
       default:
         throw new Error(`unexpected ${method}`);
     }
@@ -134,15 +183,17 @@ it("waits for a long video upload, past the 15s the composer itself gets", async
   vi.useFakeTimers({ now: T0 });
   const log: Array<string> = [];
   const page = composer(log, T0 + 90_000);
+  const creates = createRequests();
   const run = commandRunner({
     ...page,
-    navigate: () => {},
     // X answers a second after Post, on the faked clock.
-    nextCreatedPost: () => {
+    cdp: answering(page.cdp, creates, () => {
       const created = Promise.withResolvers<string>();
       setTimeout(() => created.resolve("9"), 1_000);
       return created.promise;
-    },
+    }),
+    navigate: () => {},
+    creates,
     sessionPostingEnabled: async () => true,
   });
   const result = run(post("clip", ["/tmp/clip.mp4"]));
@@ -158,6 +209,7 @@ it("runs a post that arrives over a new socket only after the one orphaned by th
   let finishFirstLoad = () => {};
   let loads = 0;
   const ids = ["1", "2"];
+  const creates = createRequests();
   const run = commandRunner({
     contents: {
       loadURL: (url) => {
@@ -168,9 +220,9 @@ it("runs a post that arrives over a new socket only after the one orphaned by th
           : Promise.resolve();
       },
     },
-    cdp: page.cdp,
+    cdp: answering(page.cdp, creates, () => ids.shift()!),
     navigate: () => {},
-    nextCreatedPost: async () => ids.shift()!,
+    creates,
     sessionPostingEnabled: async () => true,
   });
 
@@ -205,7 +257,7 @@ it("gives up on a composer that never loads by the limit, and refuses what waite
     },
     cdp: composer(log).cdp,
     navigate: (url) => log.push(`navigate ${url}`),
-    nextCreatedPost: () => new Promise(() => {}),
+    creates: createRequests(),
     sessionPostingEnabled: async () => true,
   });
   const stuck = run(post("first"));
@@ -233,7 +285,7 @@ it("refuses a post while session posting is off, before touching the page", asyn
   const run = commandRunner({
     ...composer(log),
     navigate: () => {},
-    nextCreatedPost: async () => "1",
+    creates: createRequests(),
     sessionPostingEnabled: async () => false,
   });
   await expect(run(post("hi"))).rejects.toMatchObject({
@@ -257,7 +309,7 @@ it("tells a composer that never drew its text box from one that failed after typ
         : page.cdp(method, params),
     navigate: () => {},
     // X never confirms, so the post that was typed and sent may be on X or not.
-    nextCreatedPost: () => new Promise(() => {}),
+    creates: createRequests(),
     sessionPostingEnabled: async () => true,
   });
 
@@ -270,7 +322,8 @@ it("tells a composer that never drew its text box from one that failed after typ
 
   drawn = true;
   const unconfirmed = run(post("second")).catch((error: unknown) => error);
-  await vi.advanceTimersByTimeAsync(15_000);
+  // The first one's composer is still open: the second waits for it to leave, then takes it.
+  await vi.advanceTimersByTimeAsync(18_000);
   const error = await unconfirmed;
   expect(error).toMatchObject({ message: "x.com did not confirm the post" });
   expect(error).not.toHaveProperty("notAttempted");
@@ -430,7 +483,7 @@ it("refuses a DM untouched when X's message composer never draws", async () => {
     cdp: async (method) =>
       method === "DOM.getDocument" ? { root: { nodeId: 1 } } : { nodeIds: [] },
     navigate: () => {},
-    nextCreatedPost: () => new Promise(() => {}),
+    creates: createRequests(),
     sessionPostingEnabled: async () => true,
   });
   const result = run({ type: "sessionDm", userId: "42", text: "hey" }).catch((e: unknown) => e);
@@ -449,7 +502,7 @@ it("takes as an edit's answer only X's answer to the one request that is that ed
   const outcome = async (
     requests: ReadonlyArray<readonly [string, Promise<string | undefined>]>,
   ) => {
-    const creates = editCreates();
+    const creates = createRequests();
     // A request sent before the press is never one of its own.
     creates.request("r0", body("Fixed the typo", "701"));
     const stop = creates.listen();
@@ -457,7 +510,7 @@ it("takes as an edit's answer only X's answer to the one request that is that ed
     await Promise.resolve();
     for (const [id] of requests) creates.answered(id, `9${id.slice(1)}`);
     creates.answered("r0", "900");
-    const result = creates.outcome("701", "Fixed  the\ntypo");
+    const result = creates.outcome(editOf("701", "Fixed  the\ntypo"));
     stop();
     return result;
   };
@@ -486,6 +539,57 @@ it("takes as an edit's answer only X's answer to the one request that is that ed
   expect(await outcome([["r1", new Promise<string>(() => {})]])).toBe(null);
 });
 
+it("takes as a post's answer only X's answer to its own create, never a late one for an earlier post", async () => {
+  vi.useFakeTimers({ now: T0 });
+  const log: Array<string> = [];
+  const page = composer(log);
+  const creates = createRequests();
+  // X answers the first post only 20 s after Post, past its wait: it lands after the second's press.
+  const answers = [
+    () => {
+      const late = Promise.withResolvers<string>();
+      setTimeout(() => late.resolve("1"), 20_000);
+      return late.promise;
+    },
+    () => {
+      const own = Promise.withResolvers<string>();
+      setTimeout(() => own.resolve("2"), 6_000);
+      return own.promise;
+    },
+  ];
+  const run = commandRunner({
+    ...page,
+    cdp: answering(page.cdp, creates, () => answers.shift()!()),
+    navigate: () => {},
+    creates,
+    sessionPostingEnabled: async () => true,
+  });
+  const first = run(post("first")).catch((e: unknown) => e);
+  const second = run(post("second"));
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(await first).toMatchObject({ message: "x.com did not confirm the post" });
+  await expect(second).resolves.toEqual({ type: "sessionPost", postId: "2" });
+});
+
+it("tells a post's create by its whole text and reply target, and an edit's apart from it", async () => {
+  const creates = createRequests();
+  const stop = creates.listen();
+  const send = (id: string, variables: object) =>
+    creates.request(id, Promise.resolve(JSON.stringify({ variables })));
+  send("r1", { tweet_text: "gm", reply: { in_reply_to_tweet_id: "8" } });
+  send("r2", { tweet_text: "gm", edit_options: { previous_tweet_id: "7" } });
+  send("r3", { tweet_text: "gm", reply: null });
+  await Promise.resolve();
+  for (const id of ["r1", "r2", "r3"]) creates.answered(id, `9${id.slice(1)}`);
+  expect([
+    creates.outcome(postOf("gm", undefined)),
+    creates.outcome(postOf("gm", "8")),
+    creates.outcome(postOf("gm", "9")),
+    creates.outcome(editOf("7", "gm")),
+  ]).toEqual([{ postId: "93" }, { postId: "91" }, null, { postId: "92" }]);
+  stop();
+});
+
 it("refuses an edit untouched past the service's deadline for it, or when Settings answers only after it", async () => {
   vi.useFakeTimers({ now: T0 });
   const log: Array<string> = [];
@@ -493,7 +597,7 @@ it("refuses an edit untouched past the service's deadline for it, or when Settin
     commandRunner({
       ...composer(log),
       navigate: () => {},
-      nextCreatedPost: async () => "1",
+      creates: createRequests(),
       sessionPostingEnabled: enabled,
     });
   const edit = (deadline: number) =>
@@ -512,4 +616,38 @@ it("refuses an edit untouched past the service's deadline for it, or when Settin
   await vi.runAllTimersAsync();
   await expect(slow).resolves.toMatchObject({ notAttempted: true });
   expect(log).toEqual([]);
+});
+
+it("loads X's composer once X's last one has gone, and types only once X's page is the composer", async () => {
+  vi.useFakeTimers({ now: T0 });
+  const log: Array<string> = [];
+  const page = composer(log);
+  // The thread's last post went out: X's composer leaves 2s later, and the load that follows
+  // settles while X's page still reads Home for another second.
+  const at = () => vi.getMockedSystemTime()!.getTime() - T0;
+  const cdp = (method: string, params?: Record<string, unknown>) => {
+    const now = at();
+    if (method === "Runtime.evaluate" && now < 3_000)
+      return Promise.resolve({ result: { value: now < 2_000 ? "/compose/post" : "/home" } });
+    if (method === "Input.insertText") log.push(now < 3_000 ? "typing on Home" : "typing");
+    return page.cdp(method, params);
+  };
+  const posting = postThroughComposer(
+    {
+      loadURL: async (url) =>
+        void log.push(`load ${url}${at() < 2_000 ? " over X's composer" : ""}`),
+    },
+    cdp,
+    { ...post("second"), replyToPostId: "41" },
+    async () => "42",
+    T0 + 60_000,
+  );
+  await vi.runAllTimersAsync();
+  await expect(posting).resolves.toBe("42");
+  expect(log).toEqual([
+    "load https://x.com/intent/post?in_reply_to=41",
+    "typing",
+    "type second",
+    "press Post",
+  ]);
 });

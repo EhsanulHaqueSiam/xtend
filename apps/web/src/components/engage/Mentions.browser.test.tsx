@@ -57,6 +57,7 @@ function fakeService(): FakeService {
         dailyLibraryJobs: false,
         poolSharing: true,
         longPosts: null,
+        videoAutoplay: true,
         voiceNotes: "",
         keywords: [],
         timeZone: "UTC",
