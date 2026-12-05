@@ -222,7 +222,7 @@ const readOnce = new Set<string>();
 export const forgetSpaceRead = (spaceId: string) => void readOnce.delete(spaceId);
 
 // A Space id goes into scripts run in X's page.
-const validSpace = (id: string) => /^[A-Za-z0-9]{8,20}$/.test(id);
+export const validSpace = (id: string) => /^[A-Za-z0-9]{8,20}$/.test(id);
 const peekUrl = (id: string) => `https://x.com/i/spaces/${id}/peek`;
 const ON_PEEK = (id: string) => `location.pathname === ${JSON.stringify(`/i/spaces/${id}/peek`)}`;
 
