@@ -532,7 +532,7 @@ export function route(
     return { title: "Settings / X", requests: [], render: () => settings };
   if (lower === "i" && second === "chat") {
     const page = chatPage(state.chat, url.pathname);
-    return { title: page.title, requests: [], render: () => page.html };
+    return { title: page.title, requests: [r("ViewerBadgeCounts", {})], render: () => page.html };
   }
   if (url.pathname === "/home") {
     const feed =

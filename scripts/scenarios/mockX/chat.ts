@@ -146,13 +146,17 @@ export function createMockChat(locked: boolean, people: ReadonlyArray<EngineUser
   let isLocked = locked;
   let sent = 0;
   const writes: Array<string> = [];
+  const opened: Array<string> = [];
   const find = (id: string) => [...conversations, ...requests, ...other].find((c) => c.id === id);
   return {
     conversations,
     requests,
     other,
     /** Conversation pages X's page opened, in order: X marks a conversation read once it opens. */
-    opened: [] as Array<string>,
+    opened,
+    get unreadCount() {
+      return conversations.filter((c) => c.unread === true && !opened.includes(link(c))).length;
+    },
     /** What X's controls changed, in order: `<kind> <message or conversation>`. */
     writes,
     get locked() {

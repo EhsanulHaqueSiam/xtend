@@ -164,6 +164,32 @@ it("sends the posts in GraphQL responses the window received, base64 bodies too,
   await vi.waitFor(() => expect(created).toEqual(["9", "10"]));
 });
 
+it("sends Chat badge updates only for the current X account and only to the window", async () => {
+  const rendered: Array<number | undefined> = [];
+  start(undefined, 1, (batch) => rendered.push(batch.chatUnread));
+  const url = `${GRAPHQL}/ViewerBadgeCounts`;
+  for (const [requestId, count, headers] of [
+    ["1", 7, { "X-Web-Auth-Multi-User-Id": "9" }],
+    ["2", 6, null],
+    ["3", 3, {}],
+  ] as const) {
+    if (headers !== null)
+      debug.emit("message", {}, "Network.requestWillBeSent", {
+        requestId,
+        request: { url, headers },
+      });
+    debug.received(requestId, url, {
+      data: {
+        viewer_v2: { user_results: { result: { badge_counts: { xchat_unread_count: count } } } },
+      },
+    });
+    debug.finished(requestId);
+  }
+  await Promise.resolve();
+  expect(rendered).toEqual([3]);
+  expect(sent).toEqual([]);
+});
+
 it("hands a Space recording's captions from X's chat lines to the screens only, never the service", async () => {
   const rendered: Array<EngineBatch> = [];
   start(undefined, 1, (b) => rendered.push(b));
