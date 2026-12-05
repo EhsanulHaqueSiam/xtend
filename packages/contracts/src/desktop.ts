@@ -832,6 +832,54 @@ export interface EngineSoccerClock {
   readonly stoppage: number | null;
 }
 
+/** The groups of a football player's line, by X's names for them (`kick_returns`). */
+export type EngineFootballGroup =
+  | "passing"
+  | "rushing"
+  | "receiving"
+  | "kick_returns"
+  | "punt_returns"
+  | "int_returns"
+  | "defense"
+  | "field_goals"
+  | "extra_points"
+  | "punts";
+
+/** A football player in X's box score: each group X sent, by X's stat names (`avg_yards`). */
+export interface EngineFootballPlayer {
+  readonly playerId: string;
+  readonly name: string;
+  readonly position: string | null;
+  readonly jersey: string | null;
+  readonly stats: Readonly<Partial<Record<EngineFootballGroup, EngineStatLine>>>;
+}
+
+/** The groups of a football team's `game_stats` X's Team stats read (`thirddown` is X's efficiency). */
+export type EngineFootballTeamGroup =
+  | "first_downs"
+  | "thirddown"
+  | "fumbles"
+  | "passing"
+  | "penalties"
+  | "rushing"
+  | "summary";
+
+/** One side of X's football Stats tab: its team stats by group, and its players in X's order. */
+export interface EngineFootballSide {
+  readonly stats: Readonly<Partial<Record<EngineFootballTeamGroup, EngineStatLine>>> | null;
+  readonly players: ReadonlyArray<EngineFootballPlayer>;
+}
+
+/** X's down and distance while a football game is on: "2nd & 7 at BUF 34", and who has the ball. */
+export interface EngineFootballSituation {
+  readonly down: number | null;
+  readonly yardsToFirst: number | null;
+  readonly yardline: number | null;
+  /** The abbreviation of the side of the field the ball is on. */
+  readonly yardlineTeam: string | null;
+  readonly possession: "away" | "home" | null;
+}
+
 /** One market in X's odds card: the line and its price as X words them ("-5.5", "-110"). */
 export interface EngineOddsMarket {
   readonly title: string | null;
@@ -863,7 +911,7 @@ export interface EngineGameOdds {
 export interface EngineGame {
   readonly gameId: string;
   /** Earlier batches and NBA batches omit this. */
-  readonly league?: "nhl" | "mlb" | "epl";
+  readonly league?: "nhl" | "mlb" | "epl" | "nfl" | "ncaafb";
   /** X's status: "COMPLETED", "IN_PROGRESS", or one before tip-off. */
   readonly status: string | null;
   readonly startsAt: string | null;
@@ -888,6 +936,11 @@ export interface EngineGame {
   readonly soccerClock?: EngineSoccerClock | null;
   /** The soccer matchweek X lists the game in, which its score strip shows. */
   readonly matchweek?: number;
+  readonly football?: Readonly<Record<"away" | "home", EngineFootballSide>>;
+  /** Null when X's score names no down; absent when the response has no score. */
+  readonly footballSituation?: EngineFootballSituation | null;
+  /** The season week X lists a football game in, which its score strip shows. */
+  readonly footballWeek?: { readonly season: "pre" | "regular" | "post"; readonly week: number };
   /** Where X says it is played: the arena, then its city. */
   readonly venue: { readonly name: string | null; readonly city: string | null } | null;
   /** The networks X lists under Watch, in X's order. */

@@ -1700,6 +1700,47 @@ it("keeps what each response said of a game, a team's schedule, each game's day,
     }),
   );
   expect(state.games.get("epl:51")).toMatchObject({ status: "COMPLETED", soccerClock: null });
+
+  // A football strip is the game's season week, across every schedule window X fetched, in start
+  // order. A live poll that leaves stats out keeps them; its score clears the down once X names none.
+  const nfl = (id: string, extra: Partial<EngineGame>) =>
+    game(id, {
+      ...nothing,
+      league: "nfl",
+      away: team(null, null),
+      home: team(null, null),
+      ...extra,
+    });
+  const week = (n: number) => ({ season: "regular" as const, week: n });
+  const football = { away: { stats: null, players: [] }, home: { stats: null, players: [] } };
+  const down = {
+    down: 2,
+    yardsToFirst: 7,
+    yardline: 34,
+    yardlineTeam: "HRN",
+    possession: "away" as const,
+  };
+  state = [
+    batch("NFLGameHydrate", [], {
+      key: "61",
+      games: [nfl("61", { status: "IN_PROGRESS", football, footballSituation: down })],
+    }),
+    batch("NFLSchedule", [], {
+      games: [
+        nfl("62", { footballWeek: week(9), startsAt: "2026-11-01T21:00:00.000Z" }),
+        nfl("60", { footballWeek: week(8), startsAt: "2026-10-25T17:00:00.000Z" }),
+      ],
+    }),
+    batch("NFLSchedule", [], {
+      games: [nfl("61", { footballWeek: week(9), startsAt: "2026-11-01T17:00:00.000Z" })],
+    }),
+    batch("NFLLiveGame", [], { key: "61", games: [nfl("61", { footballSituation: null })] }),
+  ].reduce(mergeBatch, state);
+  expect([state.gameDays.get("nfl:62"), state.gameDays.get("nfl:60")]).toEqual([
+    ["nfl:61", "nfl:62"],
+    ["nfl:60"],
+  ]);
+  expect(state.games.get("nfl:61")).toMatchObject({ football, footballSituation: null });
 });
 
 it("keeps a game's newest state whichever of X's answers about it lands last", () => {

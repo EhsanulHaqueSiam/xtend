@@ -26,9 +26,11 @@ const mlbInning = (game: EngineGame) => {
 export const sidesOf = (g: EngineGame) =>
   g.league === "epl" ? (["home", "away"] as const) : (["away", "home"] as const);
 
+const isFootball = (g: EngineGame) => g.league === "nfl" || g.league === "ncaafb";
+
 /** Where a game is, as X's cards and pages tell it apart. */
 export function phase(g: EngineGame) {
-  const ownStatuses = g.league === "mlb" || g.league === "epl";
+  const ownStatuses = g.league === "mlb" || g.league === "epl" || isFootball(g);
   if (g.status === "COMPLETED" || (ownStatuses && g.status === "CANCELLED")) return "final";
   if (
     g.status === "IN_PROGRESS" ||
@@ -49,12 +51,18 @@ function soccerPeriod(g: EngineGame) {
   return g.period === 2 ? "2nd Half" : "1st Half";
 }
 
-/** The status X writes in place of a soccer match's clock or start. */
-const SOCCER_STATUS: Readonly<Record<string, string>> = {
+/** The status X writes in place of a soccer or football game's clock or start. */
+const OWN_STATUS: Readonly<Record<string, string>> = {
   CANCELLED: "Canceled",
   POSTPONED: "Postponed",
   DELAYED: "Delayed",
   SUSPENDED: "Suspended",
+};
+
+/** X's football overtime: "OT", then "OT2" for the next. */
+const footballOvertime = (g: EngineGame) => {
+  const n = Math.max(1, (g.period ?? 5) - 4);
+  return n === 1 ? "OT" : `OT${n}`;
 };
 
 /** "Q3", "OT", or "Half" at halftime; "" before X names a period. */
@@ -70,7 +78,9 @@ const periodOf = (g: EngineGame) =>
           : g.periodType === "SHOOTOUT"
             ? "SO"
             : /OVERTIME/.test(g.periodType ?? "")
-              ? "OT"
+              ? isFootball(g)
+                ? footballOvertime(g)
+                : "OT"
               : `${g.league === "nhl" ? "P" : "Q"}${g.period}`;
 
 /** X's two lines above a game's teams: "Final", "LIVE / Q3 00:00", "Nov 3 / 9:00 AM". */
@@ -91,10 +101,11 @@ const statusLines = (g: EngineGame): readonly [string, string] => {
         return ["Time TBD", ""];
     }
   }
-  const soccer = g.league === "epl" ? SOCCER_STATUS[g.status ?? ""] : undefined;
-  if (soccer !== undefined) return [soccer, ""];
+  const own = g.league === "epl" || isFootball(g) ? OWN_STATUS[g.status ?? ""] : undefined;
+  if (own !== undefined) return [own, ""];
   const when = phase(g);
-  if (when === "final") return ["Final", ""];
+  if (when === "final")
+    return [isFootball(g) && g.periodType === "OVERTIME" ? "Final/OT" : "Final", ""];
   if (when === "live")
     return ["LIVE", `${periodOf(g)} ${g.halftime === true ? "" : (g.clock ?? "")}`.trim()];
   return g.startsAt === null
@@ -201,10 +212,10 @@ const stripText = (g: EngineGame) => {
           : detail && when === "upcoming"
             ? detail
             : status
-      : g.league === "epl" && SOCCER_STATUS[g.status ?? ""] !== undefined
+      : (g.league === "epl" || isFootball(g)) && OWN_STATUS[g.status ?? ""] !== undefined
         ? status
         : when === "final"
-          ? `Final ${g[first].points ?? ""}-${g[second].points ?? ""}`
+          ? `${status} ${g[first].points ?? ""}-${g[second].points ?? ""}`
           : when === "live"
             ? periodOf(g) || "LIVE"
             : g.startsAt === null
@@ -262,11 +273,11 @@ function Side({ team, end }: { readonly team: EngineGameTeam; readonly end?: boo
   );
 }
 
-/** "3 of 7 timeouts remaining", and "Bonus" when the side is in it. */
-const sideNotes = (t: EngineGameTeam) =>
+/** "3 of 7 timeouts remaining" (a football side has 3), and "Bonus" when the side is in it. */
+const sideNotes = (t: EngineGameTeam, g: EngineGame) =>
   [
     t.shots === undefined ? null : `${t.shots} SOG`,
-    t.timeouts === null ? null : `${t.timeouts} of 7 timeouts remaining`,
+    t.timeouts === null ? null : `${t.timeouts} of ${isFootball(g) ? 3 : 7} timeouts remaining`,
     t.bonus === true ? "Bonus" : null,
   ]
     .filter((n) => n !== null)
@@ -290,10 +301,10 @@ export function GameHeader({ game }: { readonly game: EngineGame }) {
         </div>
         <Side team={game[second]} end />
       </div>
-      {live && (sideNotes(game[first]) !== "" || sideNotes(game[second]) !== "") ? (
+      {live && (sideNotes(game[first], game) !== "" || sideNotes(game[second], game) !== "") ? (
         <div className="mt-2 grid grid-cols-2 gap-4 text-[13px] text-[#71767b]">
-          <p>{sideNotes(game[first])}</p>
-          <p className="text-right">{sideNotes(game[second])}</p>
+          <p>{sideNotes(game[first], game)}</p>
+          <p className="text-right">{sideNotes(game[second], game)}</p>
         </div>
       ) : null}
       {game.lastPlay === null ? null : (

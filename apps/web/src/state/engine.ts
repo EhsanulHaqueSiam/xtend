@@ -1731,6 +1731,11 @@ function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
       ...(newer.soccer === undefined ? {} : { soccer: newer.soccer }),
       ...(newer.soccerClock === undefined ? {} : { soccerClock: newer.soccerClock }),
       ...(newer.matchweek === undefined ? {} : { matchweek: newer.matchweek }),
+      ...(newer.football === undefined ? {} : { football: newer.football }),
+      ...(newer.footballSituation === undefined
+        ? {}
+        : { footballSituation: newer.footballSituation }),
+      ...(newer.footballWeek === undefined ? {} : { footballWeek: newer.footballWeek }),
       venue: newer.venue ?? older.venue,
       broadcasts: newer.broadcasts ?? older.broadcasts,
       watchUrl: newer.watchUrl ?? older.watchUrl,
@@ -1738,19 +1743,42 @@ function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
     });
   }
   const ids = fresh.map((g) => gameKey(g.gameId, g.league));
+  // X's football strip is the game's season week, from every schedule window X fetched.
+  const weekOf = (g: EngineGame) =>
+    g.footballWeek === undefined
+      ? null
+      : `${g.league}:${g.footballWeek.season}:${g.footballWeek.week}`;
+  const footballWeeks = new Set(
+    batch.op === "NFLSchedule" || batch.op === "NCAAFBSchedule" ? fresh.map(weekOf) : [],
+  );
+  footballWeeks.delete(null);
+  const weekGames = [...games.values()]
+    .filter((g) => footballWeeks.has(weekOf(g)))
+    // ISO starts sort as text; a game with no start goes last.
+    .toSorted((a, b) => (a.startsAt ?? "~").localeCompare(b.startsAt ?? "~"));
   // X's soccer strip is the match's matchweek, not its day.
   const days =
-    batch.op === "SoccerMatchweeks"
-      ? fresh.map((g) => {
-          const week = fresh.filter((other) => other.matchweek === g.matchweek);
-          return [
-            gameKey(g.gameId, g.league),
-            week.map((w) => gameKey(w.gameId, w.league)),
-          ] as const;
-        })
-      : batch.op === "NBASchedule" || batch.op === "NHLSchedule" || batch.op === "MLBSchedule"
-        ? ids.map((id) => [id, ids] as const)
-        : [];
+    footballWeeks.size > 0
+      ? weekGames.map(
+          (g) =>
+            [
+              gameKey(g.gameId, g.league),
+              weekGames
+                .filter((w) => weekOf(w) === weekOf(g))
+                .map((w) => gameKey(w.gameId, w.league)),
+            ] as const,
+        )
+      : batch.op === "SoccerMatchweeks"
+        ? fresh.map((g) => {
+            const week = fresh.filter((other) => other.matchweek === g.matchweek);
+            return [
+              gameKey(g.gameId, g.league),
+              week.map((w) => gameKey(w.gameId, w.league)),
+            ] as const;
+          })
+        : batch.op === "NBASchedule" || batch.op === "NHLSchedule" || batch.op === "MLBSchedule"
+          ? ids.map((id) => [id, ids] as const)
+          : [];
   return {
     ...state,
     games,

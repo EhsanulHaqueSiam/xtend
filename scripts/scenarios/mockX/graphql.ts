@@ -997,6 +997,124 @@ function encodeSoccerGame(g: EngineGame): Json {
   };
 }
 
+/** X's football statuses for the shared ones. */
+const FOOTBALL_STATUS: Readonly<Record<string, string>> = {
+  IN_PROGRESS: "Inprogress",
+  COMPLETED: "Closed",
+  SCHEDULED: "Scheduled",
+  CANCELLED: "Cancelled",
+  DELAYED: "Delayed",
+  POSTPONED: "Postponed",
+  SUSPENDED: "Suspended",
+};
+
+const FOOTBALL_SEASON = { pre: "Preseason", regular: "RegularSeason", post: "Postseason" } as const;
+
+/**
+ * An NFL or NCAAFB game as X's football calls send it: `basic_data` lists the teams, the score's
+ * summaries say which side each is, and a live poll sends the score and newest play alone.
+ */
+function encodeFootballGame(g: EngineGame, liveOnly: boolean): Json {
+  const team = (t: EngineGameTeam) => ({
+    rest_id: t.teamId,
+    team_information: { abbreviation: t.abbreviation, short_name: t.name },
+  });
+  const summary = (t: EngineGameTeam) => ({
+    team: team(t),
+    points: t.points,
+    remaining_timeouts: t.timeouts,
+  });
+  const idOf = (abbreviation: string | null) =>
+    [g.away, g.home].find((t) => t.abbreviation === abbreviation)?.teamId;
+  const s = g.footballSituation;
+  const statSide = (side: NonNullable<EngineGame["football"]>["away"]) => ({
+    game_stats:
+      side.stats === null
+        ? undefined
+        : {
+            ...side.stats,
+            thirddown: undefined,
+            efficiency:
+              side.stats.thirddown === undefined ? undefined : { thirddown: side.stats.thirddown },
+          },
+    players: side.players.map((p) => ({
+      player: {
+        rest_id: p.playerId,
+        player_information: { name: p.name },
+        player_metadata: { jersey: p.jersey ?? undefined, position: p.position ?? undefined },
+      },
+      ...p.stats,
+    })),
+  });
+  return {
+    ...(liveOnly
+      ? {}
+      : {
+          rest_id: g.gameId,
+          basic_data: {
+            teams: [team(g.away), team(g.home)],
+            start_time: g.startsAt === null ? undefined : String(Date.parse(g.startsAt)),
+            venue: g.venue?.name ?? undefined,
+            ...when(g.footballWeek !== undefined, () => ({
+              season_week: g.footballWeek?.week,
+              season_type: FOOTBALL_SEASON[g.footballWeek?.season ?? "regular"],
+            })),
+          },
+        }),
+    score: {
+      status:
+        g.status === null
+          ? undefined
+          : g.halftime === true
+            ? "Halftime"
+            : (FOOTBALL_STATUS[g.status] ?? g.status),
+      quarter: g.period ?? undefined,
+      clock: g.clock === null ? undefined : `00:${g.clock}`,
+      team_score_summaries: { away_team: summary(g.away), home_team: summary(g.home) },
+      ...when(g.lineScore !== null, () => ({
+        period_score_summaries: (g.lineScore ?? []).map((p) =>
+          p.periodType === "OVERTIME"
+            ? {
+                period_type: "Overtime",
+                sequence: p.period,
+                away_points: p.away,
+                home_points: p.home,
+              }
+            : {
+                period_type: "Quarter",
+                quarter_number: p.period,
+                sequence: p.period,
+                away_points: p.away,
+                home_points: p.home,
+              },
+        ),
+      })),
+      ...when(s != null, () => ({
+        situation: {
+          down: s?.down,
+          yfd: s?.yardsToFirst,
+          yardline: s?.yardline,
+          yardline_team: { rest_id: idOf(s?.yardlineTeam ?? null) },
+          possession_team: {
+            rest_id: s?.possession == null ? undefined : g[s.possession].teamId,
+          },
+        },
+      })),
+    },
+    recent_play:
+      g.lastPlay === null
+        ? undefined
+        : { play_type: g.lastPlay.kind || undefined, description: g.lastPlay.description },
+    stats:
+      g.football === undefined
+        ? undefined
+        : {
+            away_team_stats: statSide(g.football.away),
+            home_team_stats: statSide(g.football.home),
+          },
+  };
+}
+
 const encodeSeason = (season: EngineNbaSeasonStats | null) =>
   season === null ? null : { team_stats: season.team, opponent_stats: season.opponent };
 
@@ -2364,6 +2482,37 @@ export function encodeBody(
         },
       };
     }
+    case "NFLGameHydrate":
+    case "NFLLiveGame":
+    case "NCAAFBGameHydrate":
+    case "NCAAFBLiveGame": {
+      const game = batch.games?.[0];
+      const league = batch.op.startsWith("NFL") ? "nfl" : "ncaafb";
+      return {
+        data: {
+          [`${league}_game`]:
+            game === undefined ? {} : encodeFootballGame(game, batch.op.endsWith("LiveGame")),
+        },
+      };
+    }
+    case "NFLGameOdds":
+    case "NCAAFBGameOdds":
+      return {
+        data: {
+          [batch.op.startsWith("NFL") ? "nfl_game" : "ncaafb_game"]: {
+            betting_odds: encodeOdds(batch.games?.[0]?.odds ?? null),
+          },
+        },
+      };
+    case "NFLSchedule":
+    case "NCAAFBSchedule":
+      return {
+        data: {
+          [batch.op === "NFLSchedule" ? "nfl_schedule" : "ncaafb_schedule"]: {
+            games: (batch.games ?? []).map((game) => encodeFootballGame(game, false)),
+          },
+        },
+      };
     case "MLBGameOdds":
       return {
         data: { mlb_game: { betting_odds_v2: encodeOdds(batch.games?.[0]?.odds ?? null) } },
