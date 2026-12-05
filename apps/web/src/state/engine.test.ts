@@ -1100,6 +1100,12 @@ it("knows the day X's NBA schedule shows, an empty one too, and that X has not a
     clock: null,
     halftime: false,
     lastPlay: null,
+    lineScore: null,
+    boxScore: null,
+    venue: null,
+    broadcasts: null,
+    watchUrl: null,
+    odds: null,
   };
   expect(emptyEngine.nbaDay).toBe(null);
   let state = mergeBatch(emptyEngine, { ...batch("NBASchedule", []), games: [game] });
@@ -1374,35 +1380,62 @@ it("keeps what each response said of a game, a team's schedule, each game's day,
     clock: "00:00",
     halftime: false,
     lastPlay: { kind: "REBOUND", description: "Raptors offensive rebound" },
+    lineScore: [{ period: 1, periodType: "QUARTER", away: 30, home: 28 }],
+    boxScore: { away: { players: [], team: { points: 82 } }, home: { players: [], team: null } },
+    venue: { name: "Bay Arena", city: "Harbor City" },
+    broadcasts: ["Net One"],
+    watchUrl: "https://watch.example/41",
+    odds: null,
     ...extra,
   });
+  const odds = {
+    away: { spread: { title: "-5.5", subTitle: "-110" }, total: null, moneyLine: null },
+    home: null,
+    url: null,
+  };
   let state = mergeBatch(
     emptyEngine,
     batch("UserSportsProfile", [], { key: "20", games: [game("41"), game("40")] }),
   );
   state = mergeBatch(state, batch("NBASchedule", [], { games: [game("42"), game("41")] }));
-  // X's live re-poll names the new score only.
-  state = mergeBatch(
-    state,
+  // X's live re-poll names the new score and line score only; its odds call the odds only.
+  const lineScore = [
+    { period: 1, periodType: "QUARTER", away: 30, home: 28 },
+    { period: 2, periodType: "QUARTER", away: 25, home: 31 },
+  ];
+  const nothing = {
+    status: null,
+    startsAt: null,
+    period: null,
+    periodType: null,
+    clock: null,
+    halftime: null,
+    lastPlay: null,
+    lineScore: null,
+    boxScore: null,
+    venue: null,
+    broadcasts: null,
+    watchUrl: null,
+  };
+  state = [
     batch("NBALiveGame", [], {
       key: "41",
       games: [
         game("41", {
+          ...nothing,
           away: { ...team(null, 85), timeouts: 2, bonus: true },
           home: team(null, null),
-          status: null,
-          startsAt: null,
-          period: null,
-          periodType: null,
-          clock: null,
-          halftime: null,
-          lastPlay: null,
+          lineScore,
         }),
       ],
     }),
-  );
+    batch("NBAGameOdds", [], {
+      key: "41",
+      games: [game("41", { ...nothing, away: team(null, null), home: team(null, null), odds })],
+    }),
+  ].reduce(mergeBatch, state);
   expect(state.games.get("41")).toEqual(
-    game("41", { away: { ...team("TOR", 85), timeouts: 2, bonus: true } }),
+    game("41", { away: { ...team("TOR", 85), timeouts: 2, bonus: true }, lineScore, odds }),
   );
   expect(state.schedules.get("20")).toEqual(["41", "40"]);
   expect([state.gameDays.get("41"), state.gameDays.get("40")]).toEqual([["42", "41"], undefined]);
