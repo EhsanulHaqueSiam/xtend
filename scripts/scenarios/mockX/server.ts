@@ -204,7 +204,7 @@ export async function startMockX(
         // X's first calls on a full load: who is signed in, and what their plan gives them.
         // Some accounts' pages never send their claims (live, 2026-11-03): `sendsClaims: false`.
         const boot =
-          url.searchParams.get("boot") === "1"
+          url.searchParams.get("boot") === "1" && !state.signedOut
             ? [
                 { op: "Viewer", variables: {} },
                 ...(state.sendsClaims ? [{ op: "GetUserClaims", variables: {} }] : []),
@@ -314,6 +314,10 @@ export async function startMockX(
         });
         return send(200, state.spaces.replayChat(id), "text/plain; charset=utf-8");
       }
+      // The user's own Log in on X's sign-in page.
+      case "/__mock/sign-in":
+        state.signIn();
+        return json({ ok: true });
       case "/__mock/chat-unlock":
         state.chat.unlock();
         return json({ ok: true });

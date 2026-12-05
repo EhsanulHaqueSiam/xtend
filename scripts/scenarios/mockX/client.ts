@@ -418,6 +418,13 @@ const SCRIPT = String.raw`
   });
   addEventListener("popstate", () => void show());
 
+  // X's Log in: signed in, X loads the page its sign-in was asked for, else Home.
+  document.addEventListener("click", async (event) => {
+    if (!(event.target instanceof Element) || !event.target.closest("[data-mock-sign-in]")) return;
+    await post("/__mock/sign-in", {});
+    location.assign(new URLSearchParams(location.search).get("redirect_after_login") ?? "/home");
+  });
+
   // X's router keeps a route's state beside its key, as its history library does.
   const go = (path, replace, state) => {
     const entry = state ? { key: "mockx", state } : null;
