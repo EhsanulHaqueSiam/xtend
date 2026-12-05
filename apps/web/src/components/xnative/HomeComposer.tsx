@@ -348,9 +348,9 @@ export function HomeComposer() {
   };
   const handOff = async () => {
     if (plain) return void navigate({ href: `/compose?text=${encodeURIComponent(text)}` });
-    // X's GIF search is in X's composer only: a draft cannot keep one.
+    // A draft cannot keep a GIF: Compose picks its own, for Post now.
     if (gif !== null)
-      return setToast({ text: "Compose takes no GIF: remove it to continue there" });
+      return setToast({ text: "A GIF does not move to Compose: remove it, then add it there" });
     if (community !== null)
       return setToast({ text: "Pick the Community in Compose: set Everyone here to continue" });
     // Media, a poll or a reply limit ride along as a draft, which Compose opens.

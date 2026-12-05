@@ -246,13 +246,16 @@ const gifTile = (g: EngineGif) =>
 const editor = (state: MockState, placeholder: string, text = "") =>
   `<div data-testid="tweetTextarea_0RichTextInputContainer" style="${state.formats ? "min-height: 24px" : "max-height: 720px; overflow-y: auto"}"><div data-testid="tweetTextarea_0" contenteditable="true" role="textbox" aria-label="Post text" data-placeholder="${placeholder}">${esc(text)}</div></div>`;
 
-/** X's composer toolbar: its GIF button opens X's GIF search, then `post` (Post or Reply). */
+/**
+ * X's composer toolbar: its file input (client.ts draws each file in the composer's attachments),
+ * its GIF button that opens X's GIF search, then `post` (Post or Reply).
+ */
 // X's audience button ("Everyone"), as live only on /compose/post, never Home's composer; kept out
 // of the flow so the page keeps its height.
 const AUDIENCE =
   '<button aria-label="Choose audience" style="position: absolute; top: 0; right: 0"><span>Everyone</span></button>';
 const toolBar = (post: string, audience = false) =>
-  `<div data-testid="toolBar" style="position: relative">${audience ? AUDIENCE : ""}<button data-testid="gifSearchButton" aria-label="Add a GIF">GIF</button>${post}</div>`;
+  `<div data-testid="toolBar" style="position: relative">${audience ? AUDIENCE : ""}<input type="file" data-testid="fileInput" multiple accept="image/*,video/*" hidden><button data-testid="gifSearchButton" aria-label="Add a GIF">GIF</button>${post}</div>`;
 /** X's Who to follow among a timeline's posts: header, people with Follow, Show more. */
 const whoToFollow = (m: EngineModule, b: EngineBatch) =>
   `<aside aria-label="${esc(m.title)}"><h2>${esc(m.title)}</h2>${m.userIds
@@ -1665,7 +1668,7 @@ export function route(
         routeDialog(
           "",
           editing === undefined
-            ? `${editor(state, "What's happening?")}${toolBar('<button data-testid="tweetButton">Post</button>', true)}`
+            ? `${editor(state, "What's happening?")}<div data-testid="attachments"></div>${toolBar('<button data-testid="tweetButton">Post</button>', true)}`
             : `${editor(state, "What's happening?", editing.text)}${toolBar(`<button data-testid="tweetButton" data-edit="${editing.postId}">Update</button>`)}`,
         ),
     };

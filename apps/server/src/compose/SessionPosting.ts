@@ -45,6 +45,8 @@ export class SessionPosting extends Context.Service<
     readonly post: (input: {
       readonly text: string;
       readonly mediaPaths: ReadonlyArray<string>;
+      /** Each file's alt text, typed in X's own image description; "" leaves one without. */
+      readonly alts?: ReadonlyArray<string>;
       readonly replyToPostId?: string;
       /** Picked in X's own composer before Post; X's default (everyone) when absent. */
       readonly replySettings?: ReplySettings;
@@ -116,6 +118,7 @@ const make = Effect.gen(function* () {
   const post = Effect.fn("SessionPosting.post")(function* (input: {
     readonly text: string;
     readonly mediaPaths: ReadonlyArray<string>;
+    readonly alts?: ReadonlyArray<string>;
     readonly replyToPostId?: string;
     readonly replySettings?: ReplySettings;
     readonly poll?: DraftPoll;
@@ -134,6 +137,7 @@ const make = Effect.gen(function* () {
       type: "sessionPost",
       text: input.text,
       mediaPaths: input.mediaPaths,
+      ...(input.alts === undefined ? {} : { alts: input.alts }),
       ...(input.replyToPostId === undefined ? {} : { replyToPostId: input.replyToPostId }),
       ...(input.replySettings === undefined || input.replySettings === "everyone"
         ? {}

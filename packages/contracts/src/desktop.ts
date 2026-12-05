@@ -26,6 +26,8 @@ export const DesktopCommand = Schema.Union([
     type: Schema.Literal("sessionPost"),
     text: Schema.String,
     mediaPaths: Schema.Array(Schema.String),
+    /** Each file's alt text, in mediaPaths' order, typed in X's own image description; "" skips one. */
+    alts: Schema.optional(Schema.Array(Schema.String)),
     replyToPostId: Schema.optional(XId),
     /** Set in X's own composer before Post; absent means X's default, everyone. */
     replySettings: Schema.optional(ReplySettings),

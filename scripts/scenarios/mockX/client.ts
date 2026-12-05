@@ -737,8 +737,18 @@ const SCRIPT = String.raw`
       }
       // Past 280 (Premium's longer posts) X sends a long post too.
       const op = tags.length > 0 || [...text].length > 280 ? "CreateNoteTweet" : "CreateTweet";
+      // Attached files go by their upload's media id. Each description goes first, through X's
+      // media/metadata/create, as X's composer sends it: synchronous, so X has it before the create.
+      const tiles = [...document.querySelectorAll('[role="dialog"] [data-testid="attachments"] [data-media]')];
+      for (const t of tiles.filter((t) => (t.dataset.alt ?? "") !== "")) {
+        const meta = new XMLHttpRequest();
+        meta.open("POST", "/i/api/1.1/media/metadata/create.json", false);
+        meta.setRequestHeader("content-type", "application/json");
+        meta.send(JSON.stringify({ media_id: t.dataset.media, alt_text: { text: t.dataset.alt } }));
+      }
+      const media = tiles.length === 0 ? {} : { media: { media_entities: tiles.map((t) => ({ media_id: t.dataset.media, tagged_users: [] })), possibly_sensitive: false } };
       // A Community audience rides the post as X's composer sends it, with its share toggle.
-      const to = audience === null ? {} : {
+      const to = audience === null ? media : { ...media,
         conversation_control: { mode: "Community" },
         semantic_annotation_ids: [{ entity_id: audience.id, group_id: "8", domain_id: "31" }],
         broadcast: document.querySelector("[data-share] input")?.checked === true,
@@ -1426,6 +1436,50 @@ const SCRIPT = String.raw`
       .map((el) => ({ type: el.tagName === "LI" ? (el.parentElement.tagName === "OL" ? "ordered-list-item" : "unordered-list-item") : BLOCK_TYPES[el.tagName] ?? "unstyled", text: el.textContent }));
     save("ArticleEntityUpdateContent", { article_entity: articleId(), content_state: { blocks, entityMap: [] } });
   }, true);
+  // X's composer: each picked file drawn in its attachments, under its upload's media id, with
+  // its Edit and ✕. Edit opens X's media editor, whose ALT tab holds the Description and Save
+  // (Mobbin's "Adding a description").
+  let mediaIds = 0;
+  document.addEventListener("change", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.dataset.testid !== "fileInput") return;
+    const box = [...document.querySelectorAll('[data-testid="attachments"]')].at(-1);
+    for (const file of input.files) {
+      const id = String(1_900_000_000_000_000_000n + BigInt(++mediaIds));
+      log("media", file.name);
+      const tile = document.createElement("div");
+      tile.dataset.media = id;
+      tile.innerHTML = '<button type="button">Edit</button><button type="button" aria-label="Remove media">✕</button>';
+      box?.append(tile);
+    }
+  });
+  document.addEventListener("click", (event) => {
+    const el = event.target instanceof Element ? event.target.closest("button") : null;
+    const tile = el?.closest("[data-media]");
+    const editor = el?.closest("[data-media-editor]");
+    if (tile && !editor && el.getAttribute("aria-label") === "Remove media") return tile.remove();
+    if (tile && !editor && el.textContent === "Edit") {
+      const sheet = document.createElement("div");
+      sheet.setAttribute("role", "dialog");
+      sheet.dataset.mediaEditor = tile.dataset.media;
+      sheet.style.cssText = "position: fixed; inset: 10% 20%; z-index: 20; background: #000; border: 1px solid #333; padding: 8px";
+      sheet.innerHTML = '<h2>Edit image description</h2><div role="tablist"><button type="button" role="tab">Crop</button><button type="button" role="tab">ALT</button></div><div data-pane></div><button type="button">Save</button>';
+      document.body.append(sheet);
+      return;
+    }
+    if (!editor) return;
+    if (el.getAttribute("role") === "tab" && el.textContent === "ALT") {
+      const pane = editor.querySelector("[data-pane]");
+      pane.innerHTML = '<textarea placeholder="Description" maxlength="1000"></textarea>';
+      pane.firstChild.value = document.querySelector('[data-media="' + editor.dataset.mediaEditor + '"]')?.dataset.alt ?? "";
+    } else if (el.textContent === "Save") {
+      const alt = editor.querySelector("textarea")?.value;
+      const described = document.querySelector('[data-media="' + editor.dataset.mediaEditor + '"]');
+      if (alt !== undefined && described) described.dataset.alt = alt;
+      log("altSave", editor.dataset.mediaEditor);
+      editor.remove();
+    }
+  });
   document.addEventListener("change", (event) => {
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || input.type !== "file" || !input.closest("[data-article-cover]")) return;
