@@ -192,7 +192,9 @@ it("restores a page's defaults only after a second click", async () => {
   await userEvent.click(restore);
   expect(updates).toEqual([]);
   await userEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
-  await expect.poll(() => updates).toEqual([{ sessionPostingEnabled: true, poolSharing: true }]);
+  await expect
+    .poll(() => updates)
+    .toEqual([{ sessionPostingEnabled: true, poolSharing: true, videoAutoplay: true }]);
 });
 
 it("saves a handle as X spells it and refuses one X would not accept", async () => {

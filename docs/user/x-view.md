@@ -14,7 +14,7 @@ J and K move between posts, Enter opens one, L likes, S saves to Library. Like, 
 bookmark press X's own buttons; quote opens Compose with the post. On your own posts the views
 count (or "..." > View post analytics) opens X's Post Analytics: impressions, engagements,
 detail expands, profile visits and link clicks, free. Videos play in
-Xtend's player, with fullscreen and picture in picture. Search takes X's operators
+Xtend's player, one at a time, with speed, fullscreen and picture in picture even while muted. Search takes X's operators
 (`from:`, `min_faves:`, `filter:media`), or writes them for you: the sliders button beside the
 search box (or **Advanced search** in the command palette) opens X's advanced search form,
 filled from the search you have open.
