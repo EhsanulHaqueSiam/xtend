@@ -8,6 +8,7 @@ import { askFollow, engineAtom, updateEngine, youFollow } from "../../state/engi
 import { ownHandleAtom, settingsAtom } from "../../state/settings";
 import { xFollow, xOverAtom, xSubscribe } from "../../state/x";
 import { toastAtom } from "../ui/toast";
+import { useXPress } from "./useXPress";
 
 /**
  * X's Follow / Following (Unfollow on hover) for one person, pressing X's own button for the
@@ -82,12 +83,13 @@ export function FollowButton({
  * user's click, and X's subscribe dialog (its price, its checkout) shows over the main area.
  */
 export function SubscribeButton({ user }: { readonly user: EngineUser }) {
-  const settings = AsyncResult.getOrElse(useAtomValue(settingsAtom), () => null);
-  const setToast = useAtomSet(toastAtom);
+  const { blocked, setToast } = useXPress();
   const setOver = useAtomSet(xOverAtom);
   const subscribe = async () => {
-    if (settings !== null && !settings.sessionPostingEnabled)
-      return setToast({ text: "Session actions are off in Settings, X session." });
+    if (window.desktopBridge === undefined)
+      return setToast({ text: "Subscribe opens X's dialog in the desktop app." });
+    const why = blocked();
+    if (why !== null) return setToast({ text: why });
     if (!(await xSubscribe(user, setOver)))
       setToast({ text: "X did not open its subscribe dialog. Try again in a moment." });
   };

@@ -240,7 +240,8 @@ export const SECTIONS = {
     {
       id: "x",
       label: "X session",
-      about: "What goes through your own X session, Clean X, and what you share with the pool.",
+      about:
+        "What goes through your own X session, Clean X, video autoplay, and what you share with the pool.",
     },
     { id: "service", label: "Service", about: "Where the service runs and how to reach it." },
     {

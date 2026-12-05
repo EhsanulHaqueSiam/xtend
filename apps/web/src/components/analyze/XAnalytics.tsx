@@ -4,10 +4,11 @@ import type {
   EngineAccountAnalytics,
   EngineActiveHour,
   EngineAnalyticsPost,
+  EngineAnalyticsVideo,
   EngineAudienceRow,
   EngineMetrics,
 } from "@xtend/contracts";
-import { Check, ChevronDown, ChevronUp } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronUp } from "lucide-react";
 import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { type TableComponents, TableVirtuoso } from "react-virtuoso";
 
@@ -29,6 +30,8 @@ import {
   xGo,
   xNavigate,
   xOverEnded,
+  xPickActiveWindow,
+  xPickAnalyticsMetric,
   xPickAnalyticsRange,
 } from "../../state/x";
 import { HeaderTabs, PageHeader } from "../PageHeader";
@@ -50,7 +53,8 @@ const PAGES = {
   "x-overview": {
     kind: "overview",
     path: "/i/account_analytics",
-    ranges: ["7D", "2W", "4W", "3M", "1Y"],
+    // 48H while X's hourly overview is on for the account; X's page then answers by the hour.
+    ranges: ["48H", "7D", "2W", "4W", "3M", "1Y"],
   },
   "x-content": {
     kind: "content",
@@ -185,6 +189,12 @@ function useXAnalytics(section: XSection) {
     reload: () => {
       loaded.current = xNavigate(url);
     },
+    /** Picks `label` in X's own metric dropdown on this page, one of `labels`. */
+    pickMetric: (label: string, labels: ReadonlyArray<string>) =>
+      void xPickAnalyticsMetric(page.path, label, labels, loaded.current, live.current.signal),
+    /** Picks `label` in X's Active followers window dropdown (the account overview's). */
+    pickWindow: (label: string) =>
+      void xPickActiveWindow(label, loaded.current, live.current.signal),
   };
 }
 
@@ -252,14 +262,28 @@ function XFrame({
 }
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 const dayLabel = (from: string, i: number) =>
   new Date(Date.parse(from) + i * DAY_MS).toLocaleDateString("en", {
     month: "short",
     day: "numeric",
     timeZone: "UTC",
   });
+/** An hour of X's hourly overview as X's chart names it: from its local midnight. */
+const hourLabel = (from: string, i: number) =>
+  new Date(Date.parse(from) + i * HOUR_MS).toLocaleString("en", {
+    weekday: "short",
+    hour: "numeric",
+  });
 const count = (n: number) => n.toLocaleString("en", { maximumFractionDigits: 1 });
+const COMPACT = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const percent = (n: number, digits = 1) => `${(n * 100).toFixed(digits)}%`;
+/** A share in percent as X's breakdowns write it: to a tenth, X's percent format. */
+const SHARE = new Intl.NumberFormat("en", {
+  style: "percent",
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
 
 /** The engagements X's overview counts. */
 const ENGAGING = ["Bookmark", "Likes", "ProfileVisits", "Retweets", "Replies", "Share"];
@@ -310,7 +334,7 @@ const CHART = [
 ] as const;
 
 /** A number as X's tile shows it, with X's change on the range before when there was one. */
-function Tile({
+export function Tile({
   label,
   value,
   before,
@@ -382,7 +406,58 @@ export function Picker<T extends string>({
   );
 }
 
-/** X's Account overview: its chart by day, its tiles with their change, and verified followers. */
+/** X's Active followers windows, by X's id, in X's order and words. */
+const WINDOWS = [
+  ["OneHour", "Last hour"],
+  ["ThreeHours", "Last 3 hours"],
+  ["SixHours", "Last 6 hours"],
+  ["OneDay", "Last 24 hours"],
+] as const;
+
+/**
+ * X's Active followers tile: followers active on X within a window, of all of them. X's overview
+ * carries the last 24 hours; another window is X's tile asking for it, which picking it here makes
+ * X's own dropdown do. A count shows when X sends it.
+ */
+function ActiveFollowers({
+  followers,
+  onPick,
+}: {
+  readonly followers: number;
+  readonly onPick: (label: string) => void;
+}) {
+  const active = useAtomValue(engineAtom).accountAnalytics.activeFollowers;
+  // X's tile opens on the last 24 hours.
+  const [shown, setShown] = useState<(typeof WINDOWS)[number][0]>("OneDay");
+  const now = active.get(shown);
+  return (
+    <div className="flex min-w-0 items-start justify-between gap-2">
+      <Tile
+        label="Active followers"
+        value={
+          now === undefined
+            ? "-"
+            : `${now.approximate ? `≈${COMPACT.format(now.count)}` : count(now.count)} / ${count(followers)}`
+        }
+      />
+      <Picker
+        label="Active window"
+        options={WINDOWS}
+        value={shown}
+        onChange={(picked) => {
+          setShown(picked);
+          const label = WINDOWS.find(([id]) => id === picked)?.[1];
+          if (label !== undefined) onPick(label);
+        }}
+      />
+    </div>
+  );
+}
+
+/**
+ * X's Account overview: its chart by day (by the hour for X's 48H), its tiles with their change,
+ * and its followers: verified, and active lately.
+ */
 function OverviewSection() {
   const x = useXAnalytics("x-overview");
   const [metric, setMetric] = useState<(typeof CHART)[number][0]>("Impressions");
@@ -416,31 +491,46 @@ function OverviewSection() {
             aside={
               <>
                 <Picker label="Metric" options={CHART} value={metric} onChange={setMetric} />
-                <HeaderTabs
-                  label="Chart"
-                  tabs={[
-                    { id: "line", label: "Line" },
-                    { id: "bar", label: "Bar" },
-                  ]}
-                  value={chart}
-                  onChange={setChart}
-                />
+                {/* X draws its hours as a line only. */}
+                {answer.hours === null ? (
+                  <HeaderTabs
+                    label="Chart"
+                    tabs={[
+                      { id: "line", label: "Line" },
+                      { id: "bar", label: "Bar" },
+                    ]}
+                    value={chart}
+                    onChange={setChart}
+                  />
+                ) : null}
               </>
             }
           >
             <LineChart
               height={180}
-              bars={chart === "bar"}
-              points={answer.daily.map((day, i) => ({
-                label: dayLabel(answer.from, i),
-                value: derive(day)[metric] ?? 0,
-              }))}
+              bars={answer.hours === null && chart === "bar"}
+              points={
+                answer.hours === null
+                  ? answer.daily.map((day, i) => ({
+                      label: dayLabel(answer.from, i),
+                      value: derive(day)[metric] ?? 0,
+                    }))
+                  : answer.hours.map((hour, i) => ({
+                      label: hourLabel(answer.from, i),
+                      value: derive(hour)[metric] ?? 0,
+                    }))
+              }
             />
           </Section>
           <Section>
             <div className="grid grid-cols-2 gap-x-6 gap-y-4 @xl:grid-cols-5">
-              {verified}
               <Totals now={derive(sum(answer.daily))} prior={derive(answer.previous)} />
+            </div>
+          </Section>
+          <Section title="Followers">
+            <div className="grid grid-cols-1 gap-x-6 gap-y-4 @xl:grid-cols-2">
+              {verified}
+              <ActiveFollowers followers={answer.followers} onPick={x.pickWindow} />
             </div>
           </Section>
         </PageBody>
@@ -557,7 +647,7 @@ function ContentSection() {
                     void navigate({
                       to: "/post/$id/analytics",
                       params: { id: p.postId },
-                      search: { h: handle },
+                      search: { h: handle, via: "analytics" },
                     })
                   }
                 >
@@ -593,11 +683,60 @@ export const clock = (ms: number) => {
     : `${Math.floor(s / 60)}:${two(s % 60)}`;
 };
 
-/** X's Video overview: its four numbers for the range, then the user's videos. */
-function VideoSection() {
+/** What X's Video overview charts by day, in X's order and words, and its unit. */
+const VIDEO_CHART = [
+  ["views", "Views"],
+  ["watch", "Watch Time (hours)"],
+  ["completion", "Completion Rate"],
+  ["average", "Average Watch Time"],
+] as const;
+const VIDEO_UNIT = { views: "views", watch: "hours", completion: "%", average: "seconds" } as const;
+
+/** A day's (or a range's) value of `metric` from X's video counts, as X's page derives it. */
+const videoValue = (m: EngineMetrics, metric: (typeof VIDEO_CHART)[number][0]) => {
+  const starts = m.PlaybackStart ?? 0;
+  const watched = m.WatchTime ?? 0;
+  switch (metric) {
+    case "views":
+      return m.VideoView ?? 0;
+    case "watch":
+      return Math.trunc(watched / 360_000) / 10;
+    case "completion":
+      return starts > 0 ? Math.round(((m.PlaybackComplete ?? 0) / starts) * 1000) / 10 : 0;
+    case "average":
+      return starts > 0 ? Math.round(watched / starts / 1000) : 0;
+  }
+};
+
+/** X's Video Completion: the views at each stage of the video, as bars; X's line with none. */
+function VideoCompletion({
+  stages,
+}: {
+  readonly stages: ReadonlyArray<{ readonly stage: string; readonly views: number }>;
+}) {
+  return (
+    <Section title="Video Completion">
+      {stages.every((s) => s.views === 0) ? (
+        <p className="text-[13px] text-muted-foreground">Not enough data available yet</p>
+      ) : (
+        <LineChart
+          height={160}
+          bars
+          unit="views"
+          points={stages.map((s) => ({ label: s.stage, value: s.views }))}
+        />
+      )}
+    </Section>
+  );
+}
+
+/**
+ * X's Video overview: its four numbers for the range and one of them by day, its Video
+ * Completion, then the user's videos; a video opens its own page.
+ */
+function VideoSection({ onOpen }: { readonly onOpen: (video: EngineAnalyticsVideo) => void }) {
   const x = useXAnalytics("x-video");
-  const handle = useAtomValue(viewerHandleAtom) ?? "i";
-  const navigate = useNavigate();
+  const [metric, setMetric] = useState<(typeof VIDEO_CHART)[number][0]>("views");
   const answer = isKind(x.answer, "video") ? x.answer : undefined;
   const list = x.answers.get("videos");
   const videos = isKind(list, "videos") ? list.videos : undefined;
@@ -619,6 +758,36 @@ function VideoSection() {
             <Tile label="Average Watch Time" value={clock(starts > 0 ? watched / starts : 0)} />
           </div>
         </Section>
+        {answer === undefined ? null : (
+          <>
+            <Section
+              title={VIDEO_CHART.find(([id]) => id === metric)?.[1] ?? metric}
+              aside={
+                <Picker label="Metric" options={VIDEO_CHART} value={metric} onChange={setMetric} />
+              }
+            >
+              <LineChart
+                height={160}
+                unit={VIDEO_UNIT[metric]}
+                points={answer.daily.map((day, i) => ({
+                  label: dayLabel(answer.from, i),
+                  value: videoValue(day, metric),
+                }))}
+              />
+            </Section>
+            <VideoCompletion
+              stages={(
+                [
+                  ["Start", "PlaybackStart"],
+                  ["25%", "Playback25"],
+                  ["50%", "Playback50"],
+                  ["75%", "Playback75"],
+                  ["Complete", "PlaybackComplete"],
+                ] as const
+              ).map(([stage, key]) => ({ stage, views: t[key] ?? 0 }))}
+            />
+          </>
+        )}
         <Section title="Your videos">
           {videos === undefined ? (
             <p className="text-[13px] text-muted-foreground">Loading your videos from X.</p>
@@ -639,16 +808,8 @@ function VideoSection() {
                     <td className={cn(it.td, "py-2")}>
                       <button
                         type="button"
-                        disabled={v.postId === null}
-                        className="flex cursor-pointer items-center gap-3 text-left disabled:cursor-default"
-                        onClick={() =>
-                          v.postId !== null &&
-                          void navigate({
-                            to: "/post/$id/analytics",
-                            params: { id: v.postId },
-                            search: { h: handle },
-                          })
-                        }
+                        className="flex cursor-pointer items-center gap-3 text-left"
+                        onClick={() => onOpen(v)}
                       >
                         {v.previewUrl === null ? null : (
                           <img
@@ -666,11 +827,7 @@ function VideoSection() {
                       </button>
                     </td>
                     <td className={cn(it.td, "text-xs text-muted-foreground")}>
-                      {new Date(v.createdAt).toLocaleDateString("en", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                      })}
+                      {DATE.format(new Date(v.createdAt))}
                     </td>
                     <td className={cn(it.td, it.num)}>{count(v.views)}</td>
                   </tr>
@@ -684,8 +841,186 @@ function VideoSection() {
   );
 }
 
+const DATE = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" });
+
+/** X's shares as its lists draw them: the first `top`, largest first, then the rest as Other. */
+const topShares = (
+  shares: ReadonlyArray<readonly [label: string, share: number]>,
+  top: number,
+): ReadonlyArray<readonly [label: string, share: number]> => {
+  const sorted = shares.toSorted((a, b) => b[1] - a[1]);
+  return sorted.length <= top
+    ? sorted
+    : [...sorted.slice(0, top), ["Other", sorted.slice(top).reduce((n, [, v]) => n + v, 0)]];
+};
+
+/**
+ * One of the user's videos on its own page of X's analytics, as X opens it, on All time: its
+ * numbers, its views and watch time to date, its Video Completion, the posts that carry it, and
+ * where and on what it was watched.
+ */
+function VideoPage({
+  video,
+  onBack,
+}: {
+  readonly video: EngineAnalyticsVideo;
+  readonly onBack: () => void;
+}) {
+  const engine = useAtomValue(engineAtom);
+  const handle = useAtomValue(viewerHandleAtom) ?? "i";
+  const navigate = useNavigate();
+  const [metric, setMetric] = useState<"views" | "watch">("views");
+  const url = `https://x.com/i/account_analytics/video/${encodeURIComponent(video.mediaKey)}`;
+  const stats = engine.videoStats.get(video.mediaKey);
+  const posts = engine.videoPosts.get(video.mediaKey);
+  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- moves the engine (the session view) to the video's own page of X's analytics while it is open.
+  useEffect(() => {
+    void xGo(url);
+  }, [url]);
+  // X's All time adds each day to the days before it.
+  const series = stats?.series ?? [];
+  const points = series.map((p, i) => {
+    const sofar = series.slice(0, i + 1);
+    return {
+      label: new Date(p.at).toLocaleDateString("en", {
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      }),
+      value:
+        metric === "views"
+          ? sofar.reduce((n, d) => n + d.views, 0)
+          : Math.trunc(sofar.reduce((n, d) => n + d.watchMs, 0) / 360_000) / 10,
+    };
+  });
+  return (
+    <div className="flex h-full flex-col">
+      <PageHeader
+        title={sectionLabel("/analyze", "x-video")}
+        leading={
+          <button
+            type="button"
+            aria-label="Back to videos"
+            className="grid size-8 cursor-pointer place-items-center rounded-full hover:bg-white/[0.06]"
+            onClick={onBack}
+          >
+            <ArrowLeft className="size-4" />
+          </button>
+        }
+        actions={<OpenOnX href={url} />}
+      />
+      {stats === undefined ? (
+        <XEmpty
+          empty="Loading the video's analytics from X."
+          onReopen={() => void xNavigate(url)}
+        />
+      ) : (
+        <PageBody className="@container">
+          <Section>
+            <div className="flex flex-col gap-4 @xl:flex-row">
+              {stats.previewUrl === null ? null : (
+                <img
+                  alt=""
+                  src={stats.previewUrl}
+                  className="aspect-video w-full rounded object-cover @xl:w-72"
+                />
+              )}
+              <div className="flex min-w-0 flex-1 flex-col gap-3">
+                <div>
+                  <p className="line-clamp-2 text-[15px]">{stats.name || "Untitled"}</p>
+                  <p className="text-xs text-muted-foreground">
+                    Uploaded on {DATE.format(new Date(video.createdAt))}
+                  </p>
+                </div>
+                <div className="grid grid-cols-3 gap-x-6">
+                  <Tile label="Views" value={count(stats.views)} />
+                  <Tile label="Completion Rate" value={SHARE.format(stats.completionRate / 100)} />
+                  <Tile label="Average Watch Time" value={clock(stats.averageWatchMs)} />
+                </div>
+              </div>
+            </div>
+          </Section>
+          <Section
+            title={metric === "views" ? "Views" : "Watch Time (hours)"}
+            description="All time"
+            aside={
+              <Picker
+                label="Metric"
+                options={[
+                  ["views", "Views"],
+                  ["watch", "Watch Time (hours)"],
+                ]}
+                value={metric}
+                onChange={setMetric}
+              />
+            }
+          >
+            <LineChart height={160} unit={metric === "views" ? "views" : "hours"} points={points} />
+          </Section>
+          <VideoCompletion stages={stats.quartiles} />
+          <Section title={`Posts (${count(posts?.length ?? 0)})`}>
+            {posts === undefined || posts.length === 0 ? (
+              <p className="text-[13px] text-muted-foreground">Not enough data available yet</p>
+            ) : (
+              <ul className="flex flex-col">
+                {posts.map((p) => (
+                  <li key={p.postId}>
+                    <button
+                      type="button"
+                      className="flex w-full cursor-pointer items-baseline gap-3 py-1.5 text-left"
+                      onClick={() =>
+                        void navigate({
+                          to: "/post/$id/analytics",
+                          params: { id: p.postId },
+                          search: { h: handle, via: "analytics" },
+                        })
+                      }
+                    >
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {DATE.format(new Date(p.createdAt))}
+                      </span>
+                      <span className="line-clamp-1 flex-1">{p.text}</span>
+                      <span className="font-mono text-xs tabular-nums">
+                        {count(p.metrics.Impressions ?? 0)}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+          <div className="grid gap-3 px-6 py-3 @2xl:grid-cols-2">
+            <Breakdown
+              title="Country"
+              slices={topShares(
+                stats.countries.map((c) => [regionName(c.name.toUpperCase()), c.share] as const),
+                4,
+              )}
+            />
+            <Breakdown
+              title="Device"
+              slices={stats.devices.map((d) => [d.name, d.share] as const)}
+            />
+          </div>
+        </PageBody>
+      )}
+    </div>
+  );
+}
+
+/** X's Video section: its overview, or one video's own page once opened from the list. */
+function VideoTab() {
+  const [open, setOpen] = useState<EngineAnalyticsVideo | null>(null);
+  // The overview unmounts while a video shows, so going back moves the engine to it again.
+  return open === null ? (
+    <VideoSection onOpen={setOpen} />
+  ) : (
+    <VideoPage video={open} onBack={() => setOpen(null)} />
+  );
+}
+
 /** What X's audience can break down, in X's order, and the engagement each counts. */
-const AUDIENCE_METRICS = [
+export const AUDIENCE_METRICS = [
   ["Likes", "Likes"],
   ["Impressions", "Impressions"],
   ["Bookmark", "Bookmarks"],
@@ -695,7 +1030,8 @@ const AUDIENCE_METRICS = [
   ["Retweets", "Reposts"],
   ["ProfileVisits", "Profile visits"],
 ] as const;
-const ENGAGEMENT_OF: Readonly<Record<(typeof AUDIENCE_METRICS)[number][0], string>> = {
+export type AudienceMetric = (typeof AUDIENCE_METRICS)[number][0];
+export const ENGAGEMENT_OF: Readonly<Record<AudienceMetric, string>> = {
   Likes: "Fav",
   Impressions: "Displayed",
   Bookmark: "Bookmark",
@@ -759,6 +1095,27 @@ function shares(counts: ReadonlyMap<string, number>): ReadonlyMap<string, number
   );
 }
 
+/** How many countries X's Country lists before the rest are Other. */
+const TOP_COUNTRIES = 5;
+
+/**
+ * X's Country as its page derives it: each country's plain share of the countries over a tenth of
+ * a percent, unrounded, largest first, the top five and then the rest as Other.
+ */
+function countryShares(
+  counts: ReadonlyMap<string, number>,
+): ReadonlyArray<readonly [label: string, share: number]> {
+  const total = [...counts.values()].reduce((a, b) => a + b, 0);
+  const kept = [...counts]
+    .filter(([, n]) => total > 0 && (n / total) * 100 >= 0.1)
+    .toSorted((a, b) => b[1] - a[1]);
+  const listed = kept.reduce((a, [, n]) => a + n, 0);
+  const share = (n: number) => (n / listed) * 100;
+  const top = kept.slice(0, TOP_COUNTRIES).map(([k, n]) => [regionName(k), share(n)] as const);
+  if (kept.length <= TOP_COUNTRIES) return top;
+  return [...top, ["Other", share(kept.slice(TOP_COUNTRIES).reduce((a, [, n]) => a + n, 0))]];
+}
+
 /** Sums the rows of one engagement type by a slice of them; rows without that slice are left out. */
 const bySlice = (
   rows: ReadonlyArray<EngineAudienceRow>,
@@ -791,7 +1148,7 @@ function Breakdown({
             <li key={label} className="flex flex-col gap-1">
               <span className="flex justify-between text-[13px]">
                 <span>{label}</span>
-                <span className="font-mono text-xs tabular-nums">{share.toFixed(1)}%</span>
+                <span className="font-mono text-xs tabular-nums">{SHARE.format(share / 100)}</span>
               </span>
               <span className="h-1.5 rounded-full bg-white/[0.06]">
                 <span
@@ -837,18 +1194,23 @@ function activeTimes(hours: ReadonlyArray<EngineActiveHour>): ReadonlyMap<string
   return new Map(averages.map(([k, v]) => [k, cap > 0 ? Math.min(v, cap) / cap : 0]));
 }
 
-/** X's Active times heatmap: days as columns, hours as rows, deeper where more engaged. */
+/**
+ * X's Active times heatmap for `metric`: days as columns, hours as rows, deeper where more engaged.
+ * `hours` undefined until X's page answers for that metric.
+ */
 function ActiveTimes({
   hours,
-  note,
+  metric,
 }: {
-  readonly hours: ReadonlyArray<EngineActiveHour>;
-  readonly note: string;
+  readonly hours: ReadonlyArray<EngineActiveHour> | undefined;
+  readonly metric: string;
 }) {
-  const cells = activeTimes(hours);
+  const cells = hours === undefined ? undefined : activeTimes(hours);
   return (
-    <Section title="Active times" description={note} className="m-0">
-      {cells === null ? (
+    <Section title="Active times" description="Last 28 days" className="m-0">
+      {cells === undefined ? (
+        <p className="text-[13px] text-muted-foreground">Loading X's Active times for {metric}.</p>
+      ) : cells === null ? (
         <p className="text-[13px] text-muted-foreground">Not enough data yet</p>
       ) : (
         <>
@@ -894,82 +1256,107 @@ function ActiveTimes({
   );
 }
 
+const METRIC_LABELS = AUDIENCE_METRICS.map(([, label]) => label);
+
 /**
  * X's Audience: who engaged by gender, age, country, device and following, for one engagement at a
- * time, and X's Active times for the engagement X's page asked about.
+ * time, and X's Active times for it. Picking an engagement picks it in X's own dropdown, which asks
+ * X for that engagement's Active times.
  */
 function AudienceSection() {
   const x = useXAnalytics("x-audience");
+  const heatmaps = useAtomValue(engineAtom).accountAnalytics.heatmaps;
   // X opens on Likes.
-  const [metric, setMetric] = useState<(typeof AUDIENCE_METRICS)[number][0]>("Likes");
+  const [metric, setMetric] = useState<AudienceMetric>("Likes");
+  const label = AUDIENCE_METRICS.find(([id]) => id === metric)?.[1] ?? metric;
   const answer = isKind(x.answer, "audience") ? x.answer : undefined;
-  const rows = answer?.rows ?? [];
-  const type = ENGAGEMENT_OF[metric];
-  const of = (
-    slice: (r: EngineAudienceRow) => string | null | undefined,
-    order: ReadonlyArray<readonly [string, string]> | null,
-  ) => {
-    const s = shares(bySlice(rows, type, slice));
-    if (s.size === 0) return [];
-    return order === null
-      ? [...s].filter(([, v]) => v >= 0.1).map(([k, v]) => [regionName(k), v] as const)
-      : order.map(([k, label]) => [label, s.get(k) ?? 0] as const);
-  };
   return (
     <XFrame
       section="x-audience"
       x={x}
       actions={
-        <Picker label="Metric" options={AUDIENCE_METRICS} value={metric} onChange={setMetric} />
+        <Picker
+          label="Metric"
+          options={AUDIENCE_METRICS}
+          value={metric}
+          onChange={(picked) => {
+            setMetric(picked);
+            const text = AUDIENCE_METRICS.find(([id]) => id === picked)?.[1];
+            if (text !== undefined) x.pickMetric(text, METRIC_LABELS);
+          }}
+        />
       }
     >
       <PageBody className="@container">
-        <div className="grid gap-3 px-6 py-3 @2xl:grid-cols-2">
-          <Breakdown
-            title="Gender"
-            slices={of(
-              (r) =>
-                r.gender === null || r.gender === "Male" || r.gender === "Female"
-                  ? r.gender
-                  : "Unknown",
-              GENDERS,
-            )}
-          />
-          <Breakdown title="Age" slices={of((r) => (r.age === "Unknown" ? null : r.age), AGES)} />
-          <Breakdown
-            title="Country"
-            slices={of((r) => (r.country === "Other" ? null : r.country), null)}
-          />
-          <Breakdown
-            title="Device"
-            slices={of(
-              (r) => (r.app === null ? null : APPS[r.app]),
-              DEVICES.map((d) => [d, d] as const),
-            )}
-          />
-          {answer === undefined ? null : (
-            <ActiveTimes
-              hours={answer.active}
-              note={
-                answer.activeMetric === null || answer.activeMetric === metric
-                  ? "Last 28 days"
-                  : `Last 28 days, for ${AUDIENCE_METRICS.find(([id]) => id === answer.activeMetric)?.[1] ?? answer.activeMetric}`
-              }
-            />
-          )}
-          {/* X splits every engagement but new follows by who follows the user. */}
-          {metric === "Follows" ? null : (
-            <Breakdown
-              title="Following"
-              slices={of(
-                (r) => (r.inNetwork === null ? null : r.inNetwork ? "inNetwork" : "outNetwork"),
-                NETWORK,
-              )}
-            />
-          )}
-        </div>
+        <AudienceBreakdowns rows={answer?.rows ?? []} metric={metric}>
+          <ActiveTimes hours={heatmaps.get(metric)} metric={label} />
+        </AudienceBreakdowns>
       </PageBody>
     </XFrame>
+  );
+}
+
+/**
+ * Who engaged, for one engagement, as X's audience breaks it down: gender, age, country and
+ * device, then `children`, then followers or not. Inside a `@container`.
+ */
+export function AudienceBreakdowns({
+  rows,
+  metric,
+  children,
+}: {
+  readonly rows: ReadonlyArray<EngineAudienceRow>;
+  readonly metric: AudienceMetric;
+  readonly children?: ReactNode;
+}) {
+  const type = ENGAGEMENT_OF[metric];
+  const of = (
+    slice: (r: EngineAudienceRow) => string | null | undefined,
+    order: ReadonlyArray<readonly [string, string]>,
+  ) => {
+    const s = shares(bySlice(rows, type, slice));
+    return s.size === 0 ? [] : order.map(([k, text]) => [text, s.get(k) ?? 0] as const);
+  };
+  return (
+    <div className="grid gap-3 px-6 py-3 @2xl:grid-cols-2">
+      <Breakdown
+        title="Gender"
+        slices={of(
+          (r) =>
+            r.gender === null || r.gender === "Male" || r.gender === "Female"
+              ? r.gender
+              : "Unknown",
+          GENDERS,
+        )}
+      />
+      <Breakdown title="Age" slices={of((r) => (r.age === "Unknown" ? null : r.age), AGES)} />
+      <Breakdown
+        title="Country"
+        slices={countryShares(
+          bySlice(rows, type, (r) =>
+            r.country === "Other" || r.country === "" ? null : r.country,
+          ),
+        )}
+      />
+      <Breakdown
+        title="Device"
+        slices={of(
+          (r) => (r.app === null ? null : APPS[r.app]),
+          DEVICES.map((d) => [d, d] as const),
+        )}
+      />
+      {children}
+      {/* X splits every engagement but new follows by who follows the user. */}
+      {metric === "Follows" ? null : (
+        <Breakdown
+          title="Following"
+          slices={of(
+            (r) => (r.inNetwork === null ? null : r.inNetwork ? "inNetwork" : "outNetwork"),
+            NETWORK,
+          )}
+        />
+      )}
+    </div>
   );
 }
 
@@ -984,7 +1371,7 @@ export function XAnalyticsSection({ section }: { readonly section: XSection }) {
     case "x-content":
       return <ContentSection />;
     case "x-video":
-      return <VideoSection />;
+      return <VideoTab />;
     case "x-audience":
       return <AudienceSection />;
   }

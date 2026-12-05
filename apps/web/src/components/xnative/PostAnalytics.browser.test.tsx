@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { installFakeBridge } from "../../../test/fakeBridge";
 import { settings } from "../../../test/fixtures";
@@ -11,9 +11,10 @@ import { synth } from "./engineFixtures";
 import { PostAnalytics } from "./PostAnalytics";
 import { Timeline } from "./Timeline";
 
-const { home, analytics } = synth();
+const { home, analytics, accountAnalytics } = synth();
 const [profile, activity] = analytics!.batches;
 const yours = profile!.posts[0]!;
+const postPage = (op: string) => accountAnalytics!.batches.find((b) => b.op === op)!;
 
 it("draws your post, then X's Post Analytics in X's order and words, without the Follows X counts", async () => {
   const bridge = installFakeBridge();
@@ -40,6 +41,51 @@ it("draws your post, then X's Post Analytics in X's order and words, without the
     ["Profile visits", "96"],
     ["Link clicks", "0"],
   ]);
+});
+
+it("from Analyze, draws the post's page of X's account analytics: its totals, its last hour by the minute, and who engaged", async () => {
+  const bridge = installFakeBridge();
+  await using screen = await render(
+    <div className="@container">
+      <EngineSync />
+      <PostAnalytics postId={yours.postId} account onReopen={() => {}} />
+    </div>,
+    { service: {} },
+  );
+  const tile = (label: string) =>
+    screen.container.querySelector(`[data-x-tile="${label}"]`)?.textContent;
+  const shares = (title: string) =>
+    Array.from(
+      [...screen.container.querySelectorAll("section")]
+        .find((s) => s.querySelector("h2")?.textContent === title)
+        ?.querySelectorAll("li") ?? [],
+      (li) => li.textContent,
+    );
+  await expect.element(screen.getByText("Loading the post's analytics from X.")).toBeVisible();
+  bridge.emitEngine(postPage("postDetailsProviderMetricsTotalQuery"));
+  await expect.poll(() => tile("Impressions")).toBe("Impressions48,210");
+  // X's rate is its engagements over its impressions.
+  expect([tile("Reposts"), tile("Engagement rate"), tile("New follows")]).toEqual([
+    "Reposts77",
+    "Engagement rate2.9%",
+    "New follows7",
+  ]);
+  await expect.element(screen.getByText("Loading the last hour from X.")).toBeVisible();
+
+  // X's minutes, the hour up to the end X asked for; X asks again every ten seconds.
+  bridge.emitEngine(postPage("postDetailsProviderRealtimeDataQuery"));
+  bridge.emitEngine(postPage("postDetailsProviderAudienceQuery"));
+  await expect.element(screen.getByRole("slider")).toHaveAttribute("aria-valuemax", "60");
+  await expect
+    .poll(() => shares("Gender"))
+    .toEqual(["Male62.3%", "Female37.7%", "Not specified0.0%"]);
+  expect(shares("Country")).toEqual(["United States64.3%", "United Kingdom35.7%"]);
+
+  // Likes: none in the hour or the breakdown.
+  await userEvent.click(screen.getByRole("button", { name: "Metric: Impressions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Likes" }));
+  await expect.element(screen.getByRole("heading", { name: "LikesLast hour" })).toBeVisible();
+  expect(shares("Gender")).toEqual([]);
 });
 
 it("opens Post Analytics from your own post's views and X's ... row without pressing X, by the account X's nav names, and others' views still open the post", async () => {

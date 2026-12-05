@@ -302,15 +302,14 @@ it("Use on a similar post drops the files of the posts it replaces, on screen an
       },
     },
   });
-  // The second post's file would go through the session, which is off.
-  const sessionWarning = screen.getByText(/Turn on Session posting in Settings/);
-  await expect.element(sessionWarning).toBeVisible();
+  const altText = screen.getByLabelText("Alt text");
+  await expect.element(altText).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: /^Search X/ }));
   await userEvent.click(screen.getByRole("button", { name: "Use", exact: true }));
 
   await expect.element(screen.getByLabelText("Post 1")).toHaveValue("Ship the ugly version");
   await expect.element(screen.getByLabelText("Post 2")).not.toBeInTheDocument();
-  await expect.element(sessionWarning).not.toBeInTheDocument();
+  await expect.element(altText).not.toBeInTheDocument();
   await expect
     .poll(() => updates.at(-1))
     .toMatchObject({ blocks: [{ text: "Ship the ugly version" }], media: [] });
