@@ -45,10 +45,40 @@ const Select = Schema.Struct({
   options: Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String })),
   disabled: Schema.Boolean,
 });
-const Button = Schema.Struct({ kind: Schema.Literal("button"), label: Schema.String });
+const Button = Schema.Struct({
+  kind: Schema.Literal("button"),
+  label: Schema.String,
+  disabled: Schema.Boolean,
+});
+/** A text field X draws (a username, a search): what the user types goes into X's own field. */
+const Field = Schema.Struct({
+  kind: Schema.Literal("field"),
+  label: Schema.String,
+  value: Schema.String,
+  multiline: Schema.Boolean,
+  disabled: Schema.Boolean,
+});
+/** One of X's search results to pick (a category, an account), marked once picked. */
+const Pick = Schema.Struct({
+  kind: Schema.Literal("pick"),
+  label: Schema.String,
+  hint: Schema.String,
+  checked: Schema.Boolean,
+});
 /** A control Xtend does not draw (a slider): its row opens X's page. */
 const Other = Schema.Struct({ kind: Schema.Literal("other"), label: Schema.String });
-const XSettingsItem = Schema.Union([Text, Heading, Link, Check, Radio, Select, Button, Other]);
+const XSettingsItem = Schema.Union([
+  Text,
+  Heading,
+  Link,
+  Check,
+  Radio,
+  Select,
+  Button,
+  Field,
+  Pick,
+  Other,
+]);
 export type XSettingsItem = typeof XSettingsItem.Type;
 
 /** One look at X's settings page. */
@@ -56,8 +86,8 @@ const XSettingsRead = Schema.Struct({
   path: Schema.String,
   title: Schema.String,
   items: Schema.Array(XSettingsItem),
-  /** X asks for typing on this page (a password, a name): only X's own page takes that. */
-  typing: Schema.Boolean,
+  /** X asks for the account's password on this page: only X's own page takes that. */
+  password: Schema.Boolean,
   /** X is still loading what the page shows. */
   loading: Schema.Boolean,
 });
@@ -75,7 +105,7 @@ export function readXSettings(doc: Document, path: string, nodes?: Array<Element
     doc.querySelector('[aria-labelledby="detail-header"]') ??
     doc.querySelector("main");
   const items: Array<XSettingsItem> = [];
-  const read = { path, title: "", items, typing: false, loading: false };
+  const read = { path, title: "", items, password: false, loading: false };
   if (box === null) return { ...read, loading: true };
   const title = box.querySelector("#modal-header, #detail-header, h2");
   read.title = title?.textContent?.trim() ?? "";
@@ -121,6 +151,19 @@ export function readXSettings(doc: Document, path: string, nodes?: Array<Element
     el.getAttribute("aria-label") ??
     lines(byId(el.getAttribute("aria-labelledby")))[0] ??
     "";
+  const typed =
+    'textarea, input:is(:not([type]), [type="text"], [type="email"], [type="search"], [type="url"], [type="tel"], [type="number"])';
+  const field = (input: HTMLInputElement | HTMLTextAreaElement) =>
+    add(
+      {
+        kind: "field",
+        label: own(input) || (input.getAttribute("placeholder") ?? ""),
+        value: input.value,
+        multiline: input instanceof HTMLTextAreaElement,
+        disabled: off(input) || input.readOnly,
+      },
+      input,
+    );
   const visit = (node: Node): void => {
     if (node.nodeType === 3) {
       const text = node.textContent?.trim() ?? "";
@@ -142,13 +185,26 @@ export function readXSettings(doc: Document, path: string, nodes?: Array<Element
       read.loading = true;
       return;
     }
-    if (
-      node.matches(
-        'textarea, [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="hidden"])',
-      )
-    ) {
-      read.typing = true;
+    if (node.matches('input[type="password"]')) {
+      read.password = true;
       return;
+    }
+    if (
+      (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) &&
+      node.matches(typed)
+    )
+      return field(node);
+    if (node.matches('[role="option"]')) {
+      const [label = "", ...hint] = lines(node);
+      return add(
+        {
+          kind: "pick",
+          label,
+          hint: hint.join(" "),
+          checked: node.getAttribute("aria-selected") === "true",
+        },
+        node,
+      );
     }
     if (node.matches('[role="heading"]'))
       return add({ kind: "heading", text: lines(node).join(" ") }, node);
@@ -159,6 +215,14 @@ export function readXSettings(doc: Document, path: string, nodes?: Array<Element
       return add({ kind: "link", label, hint: hint.join(" "), href, external }, node);
     }
     if (node.matches("label")) {
+      // X's text field: its label's first line names it; the rest (a count, an "@") is X's chrome.
+      if (node.querySelector('input[type="password"]') !== null) {
+        read.password = true;
+        return;
+      }
+      const typing = node.querySelector(typed);
+      if (typing instanceof HTMLInputElement || typing instanceof HTMLTextAreaElement)
+        return field(typing);
       const input = node.querySelector('input[type="checkbox"]');
       if (input instanceof HTMLInputElement) {
         const [label = "", ...hint] = lines(node);
@@ -206,10 +270,18 @@ export function readXSettings(doc: Document, path: string, nodes?: Array<Element
       );
     if (node.matches('button, [role="button"]'))
       return add(
-        { kind: "button", label: lines(node).join(" ") || (node.getAttribute("aria-label") ?? "") },
+        {
+          kind: "button",
+          label: lines(node).join(" ") || (node.getAttribute("aria-label") ?? ""),
+          disabled: off(node),
+        },
         node,
       );
-    if (node.matches('[role="slider"], [role="spinbutton"], [role="combobox"]'))
+    if (
+      node.matches(
+        'input:not([type="hidden"]), [contenteditable="true"], [role="slider"], [role="spinbutton"], [role="combobox"]',
+      )
+    )
       return add({ kind: "other", label: own(node) }, node);
     for (const child of node.childNodes) visit(child);
   };
@@ -250,7 +322,7 @@ const nextRead = async (last: string, token: number, signal: AbortSignal) => {
         quiet = setTimeout(() => { if (look().hash !== ${JSON.stringify(last)}) finish(); }, 120);
       };
       const observer = new MutationObserver(settle);
-      observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["aria-checked", "disabled"] });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["aria-checked", "aria-selected", "disabled", "hidden"] });
       // A checkbox's state is a property: X may redraw nothing for it.
       document.addEventListener("change", settle, true);
       const cap = setTimeout(finish, 20000);
@@ -341,14 +413,40 @@ export const xSettingsNow = async (path: string, index: number, item: XSettingsI
     ),
   );
 
+/**
+ * Puts `value` in X's own field, item `index` of X's page `path`, as the user types it in Xtend,
+ * only while X draws `item` there: X's page checks it (a username taken) and finds results as for
+ * typing on X. Nothing is saved until the user presses X's own button for it. False when X's page
+ * drew something else there.
+ */
+export const xSettingsType = async (
+  path: string,
+  index: number,
+  item: XSettingsItem,
+  value: string,
+) =>
+  (await xRun(`(() => {
+    const read = ${readXSettings.toString()};
+    const same = ${sameItem.toString()};
+    if (location.pathname !== ${JSON.stringify(path)}) return false;
+    const nodes = [];
+    const now = read(document, location.pathname, nodes).items[${index}];
+    const node = nodes[${index}];
+    if (!now || !same(now, ${JSON.stringify(item)}) || !(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) return false;
+    // X's React field keeps its own copy of the value: set it the way typing does, then tell X.
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), "value").set.call(node, ${JSON.stringify(value)});
+    node.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  })()`)) === true;
+
 // X's own confirm sheets (Protect your posts?) and dialogs a press opens.
 const ASKS = `[role="alertdialog"], [data-testid="confirmationSheetDialog"], [data-testid="sheetDialog"]`;
 
 /**
- * Presses item `index` of X's page `path` for the user's click, only while X draws `item` there:
- * a click, or `value` picked in a select. What X asks next shows over the main area until answered
- * there. "done", "over" once answered, "cancelled" when the user moved on; null when X's page drew
- * something else there and nothing was pressed.
+ * Presses item `index` of X's page `path` for the user's click while X draws `item` there (a click,
+ * or `value` picked in a select); X's confirm shows over the main area until answered. "done",
+ * "over", "cancelled" when the user moved on, `{ moved }` when X went to another page; null when X
+ * drew something else there and nothing was pressed.
  */
 export const xSettingsPress = async (
   path: string,
@@ -373,7 +471,8 @@ export const xSettingsPress = async (
     // X's confirm comes up a moment after the click, and a button may open X's own page.
     for (let i = 0; i < 10; i++) {
       if (!${mine}) return "cancelled";
-      if (document.querySelector(${JSON.stringify(ASKS)}) || location.pathname !== ${JSON.stringify(path)}) return "over";
+      if (document.querySelector(${JSON.stringify(ASKS)})) return "over";
+      if (location.pathname !== ${JSON.stringify(path)}) return "moved:" + location.pathname;
       await new Promise((r) => setTimeout(r, 100));
     }
     return "done";
@@ -381,5 +480,7 @@ export const xSettingsPress = async (
     `!!document.querySelector(${JSON.stringify(ASKS)}) || location.pathname !== ${JSON.stringify(path)}`,
     over,
   );
+  if (typeof answer === "string" && answer.startsWith("moved:"))
+    return { moved: answer.slice("moved:".length) };
   return answer === "done" || answer === "over" || answer === "cancelled" ? answer : null;
 };

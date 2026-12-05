@@ -140,10 +140,15 @@ in X's order, and presses X's own control there. X lays settings out by the engi
 wide window the page is a section labelled by its header beside X's list, beside Xtend's panel it
 is X's compact page, its title in the app bar and its body after it in `main`; both are read. X's settings inputs carry no names, so a press
 finds its control by place and checks the label X draws there before clicking. X's search index
-(bundle.Settings) is Xtend's list of X's pages, so Settings search loads none of them. A page
-that asks for typing (a password, a username), and the pages X keeps for itself (password,
-two-factor, passkeys, sessions, Premium, Monetization: `isXOnly`), show as X's page over the
-main area with Xtend's bar and its Back. The rail's change log (`xsettings/XSettingsLog.ts`)
+(bundle.Settings) is Xtend's list of X's pages, so Settings search loads none of them. X's text
+fields are drawn too: what the user types is set into X's own field the way typing there sets it
+(the value's own setter, then an input event, so X's React state follows), so X's page checks a
+username or finds people itself; only X's own button saves it, for the user's click. When a press
+takes X to another page (a Save that goes back, Deactivate's password step), Xtend follows it
+there. A page that asks for the account's password, and the pages X keeps for itself (password,
+phone, two-factor, passkeys, sessions, Premium, Monetization, and every page off /settings but
+X's switch to a professional account: `isXOnly`), show as X's page over the main area with
+Xtend's bar and its Back. The rail's change log (`xsettings/XSettingsLog.ts`)
 keeps, per account, the last value of each toggle or pick Xtend saw and every flip, so a
 setting changed on the phone shows the next time its page is read; never what the user types.
 

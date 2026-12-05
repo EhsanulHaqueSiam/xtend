@@ -22,6 +22,32 @@ export const mockSettings = (): MockSettings => ({
   optInBlocking: true,
 });
 
+/**
+ * What X's typing pages change: mock X's own model of them. X's calls for them are not modeled, so
+ * each save is a `/__mock/account` press (client.ts) that `saveAccount` applies.
+ */
+export interface MockAccount {
+  /** The user passed X's password step for Account information. */
+  confirmed: boolean;
+  username: string;
+  /** Where X's switch to a professional account is: its steps share one path. */
+  proStep: "intro" | "category" | "type";
+  professional: { readonly category: string; readonly type: string } | null;
+  /** Handles invited as delegate members, pending until they accept. */
+  invited: Array<string>;
+  /** Everyone else on mock X: taken usernames, and whom a delegate invite finds. */
+  readonly people: ReadonlyArray<{ readonly name: string; readonly handle: string }>;
+}
+
+export const mockAccount = (username: string, people: MockAccount["people"]): MockAccount => ({
+  confirmed: false,
+  username,
+  proStep: "intro",
+  professional: null,
+  invited: [],
+  people,
+});
+
 const esc = (s: string) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 
@@ -62,8 +88,64 @@ const ACCOUNT = "/i/api/1.1/account/settings.json";
 const FILTERS = "/i/api/1.1/mutes/advanced_filters.json";
 const SEARCH = "/i/api/1.1/strato/column/User/1700000000000000001/search/searchSafety";
 
+/** X's text field as its TextInput draws it: a <label> with its name over the input. */
+const field = (label: string, input: string, extra = "") =>
+  `<label><div><div dir="ltr"><span>${esc(label)}</span></div>${extra}</div><div>${input}</div></label>`;
+const radio = (group: string, name: string, value: string, hint = "") =>
+  `<label><div><div id="${name}-${esc(value)}" dir="ltr"><span>${esc(value)}</span></div>${hint === "" ? "" : `<div id="${name}-${esc(value)}-hint" dir="ltr"><span>${esc(hint)}</span></div>`}</div><input type="radio" name="${name}" value="${esc(value)}" aria-labelledby="${name}-${esc(value)}"${hint === "" ? "" : ` aria-describedby="${name}-${esc(value)}-hint"`} data-mock-item></label>`;
+/** A step of one of X's flows or dialogs, labelled by its header as X's modal is. */
+const modal = (title: string, body: string) =>
+  `<div role="dialog" aria-modal="true" aria-labelledby="modal-header" data-mock-form><div><button data-testid="app-bar-close" aria-label="Close">✕</button><h2 id="modal-header" role="heading" aria-level="2"><span>${esc(title)}</span></h2></div><div>${body}</div></div>`;
+const submit = (label: string, name: string, disabled = true) =>
+  `<button type="button" data-mock-submit="${name}"${disabled ? " disabled" : ""}>${esc(label)}</button>`;
+
+// X's professional categories, the first of its list (Mobbin: Switching to professional account).
+const CATEGORIES = [
+  "Entertainment & Recreation",
+  "Event Venue",
+  "Dance & Night Club",
+  "Automotive",
+  "Aviation",
+  "Marine",
+];
+
+/** X's switch to a professional account (/i/flow/convert_to_professional), at its current step. */
+export function professionalFlow(a: MockAccount): string {
+  if (a.proStep === "category")
+    return modal(
+      "Select a category",
+      text(
+        "Choose the category to display on your profile. Pick the one that best describes your account. This will be shown on your public profile.",
+      ) +
+        `<input type="search" placeholder="Search categories" data-mock-filter><div role="radiogroup" aria-label="Categories">${CATEGORIES.map((c) => radio("Categories", "category", c)).join("")}</div>` +
+        submit("Next", "pro_category"),
+    );
+  if (a.proStep === "type")
+    return modal(
+      "Select an account type",
+      text(
+        "Choose the one that best aligns with your profession. Don’t worry, you can change this later.",
+      ) +
+        `<div role="radiogroup" aria-label="Account type">${radio("Account type", "type", "Business", "Best fit for brands, retail shops, service providers, and organizations")}${radio("Account type", "type", "Creator", "Best fit for public figures, artists, and influencers")}</div>` +
+        submit("Next", "pro_type"),
+    );
+  return modal(
+    "X for Professionals",
+    text(
+      "Get access to the tools you need to better connect with your audience, grow your brand, and increase your profits.",
+    ) +
+      text("By tapping “Agree & continue”, you are agreeing to our Professional Account policy.") +
+      submit("Agree & Continue", "pro_agree", false),
+  );
+}
+
 /** Mock X's settings page at `path` as HTML at the window's `width`, or undefined for one it does not draw. */
-export function settingsPage(s: MockSettings, path: string, width: number): string | undefined {
+export function settingsPage(
+  s: MockSettings,
+  a: MockAccount,
+  path: string,
+  width: number,
+): string | undefined {
   const page = layout(width);
   switch (path) {
     case "/settings/account":
@@ -86,11 +168,79 @@ export function settingsPage(s: MockSettings, path: string, width: number): stri
       );
     case "/settings/your_twitter_data/account":
       // X asks for the password before it shows the account's details.
+      if (!a.confirmed)
+        return page(
+          "Account information",
+          `<div data-mock-form>${heading("Confirm your password")}${text("Please enter your password in order to get this.")}<label><span>Password</span><input type="password" name="current_password"></label>${submit("Confirm", "confirm", false)}</div>`,
+        );
       return page(
         "Account information",
+        link("Username", "/settings/screen_name", `@${a.username}`) +
+          link("Phone", "/settings/phone") +
+          link("Email", "/settings/email", "mock@example.com") +
+          link("Automation", "/settings/account/automation", "Manage your automated account.") +
+          link(
+            "Parody, commentary and fan account",
+            "/settings/account/parody",
+            "Manage your parody, commentary and fan account",
+          ),
+      );
+    case "/settings/screen_name":
+      // X checks the name as it is typed and enables Save for a free one (client.ts).
+      return page(
+        "Change username",
+        `<div data-mock-form>${field("Username", `<span>@</span><input name="screen_name" value="${esc(a.username)}" data-mock-username="${esc(a.username)}" data-mock-taken="${esc(a.people.map((p) => p.handle).join(","))}">`)}<div dir="ltr" data-mock-error hidden><span>That username has been taken. Please choose another.</span></div>${submit("Save", "screen_name")}</div>`,
+      );
+    case "/settings/account/automation":
+      // The managing account signs in on X's own flow; its path here is mock X's guess.
+      return page(
+        "Automation",
+        text("Manage your automated account.") +
+          link(
+            "Set up account automation",
+            "/i/flow/automated_account",
+            "Connect a managing account so your automated account receives an automated account label. All automated accounts must be connected to a managing account.",
+          ),
+      );
+    case "/settings/delegate/members":
+      return page(
+        "Members you’ve delegated",
+        (a.invited.length === 0
+          ? text("When you invite people to share your account, they show up here.")
+          : a.invited.map((h) => text(`@${h} · Pending`)).join("")) +
+          `<button type="button" data-mock-open="invite">Invite members</button><template data-mock-dialog="invite">${modal(
+            "Invite members",
+            `<input type="search" role="combobox" placeholder="Search people" data-mock-filter="typeahead"><div role="listbox">${a.people
+              .filter((p) => !a.invited.includes(p.handle))
+              .map(
+                (p) =>
+                  `<div role="option" aria-selected="false" data-value="${esc(p.handle)}" data-mock-item hidden><div dir="ltr"><span>${esc(p.name)}</span></div><div dir="ltr"><span>@${esc(p.handle)}</span></div></div>`,
+              )
+              .join("")}</div>${submit("Invite", "invite")}`,
+          )}</template>`,
+      );
+    case "/settings/deactivate":
+      return page(
+        "Deactivate account",
+        heading("This will deactivate your account") +
+          text(
+            "You’re about to start the process of deactivating your X account. Your display name, @username, and public profile will no longer be viewable on X.com, X for iOS, or X for Android.",
+          ) +
+          heading("What else you should know") +
+          text(
+            "You can restore your X account if it was accidentally or wrongfully deactivated for up to 30 days after deactivation.",
+          ) +
+          `<button type="button" data-mock-go="/settings/deactivate/confirm">Deactivate</button>`,
+      );
+    case "/settings/deactivate/confirm":
+      // X's final step: its password, then its own Deactivate. Mock X records nothing for it.
+      return page(
+        "Confirm your password",
         heading("Confirm your password") +
-          text("Please enter your password in order to get this.") +
-          `<label><span>Password</span><input type="password" name="current_password"></label><button>Confirm</button>`,
+          text(
+            "Complete your deactivation request by entering the password associated with your account.",
+          ) +
+          `<label><span>Password</span><input type="password" name="password"></label><button type="button">Deactivate</button>`,
       );
     case "/settings/password":
       return page(
@@ -239,4 +389,40 @@ export function writeSetting(s: MockSettings, name: string, input: Record<string
           protected: s.protected,
           universal_quality_filtering: s.universal_quality_filtering ? "enabled" : "disabled",
         };
+}
+
+/**
+ * Applies one save from X's typing pages (`name`, the form's `fields`), as mock X models it, and
+ * says where X's page goes next, if anywhere.
+ */
+export function saveAccount(
+  a: MockAccount,
+  name: string,
+  fields: Record<string, unknown>,
+  handle: string,
+): { readonly next?: string } {
+  const value = (k: string) => (typeof fields[k] === "string" ? fields[k] : "");
+  switch (name) {
+    case "confirm":
+      a.confirmed = true;
+      return {};
+    case "screen_name":
+      a.username = value("screen_name");
+      return { next: "/settings/your_twitter_data/account" };
+    case "pro_agree":
+      a.proStep = "category";
+      return {};
+    case "pro_category":
+      a.professional = { category: value("category"), type: "" };
+      a.proStep = "type";
+      return {};
+    case "pro_type":
+      a.professional = { category: a.professional?.category ?? "", type: value("type") };
+      a.proStep = "intro";
+      return { next: `/${handle}` };
+    case "invite":
+      a.invited.push(value("picked"));
+      return {};
+  }
+  return {};
 }

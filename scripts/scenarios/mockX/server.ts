@@ -12,7 +12,7 @@ import {
   unfollowSheet,
 } from "./menus.ts";
 import { pollMarkup, postsOf, route, spaceRequest } from "./pages.ts";
-import { settingWrite, writeSetting } from "./settings.ts";
+import { saveAccount, settingWrite, writeSetting } from "./settings.ts";
 import { createMockState, type GraphqlRequest, type Json, type MockOptions } from "./state.ts";
 
 /**
@@ -258,6 +258,17 @@ export async function startMockX(
         return p?.poll == null
           ? send(404, "", "text/html")
           : send(200, pollMarkup(p), "text/html; charset=utf-8");
+      }
+      // A save on one of X's typing pages (settings.ts), recorded as a write.
+      case "/__mock/account": {
+        const body = await readBody(req);
+        const name = String(body.name ?? "");
+        state.presses.push({ kind: "write", name: `account:${name}`, target: null, path: from });
+        const fields =
+          typeof body.fields === "object" && body.fields !== null
+            ? (body.fields as Record<string, unknown>)
+            : {};
+        return json(saveAccount(state.account, name, fields, state.viewer.handle));
       }
       case "/__mock/press": {
         const body = await readBody(req);

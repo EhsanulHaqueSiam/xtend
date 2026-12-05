@@ -1489,6 +1489,65 @@ const SCRIPT = String.raw`
     dialog({ sheet: true, title: ask.title, body: ask.body, buttons: [{ label: ask.yes, testid: "confirmationSheetConfirm" }, { label: "Cancel", testid: "confirmationSheetCancel" }] });
     document.querySelector('[data-testid="confirmationSheetConfirm"]').addEventListener("click", () => save(true));
   });
+  // X's typing pages (settings.ts): X checks a username as it is typed, a search filters its list
+  // (a typeahead shows none until something is typed), a pick enables the step's button, and a save
+  // goes to mock X, which says where X's page goes next.
+  document.addEventListener("input", (event) => {
+    const el = event.target;
+    const form = el instanceof HTMLInputElement ? el.closest("[data-mock-form]") : null;
+    if (!form) return;
+    if (el.dataset.mockUsername !== undefined) {
+      const name = el.value.trim();
+      const taken = el.dataset.mockTaken.split(",").includes(name.toLowerCase());
+      form.querySelector("[data-mock-error]").hidden = !taken;
+      form.querySelector("[data-mock-submit]").disabled = taken || name === "" || name === el.dataset.mockUsername;
+    }
+    if (el.dataset.mockFilter !== undefined) {
+      const q = el.value.trim().toLowerCase();
+      for (const item of form.querySelectorAll("[data-mock-item]")) {
+        const row = item.closest("label") ?? item;
+        row.hidden = (el.dataset.mockFilter === "typeahead" && q === "") || !row.textContent.toLowerCase().includes(q);
+      }
+    }
+  }, true);
+  document.addEventListener("change", (event) => {
+    const el = event.target;
+    if (!(el instanceof HTMLInputElement) || el.type !== "radio") return;
+    const submit = el.closest("[data-mock-form]")?.querySelector("[data-mock-submit]");
+    if (submit) submit.disabled = false;
+  }, true);
+  document.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const open = target.closest("[data-mock-open]");
+    if (open) {
+      const template = document.querySelector('template[data-mock-dialog="' + open.dataset.mockOpen + '"]');
+      layers.replaceChildren(template.content.cloneNode(true));
+      return;
+    }
+    const to = target.closest("[data-mock-go]");
+    if (to) return go(to.dataset.mockGo, false);
+    const form = target.closest("[data-mock-form]");
+    if (!form) return;
+    if (target.closest('[data-testid="app-bar-close"]')) return closeLayers();
+    const option = target.closest('[role="option"]');
+    if (option) {
+      for (const o of form.querySelectorAll('[role="option"]')) o.setAttribute("aria-selected", String(o === option));
+      form.querySelector("[data-mock-submit]").disabled = false;
+      return;
+    }
+    const button = target.closest("[data-mock-submit]");
+    if (!button || button.disabled) return;
+    const fields = {};
+    for (const f of form.querySelectorAll("input[name]")) if (f.type !== "radio" || f.checked) fields[f.name] = f.value.trim();
+    const picked = form.querySelector('[role="option"][aria-selected="true"]');
+    if (picked) fields.picked = picked.dataset.value;
+    void post("/__mock/account", { name: button.dataset.mockSubmit, fields }).then((r) => {
+      cache.clear();
+      if (r.next) go(r.next, false);
+      else void show();
+    });
+  });
 
   void show();
 })();
