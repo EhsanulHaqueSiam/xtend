@@ -13,6 +13,7 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMessage from "effect/rpc/RpcMessage";
 
 import * as ServiceAuth from "../auth/ServiceAuth.ts";
+import * as SessionPosting from "../compose/SessionPosting.ts";
 import * as RpcInstrumentation from "../observability/RpcInstrumentation.ts";
 import { layerHandlers } from "../ws.ts";
 
@@ -62,7 +63,11 @@ export const handlerFor = <R extends Rpc.AnyWithProps>(group: RpcGroup.RpcGroup<
         : result;
       if (!Effect.isEffect(run)) return yield* json({ error: "stream_only_over_ws", method }, 400);
       const exit = yield* Effect.exit(
-        Effect.provide(run, entry.context).pipe(RpcInstrumentation.instrument(method, "http")),
+        Effect.provide(run, entry.context).pipe(
+          // No HTTP caller (CLI, MCP, a script) is the user's click, so none reaches the session view.
+          Effect.provideService(SessionPosting.Unattended, true),
+          RpcInstrumentation.instrument(method, "http"),
+        ),
       );
       // A void success encodes to undefined, which is no JSON body at all; callers parse one.
       // An encode failure is a defect, answered as one by the catchCause below.

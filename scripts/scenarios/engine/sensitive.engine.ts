@@ -20,10 +20,10 @@ const go = (route: string) => e.app.evaluate((hash) => void (location.hash = has
 const enginePath = () => e.engine<string>("location.pathname + location.search");
 
 test("covers flagged media until Show and draws X's rows for unavailable posts, then follows X's setting", async () => {
-  await go("/post/700000000036?h=sam_sato");
-  await expect.poll(enginePath).toBe("/sam_sato/status/700000000036");
+  await go("/post/700000000037?h=sam_sato");
+  await expect.poll(enginePath).toBe("/sam_sato/status/700000000037");
   const main = e.app.locator("main");
-  const focal = main.locator('article[data-post="700000000036"]');
+  const focal = main.locator('article[data-post="700000000037"]');
   await focal.waitFor();
   await shot(e.app, "sensitive-covered");
   expect(await focal.getByText("Content warning: Violence").count()).toBe(1);

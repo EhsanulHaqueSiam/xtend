@@ -12,11 +12,11 @@ This is what an agent gets wrong without it.
 
 Every file lives under the service's base dir. Pick it before reading anything:
 
-| run                    | base dir                                                |
-| ---------------------- | ------------------------------------------------------- |
-| `pnpm dev`             | `<repo>/.xtend` (`.xtend/dev-ports.json` has its ports) |
-| `pnpm dev --fixture X` | `<repo>/.xtend-fixtures/X`                              |
-| installed app, launchd | `~/.xtend`, or `XTEND_HOME`                             |
+| run                       | base dir                                                |
+| ------------------------- | ------------------------------------------------------- |
+| `pnpm dev`                | `<repo>/.xtend` (`.xtend/dev-ports.json` has its ports) |
+| `pnpm dev --fixture X`    | `<repo>/.xtend-fixtures/X`                              |
+| installed app, OS service | `~/.xtend`, or `XTEND_HOME`                             |
 
 `pnpm dev:ps` lists every checkout's dev runs and desktops with their ports. `~/.xtend` belongs to
 the user's live install: read and copy from it, never start a service on it or write to it.
@@ -24,7 +24,7 @@ the user's live install: read and copy from it, never start a service on it or w
 ## Files
 
 - `logs/service.trace.ndjson` (rotated `.1` newest to `.5`): one line per finished span. Start here.
-- `service.log`: the service's stdout when the desktop or launchd runs it. Under `pnpm dev` stdout
+- `service.log`: the service's stdout when the desktop or the OS service runs it. Under `pnpm dev` stdout
   goes to that terminal instead, so there is no `service.log`.
 - `logs/desktop.log` (rotated `.1` to `.3`): the desktop's main process: service child starts and
   exits, renderer and x.com view crashes, pages that failed to load.
@@ -37,9 +37,9 @@ All read-only, safe beside a running service, and they spend nothing. In a check
 ```sh
 node apps/server/src/bin.ts --base-dir .xtend trace --since 30m              # per-span count, p50, p95, max, failures, then latest failures
 node apps/server/src/bin.ts --base-dir .xtend trace --since 2h --limit 50
-node apps/server/src/bin.ts --base-dir .xtend doctor                         # base dir, db, service, trace age, treg token set, assist CLIs, launchd
+node apps/server/src/bin.ts --base-dir .xtend doctor                         # base dir, db, service, trace age, treg token set, assist CLIs, OS service
 xtend trace --since 1h                                                       # the user's install
-xtend service status                                                         # launchd agent installed and loaded
+xtend service status                                                         # OS service (launchd, systemd, Windows task) installed and loaded
 ```
 
 `trace` reads the files directly, so it works with the service stopped or stuck. `doctor` exits 1

@@ -6,6 +6,7 @@ import { cn } from "../../lib/utils";
 import { fmt } from "../analyze/ui";
 import { useDropPost } from "../shell/drops";
 import { engagement, viewsPerHour, vsAuthor } from "./format";
+import { useMinute } from "./XAge";
 import { Avatar, postUrl, Verified } from "./XPostView";
 
 /** A rail group in X's own shape: a hairline box with a bold title. */
@@ -57,6 +58,7 @@ export function PostRail({
 }) {
   const navigate = useNavigate();
   const drop = useDropPost();
+  useMinute();
   if (post === undefined)
     return (
       <RailPanel title="This post">

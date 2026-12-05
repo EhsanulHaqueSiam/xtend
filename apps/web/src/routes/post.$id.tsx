@@ -20,7 +20,7 @@ import {
   REPLY_SORTS,
   type ReplySort as Sort,
 } from "../state/engine";
-import { refreshScreen, xGo, xNavigate, xSortReplies } from "../state/x";
+import { refreshScreen, xGo, xNavigate, xShowReplies, xSortReplies } from "../state/x";
 
 type ThreadRow = EnginePost | EngineTombstone;
 
@@ -78,6 +78,13 @@ function PostScreen() {
           : undefined,
       )
       .finally(() => setPicked(null));
+  };
+
+  // The button pressed until X answers with its page, which takes the button away.
+  const [showing, setShowing] = useState<string | null>(null);
+  const showReplies = (cursor: string, label: string) => {
+    setShowing(cursor);
+    void xShowReplies(id, label).then((pressed) => pressed || setShowing(null));
   };
 
   // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- moves the engine (the session view) to this screen's X page while it is open.
@@ -166,6 +173,17 @@ function PostScreen() {
             />
           )}
           {below.map((row) => renderRow(row, false))}
+          {(engine.replyMore[surface] ?? []).map((m) => (
+            <button
+              key={m.cursor}
+              type="button"
+              disabled={showing === m.cursor}
+              className="w-full cursor-pointer border-b border-border px-4 py-4 text-left text-[15px] text-[#1d9bf0] transition-colors duration-150 hover:bg-white/[0.03] disabled:cursor-default disabled:opacity-50"
+              onClick={() => showReplies(m.cursor, m.label)}
+            >
+              {m.label}
+            </button>
+          ))}
         </>
       )}
     </XColumn>

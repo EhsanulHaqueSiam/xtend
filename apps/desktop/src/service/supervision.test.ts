@@ -3,22 +3,22 @@ import { expect, it } from "vite-plus/test";
 import { decide, deepLinkToRoute, nextRestart } from "./supervision.ts";
 
 it("picks the mode from the probe", () => {
-  const local = { remote: false, reachable: false, loopback: true, launchdLoaded: false };
+  const local = { remote: false, reachable: false, loopback: true, osService: undefined };
   expect(decide({ ...local, reachable: true, loopback: false })).toEqual({
     mode: "remote",
     spawn: false,
   });
-  expect(decide({ ...local, launchdLoaded: true })).toEqual({ mode: "launchd", spawn: false });
+  expect(decide({ ...local, osService: "systemd" })).toEqual({ mode: "systemd", spawn: false });
   expect(decide({ ...local, reachable: true })).toEqual({ mode: "none", spawn: false });
   expect(decide(local)).toEqual({ mode: "child", spawn: true });
 });
 
 it("never starts a local service in place of a saved remote, even one tunnelled to localhost", () => {
-  expect(decide({ remote: true, reachable: false, loopback: true, launchdLoaded: false })).toEqual({
+  expect(decide({ remote: true, reachable: false, loopback: true, osService: undefined })).toEqual({
     mode: "remote",
     spawn: false,
   });
-  expect(decide({ remote: true, reachable: false, loopback: true, launchdLoaded: true })).toEqual({
+  expect(decide({ remote: true, reachable: false, loopback: true, osService: "launchd" })).toEqual({
     mode: "remote",
     spawn: false,
   });

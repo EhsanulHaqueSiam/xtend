@@ -1,17 +1,26 @@
 import type {
+  EngineAbout,
   EngineAccountAnalytics,
   EngineArticle,
   EngineBatch,
   EngineBookmarkFolder,
+  EngineBoxSide,
+  EngineBroadcastCounts,
   EngineBroadcastRow,
+  EngineBroadcastViews,
   EngineCommunity,
   EngineCommunityAdmin,
   EngineEntities,
   EngineGame,
+  EngineGameOdds,
   EngineGameTeam,
   EngineList,
   EngineMetrics,
+  EngineNbaMatchupSide,
+  EngineNbaSeasonStats,
   EngineNotification,
+  EngineOddsMarket,
+  EngineOddsSide,
   EnginePost,
   EnginePrompt,
   EngineRadarQuery,
@@ -108,8 +117,81 @@ function encodeUser(u: EngineUser, typed = true): Json {
     ...when(u.offersSubscriptions !== undefined, () => ({
       super_follow_eligible: u.offersSubscriptions,
     })),
+    ...when(u.subscribed !== undefined, () => ({ super_following: u.subscribed })),
+    ...when(u.canMessage !== undefined, () => ({ dm_permissions: { can_dm: u.canMessage } })),
+    ...(u.profileDetails?.category == null
+      ? {}
+      : {
+          professional: {
+            rest_id: u.userId,
+            category: [
+              { id: 1, name: u.profileDetails.category, icon_name: "IconBriefcaseStroke" },
+            ],
+          },
+        }),
+    ...(u.profileDetails?.birthday == null
+      ? {}
+      : {
+          legacy_extended_profile: {
+            birthdate: {
+              month: u.profileDetails.birthday.month,
+              day: u.profileDetails.birthday.day,
+              ...(u.profileDetails.birthday.year === null
+                ? {}
+                : { year: u.profileDetails.birthday.year }),
+              visibility: u.profileDetails.birthday.visibility,
+              year_visibility: u.profileDetails.birthday.yearVisibility,
+            },
+          },
+        }),
   };
 }
+
+/** X's About this account answer for one person, in the fields X's About page asks for. */
+const encodeAbout = (a: EngineAbout): Json => ({
+  __typename: "User",
+  rest_id: a.userId,
+  profile_image_shape: a.avatarShape,
+  core: {
+    screen_name: a.handle,
+    name: a.name,
+    ...when(a.joinedAt !== null, () => ({ created_at_ms: Date.parse(a.joinedAt!) })),
+  },
+  avatar: a.avatarUrl === null ? {} : { image_url: a.avatarUrl },
+  about_profile: {
+    ...when(a.joinedIn !== null, () => ({
+      created_country: a.joinedIn,
+      created_country_accurate: a.joinedInAccurate,
+    })),
+    ...when(a.basedIn !== null, () => ({
+      account_based_in: a.basedIn,
+      location_accurate: a.basedInAccurate,
+    })),
+    ...when(a.affiliate !== null, () => ({ affiliate_username: a.affiliate!.handle })),
+    // X counts in a string, and sends "0" with no date for an account never renamed.
+    username_changes:
+      a.usernameChanges === null
+        ? { count: "0" }
+        : {
+            count: String(a.usernameChanges.count),
+            last_changed_at_msec: String(Date.parse(a.usernameChanges.lastAt)),
+          },
+    ...when(a.connectedVia !== null, () => ({ source: a.connectedVia })),
+  },
+  verification: {
+    is_blue_verified: a.verified,
+    ...when(a.verifiedType !== null, () => ({ verified_type: a.verifiedType })),
+  },
+  verification_info: {
+    is_identity_verified: a.idVerified,
+    ...when(a.verifiedSince !== null, () => ({
+      reason: { verified_since_msec: String(Date.parse(a.verifiedSince!)) },
+    })),
+  },
+  ...when(a.affiliate?.badgeUrl != null, () => ({
+    identity_profile_labels_highlighted_label: { label: { badge: { url: a.affiliate!.badgeUrl } } },
+  })),
+});
 
 /** A person as X's v1.1 REST calls answer (account/update_profile and its picture calls). */
 export const encodeRestUser = (u: EngineUser): Json => ({
@@ -673,6 +755,17 @@ function runs<A>(items: ReadonlyArray<A>, key: (a: A) => string | null) {
 }
 
 function trendItem(t: EngineTrend): Json {
+  if (t.kind === "event") {
+    const eventId = new URL(t.url).pathname.split("/")[3];
+    return {
+      itemType: "TimelineEventSummary",
+      __typename: "TimelineEventSummary",
+      event: { rest_id: eventId },
+      title: t.name,
+      supporting_text: t.context,
+      url: { url: `twitter://events/timeline/${eventId}`, urlType: "DeepLink" },
+    };
+  }
   return {
     itemType: "TimelineTrend",
     __typename: "TimelineTrend",
@@ -792,14 +885,16 @@ const encodeAdmin = (a: EngineCommunityAdmin | undefined): Json =>
  * under `summary`, the newest play under `plays`. A field the batch does not know is left out.
  */
 function encodeGame(g: EngineGame): Json {
+  const hockey = g.league === "nhl";
+  const score = hockey ? "goals" : "points";
   const side = (t: EngineGameTeam) => ({
     ...when(t.abbreviation !== null, () => ({ abbreviation: t.abbreviation })),
     ...when(t.name !== null, () => ({ name: t.name })),
-    ...when(t.points !== null, () => ({ points: t.points })),
-    team: { id: "VGVhbTox", rest_id: "706000000000000001" },
+    ...when(t.points !== null, () => ({ [score]: t.points })),
+    team: { id: "VGVhbTox", rest_id: t.teamId },
   });
   const live = (at: "away" | "home", t: EngineGameTeam) => ({
-    ...when(t.points !== null, () => ({ [`${at}_points`]: t.points })),
+    ...when(t.points !== null, () => ({ [`${at}_${score}`]: t.points })),
     ...when(t.timeouts !== null, () => ({ [`${at}_timeouts`]: t.timeouts })),
     ...when(t.bonus !== null, () => ({ [`${at}_bonus`]: t.bonus })),
   });
@@ -811,7 +906,7 @@ function encodeGame(g: EngineGame): Json {
       ...live("home", g.home),
       ...when(g.clock !== null, () => ({ clock: g.clock })),
       ...when(g.halftime !== null, () => ({ halftime: g.halftime })),
-      ...when(g.period !== null, () => ({ quarter: g.period })),
+      ...when(g.period !== null, () => ({ [hockey ? "period" : "quarter"]: g.period })),
       ...when(g.periodType !== null, () => ({ period_type: g.periodType })),
       ...when(g.status !== null, () => ({ status: g.status })),
     },
@@ -820,12 +915,183 @@ function encodeGame(g: EngineGame): Json {
       home: side(g.home),
       ...when(g.startsAt !== null, () => ({ scheduled_ms: String(Date.parse(g.startsAt!)) })),
       ...when(g.status !== null, () => ({ status: g.status })),
+      ...when(g.venue !== null, () => ({ venue: { ...g.venue } })),
     },
     ...when(g.lastPlay !== null, () => ({
       plays: { periods: [{ plays: [{ ...g.lastPlay, sequence: "1", participants: [] }] }] },
     })),
+    ...when(g.lineScore !== null, () => ({
+      line_score: {
+        ...when(hockey, () => ({ away: { shots: g.away.shots }, home: { shots: g.home.shots } })),
+        periods: g.lineScore!.map((p) => ({
+          period: p.period,
+          ...when(p.periodType !== null, () => ({ period_type: p.periodType })),
+          ...when(p.away !== null, () => ({ [`away_${score}`]: p.away })),
+          ...when(p.home !== null, () => ({ [`home_${score}`]: p.home })),
+        })),
+      },
+    })),
+    ...when(g.boxScore !== null, () => ({
+      boxscore: {
+        away: encodeBoxSide(g.boxScore!.away, hockey),
+        home: encodeBoxSide(g.boxScore!.home, hockey),
+      },
+    })),
+    ...when(g.broadcasts !== null, () => ({
+      broadcasts: g.broadcasts!.map((network) => ({ network })),
+    })),
+    ...when(g.watchUrl !== null, () => ({ watch_link: { game_page_url: g.watchUrl } })),
   };
 }
+
+function encodeMlbGame(g: EngineGame, liveOnly: boolean): Json {
+  const side = (team: EngineGameTeam) => ({
+    name: team.name,
+    abbreviation: team.abbreviation,
+    runs: team.points,
+    hits: team.hits,
+    errors: team.errors,
+    team: { rest_id: team.teamId },
+  });
+  const player = (p: NonNullable<EngineGame["mlbBoxScore"]>["away"]["batting"][number]) => ({
+    player: { rest_id: p.playerId },
+    name: p.name,
+    position: p.position,
+    stats: p.stats,
+  });
+  const boxSide = (b: NonNullable<EngineGame["mlbBoxScore"]>["away"]) => ({
+    batting: b.batting.map(player),
+    pitching: b.pitching.map((p) => ({ ...player(p), decision: p.decision })),
+    team_batting: b.teamBatting,
+    left_on_base: b.leftOnBase,
+  });
+  const s = g.mlbSituation;
+  return {
+    ...(liveOnly
+      ? {}
+      : {
+          rest_id: g.gameId,
+          summary: {
+            status: g.status,
+            scheduled_ms: g.startsAt === null ? null : String(Date.parse(g.startsAt)),
+            away: side(g.away),
+            home: side(g.home),
+            venue: g.venue,
+          },
+        }),
+    live: {
+      status: g.status,
+      ...(g.status === "COMPLETED" ? { final_inning: g.period } : {}),
+      away_runs: g.away.points,
+      home_runs: g.home.points,
+      ...(s === undefined
+        ? {}
+        : {
+            inning: s.inning,
+            half: s.half,
+            half_over: s.halfOver,
+            balls: s.balls,
+            strikes: s.strikes,
+            outs: s.outs,
+            ...Object.fromEntries(
+              s.bases.map((base) => [`on_${base}`, { player: { rest_id: "83" } }]),
+            ),
+            batter: s.batter === null ? null : { name: s.batter },
+            pitcher: s.pitcher === null ? null : { name: s.pitcher, pitch_count: s.pitchCount },
+          }),
+    },
+    line_score:
+      g.lineScore === null
+        ? undefined
+        : {
+            innings: g.lineScore.map((p) => ({
+              inning: p.period,
+              away_runs: p.away,
+              home_runs: p.home,
+            })),
+          },
+    boxscore:
+      g.mlbBoxScore === undefined
+        ? undefined
+        : {
+            away: boxSide(g.mlbBoxScore.away),
+            home: boxSide(g.mlbBoxScore.home),
+          },
+    decisions:
+      g.mlbDecisions === undefined
+        ? undefined
+        : Object.fromEntries(g.mlbDecisions.map(({ kind, ...result }) => [kind, result])),
+  };
+}
+
+const encodeSeason = (season: EngineNbaSeasonStats | null) =>
+  season === null ? null : { team_stats: season.team, opponent_stats: season.opponent };
+
+const encodeMatchupSide = (teamId: string, side: EngineNbaMatchupSide) => ({
+  rest_id: teamId,
+  season_stats: encodeSeason(side.seasonStats),
+  injuries: side.injuries.map((row) => ({
+    name: row.name,
+    position: row.position,
+    body_part: row.injury,
+    status: row.status,
+    player: { rest_id: row.playerId },
+  })),
+  schedule_v2: {
+    games: side.recent.map((row) => ({
+      rest_id: row.gameId,
+      summary: {
+        status: "COMPLETED",
+        scheduled_ms: String(Date.parse(row.startsAt)),
+        away: { team: { rest_id: teamId }, points: row.points },
+        home: {
+          team: { rest_id: "900000530009" },
+          abbreviation: row.opponent,
+          points: row.opponentPoints,
+        },
+      },
+    })),
+  },
+});
+
+/** One side of X's box score: its players under their ids, then the team's totals. */
+const encodeBoxPlayer = (p: EngineBoxSide["players"][number]) => ({
+  name: p.name,
+  ...when(p.position !== null, () => ({ position: p.position })),
+  ...when(p.jersey !== null, () => ({ jersey_number: p.jersey })),
+  starter: p.starter,
+  played: p.played,
+  player: { id: "UGxheWVyOjE=", rest_id: p.playerId },
+  ...when(p.stats !== null, () => ({ stats: p.stats })),
+});
+
+const encodeBoxSide = (side: EngineBoxSide, hockey: boolean) => ({
+  [hockey ? "skaters" : "players"]: side.players.map(encodeBoxPlayer),
+  ...when(hockey, () => ({ goalies: (side.goalies ?? []).map(encodeBoxPlayer) })),
+  ...when(side.team !== null, () => ({ team_stats: side.team })),
+});
+
+/** X's odds card for a game, as its odds call sends it (`betting_odds_v2`). */
+const encodeOdds = (odds: EngineGameOdds | null) => {
+  const market = (m: EngineOddsMarket | null) =>
+    m === null
+      ? undefined
+      : {
+          ...when(m.title !== null, () => ({ title: m.title })),
+          ...when(m.subTitle !== null, () => ({ sub_title: m.subTitle })),
+        };
+  const side = (s: EngineOddsSide | null) =>
+    s === null
+      ? undefined
+      : { spread: market(s.spread), total: market(s.total), money_line: market(s.moneyLine) };
+  return odds === null
+    ? undefined
+    : {
+        away_team_odds: side(odds.away),
+        home_team_odds: side(odds.home),
+        ...when(odds.url !== null, () => ({ url: odds.url })),
+      };
+};
 
 /**
  * A batch's timeline as X's entries: its posts (threads as conversation modules), people, trends,
@@ -853,7 +1119,7 @@ const radarRule = (q: EngineRadarQuery, index: number): Json => ({
     advanced_query: q.query,
     created_at: q.createdAt,
     updated_at: new Date(Date.UTC(2026, 10, 2) - index * 60_000).toISOString(),
-    notifications_enabled: false,
+    notifications_enabled: q.alerts,
   },
   ...when(q.preview.length > 0, () => ({
     preview: {
@@ -1055,6 +1321,21 @@ function timelineEntries(batch: EngineBatch, users: ReadonlyMap<string, EngineUs
       ),
     );
 
+  // X's buttons under a thread's replies; its spam prompt draws its line beside a plain "Show".
+  for (const m of batch.replyMore ?? []) {
+    const prompt = m.label === "Show probable spam";
+    entries.push(
+      item(`cursor-showmorethreads${prompt ? "prompt" : ""}-${m.cursor}`, {
+        itemType: "TimelineTimelineCursor",
+        __typename: "TimelineTimelineCursor",
+        value: m.cursor,
+        cursorType: prompt ? "ShowMoreThreadsPrompt" : "ShowMoreThreads",
+        displayTreatment: prompt
+          ? { actionText: "Show", labelText: m.label }
+          : { actionText: m.label },
+      }),
+    );
+  }
   if (batch.bottom !== null) entries.push(cursorEntry("Bottom", batch.bottom));
   return entries;
 }
@@ -1079,6 +1360,7 @@ const viewerBody = (v: EngineViewer) => ({
 });
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 /** X's engagement type for each metric its overview counts; follows come in their own series. */
 const ENGAGEMENT_TYPE: Readonly<Record<string, string>> = {
   Bookmark: "Bookmark",
@@ -1123,17 +1405,28 @@ function encodeAccountAnalytics(a: EngineAccountAnalytics | undefined, variables
         metric_values: metricList({ Follows: m.Follows ?? 0, Unfollows: m.Unfollows ?? 0 }),
         timestamp: { iso8601_time: new Date(ms).toISOString() },
       });
+      // X's 48H answers by the hour, the same counts at a finer step.
+      const [series, step] = a.hours === null ? [a.daily, DAY_MS] : [a.hours, HOUR_MS];
       return viewerV2({
         ...when(a.verifiedFollowers !== null, () => ({
           verified_follower_count: String(a.verifiedFollowers),
           author_follower_metrics: { active_followers: 0, active_verified_followers: 0 },
         })),
+        ...when(
+          a.activeFollowers !== null && variables.show_realtime_active_followers === true,
+          () => ({
+            realtime_active_followers: {
+              active_count: a.activeFollowers!.count,
+              is_approximate: a.activeFollowers!.approximate,
+            },
+          }),
+        ),
         relationship_counts: { followers: a.followers },
-        current_time_series: a.daily.flatMap((m, i) => rows(m, from + i * DAY_MS)),
+        current_time_series: series.flatMap((m, i) => rows(m, from + i * step)),
         previous_totals: rows(a.previous, from - a.days * DAY_MS),
         hourly_backfill: [],
-        legacy_current_metrics: a.daily.flatMap((m, i) =>
-          m.Follows === undefined ? [] : [follows(m, from + i * DAY_MS)],
+        legacy_current_metrics: series.flatMap((m, i) =>
+          m.Follows === undefined ? [] : [follows(m, from + i * step)],
         ),
         legacy_previous_metrics: [follows(a.previous, from - a.days * DAY_MS)],
       });
@@ -1157,15 +1450,13 @@ function encodeAccountAnalytics(a: EngineAccountAnalytics | undefined, variables
         })),
       });
     case "video":
-      // One point on the range's last day; X sends one per day, the range before it too.
+      // One point per day of the range; X sends the range before it too, which Xtend leaves out.
       return viewerV2({
         media_metrics_time_series_for_publisher: {
-          metric_values: [
-            {
-              timestamp: Number(variables.to_timestamp) + 1 - DAY_MS,
-              metric_values: metricList(a.totals),
-            },
-          ],
+          metric_values: a.daily.map((m, i) => ({
+            timestamp: Date.parse(a.from) + i * DAY_MS,
+            metric_values: metricList(m),
+          })),
         },
       });
     case "videos":
@@ -1187,10 +1478,6 @@ function encodeAccountAnalytics(a: EngineAccountAnalytics | undefined, variables
                   preview_image: { original_img_url: v.previewUrl },
                 })),
               },
-              get_media_posts_results:
-                v.postId === null
-                  ? []
-                  : [{ rest_id: v.postId, result: { __typename: "Tweet", rest_id: v.postId } }],
             },
           })),
         },
@@ -1222,6 +1509,134 @@ function encodeAccountAnalytics(a: EngineAccountAnalytics | undefined, variables
   }
 }
 
+/** One of the user's posts on its page of X's account analytics, `fields` under its result. */
+const postDetails = (postId: string, fields: Json) => ({
+  data: {
+    tweet_result_by_rest_id: {
+      rest_id: postId,
+      id: btoa(`TweetResults:${postId}`),
+      result: { __typename: "Tweet", rest_id: postId, id: btoa(`Tweet:${postId}`), ...fields },
+    },
+  },
+});
+
+/** X's answers on a video's and a post's own pages of its analytics, in X's Relay shapes. */
+function encodeVideoOrPost(batch: EngineBatch): Json {
+  const video = batch.videoAnalytics;
+  const post = batch.postAnalytics;
+  if (video?.kind === "posts")
+    return {
+      data: {
+        api_media_v2: {
+          media_key: video.mediaKey,
+          get_media_posts_results: video.posts.map((p) => ({
+            rest_id: p.postId,
+            result: {
+              __typename: "Tweet",
+              rest_id: p.postId,
+              details: {
+                created_at_ms: Date.parse(p.createdAt),
+                full_text: p.text,
+                display_text_range: [0, [...p.text].length],
+              },
+              counts: {
+                favorite_count: p.metrics.Likes ?? 0,
+                reply_count: p.metrics.Replies ?? 0,
+                retweet_count: p.metrics.Retweets ?? 0,
+              },
+              views: { count: String(p.metrics.Impressions ?? 0) },
+            },
+          })),
+        },
+      },
+    };
+  if (video?.kind === "video") {
+    const v = video.video;
+    // X counts as digit strings.
+    const counts = (views: number, watchMs: number) => ({
+      video_views: String(views),
+      watch_time_ms: String(watchMs),
+    });
+    return {
+      data: {
+        viewer_v2: { user_results: { result: { __typename: "User", rest_id: "1" } } },
+        api_media_v2: {
+          media_key: v.mediaKey,
+          video_media_name: v.name,
+          total_views: { total: v.views },
+          video_completion_rate: { total: v.completionRate },
+          average_watch_time_for_video: v.averageWatchMs,
+          video_quartile_views: v.quartiles.map((q) => ({
+            stage: q.stage,
+            total: String(q.views),
+          })),
+          get_country_distribution_for_video: v.countries.map((c) => ({
+            name: c.name,
+            value: c.share,
+          })),
+          get_client_distribution_for_video: v.devices.map((d) => ({
+            name: d.name,
+            value: d.share,
+          })),
+          monetized: false,
+          video_detail_time_series: {
+            timeseries: v.series.map((p) => ({
+              timestamp_ms: String(Date.parse(p.at)),
+              organic_media_counts: counts(p.views, p.watchMs),
+              promoted_media_counts: counts(0, 0),
+            })),
+            total_media_counts: {
+              total: counts(
+                v.series.reduce((n, p) => n + p.views, 0),
+                v.series.reduce((n, p) => n + p.watchMs, 0),
+              ),
+            },
+          },
+          media_info: {
+            __typename: "ApiVideo",
+            duration_millis: 74_000,
+            ...when(v.previewUrl !== null, () => ({
+              preview_image: { original_img_url: v.previewUrl },
+            })),
+            variants: [],
+          },
+        },
+      },
+    };
+  }
+  if (post === undefined) return { data: {} };
+  switch (post.kind) {
+    case "totals":
+      return postDetails(post.postId, { organic_metrics_total: metricList(post.metrics) });
+    case "audience":
+      return postDetails(post.postId, {
+        uec_metrics_daily_time_series_count: post.rows
+          .filter((r) => r.country === null)
+          .map((r) => ({
+            age: r.age,
+            gender: r.gender,
+            engagement_type: r.type,
+            count: r.count,
+            is_in_network: r.inNetwork === null ? null : String(r.inNetwork),
+            client_app_id: r.app === null ? null : Number(r.app),
+          })),
+        uec_country_metrics_daily_time_series_count: post.rows
+          .filter((r) => r.country !== null)
+          .map((r) => ({ country: r.country, count: r.count, engagement_type: r.type })),
+      });
+    case "realtime":
+      return postDetails(post.postId, {
+        uec_instant_refresh: {
+          items: post.realtime.minutes.map((m) => ({
+            timestamp: String(Date.parse(m.at)),
+            engagement_type: m.type,
+            count: m.count,
+          })),
+        },
+      });
+  }
+}
+
 /** A bookmark folder in X's BookmarkCollection shape, its picture under `media` when it has one. */
 export const encodeFolder = (f: EngineBookmarkFolder): Json => ({
   __typename: "BookmarkCollection",
@@ -1235,6 +1650,16 @@ export const encodeFolder = (f: EngineBookmarkFolder): Json => ({
  * it; `everyone` names the authors the batch does not, and `variables` are the request's. Calls no
  * screen lists answer `{ data: {} }`.
  */
+/** A broadcast's counts in one of X's columns; X sends them as strings. */
+const encodeBroadcastCounts = (c: EngineBroadcastCounts): Json => ({
+  views: String(c.views),
+  unique_viewers: String(c.viewers),
+  minutes_watched: String(c.minutesWatched),
+});
+const encodeBroadcastViews = (v: EngineBroadcastViews): Json => ({
+  key: v.key,
+  value: String(v.views),
+});
 /** One of the user's broadcasts as X's Live analytics answer it. */
 const encodeBroadcast = (b: EngineBroadcastRow): Json => {
   const ms = (iso: string | null) => (iso === null ? null : Date.parse(iso));
@@ -1247,13 +1672,7 @@ const encodeBroadcast = (b: EngineBroadcastRow): Json => {
     scheduled_start_time: ms(b.scheduledStart),
     image_url: b.imageUrl,
     private_chat: false,
-    counts: {
-      total_counts: {
-        views: String(b.views),
-        unique_viewers: String(b.viewers),
-        minutes_watched: String(b.minutesWatched),
-      },
-    },
+    counts: { total_counts: encodeBroadcastCounts(b) },
     id: btoa(`Broadcast:${b.broadcastId}`),
   };
 };
@@ -1317,6 +1736,19 @@ export function encodeBody(
   switch (batch.op) {
     case "Viewer":
       return batch.viewer === null ? { data: {} } : viewerBody(batch.viewer);
+    case "ViewerBadgeCounts":
+      return {
+        data: {
+          viewer_v2: {
+            user_results: {
+              result: {
+                __typename: "User",
+                badge_counts: { xchat_unread_count: batch.chatUnread, dm_unread_count: 0 },
+              },
+            },
+          },
+        },
+      };
     case "HomeTimeline":
     case "HomeLatestTimeline":
       return { data: { home: { home_timeline_urt: timeline() } } };
@@ -1346,6 +1778,13 @@ export function encodeBody(
       };
     case "TweetDetail":
       return { data: { threaded_conversation_with_injections_v2: timeline() } };
+    // bundle.TweetEditHistory reads the timeline inside the post's own result.
+    case "TweetEditHistory":
+      return {
+        data: {
+          tweet_result_by_rest_id: { result: { edit_history_timeline: { timeline: timeline() } } },
+        },
+      };
     case "AudioSpaceById": {
       const space = batch.spaces?.[0];
       return space === undefined ? { data: {} } : encodeSpace(space);
@@ -1363,7 +1802,7 @@ export function encodeBody(
                   result: {
                     __typename: "User",
                     created_spaces_slice: {
-                      slice_info: {},
+                      slice_info: batch.bottom === null ? {} : { next_cursor: batch.bottom },
                       items: a.spaces.map((sp) => ({
                         rest_id: sp.spaceId,
                         state: sp.state === "Scheduled" ? "NotStarted" : sp.state,
@@ -1432,7 +1871,7 @@ export function encodeBody(
             broadcasts: {
               broadcasts: a.broadcasts.map(encodeBroadcast),
               // X's empty offset is its end.
-              cursor: { offset: a.more ? String(a.broadcasts.length) : "" },
+              cursor: { offset: a.more ? (batch.bottom ?? String(a.broadcasts.length)) : "" },
             },
           });
     }
@@ -1446,11 +1885,48 @@ export function encodeBody(
             data: {
               broadcast_by_rest_id: {
                 ...encodeBroadcast(a.broadcast),
+                counts: {
+                  total_counts: encodeBroadcastCounts(a.broadcast),
+                  live_counts: encodeBroadcastCounts(a.broadcast.live),
+                  replay_counts: encodeBroadcastCounts(a.broadcast.replay),
+                },
+                demographic_counts: {
+                  total_demographic_counts: {
+                    views_by_country: a.broadcast.countries.map(encodeBroadcastViews),
+                    views_by_device: a.broadcast.devices.map(encodeBroadcastViews),
+                  },
+                },
                 concurrent_viewers_time_series: a.broadcast.concurrent,
               },
             },
           };
     }
+    case "liveDetailsTimeSeriesQuery": {
+      const a = batch.liveAnalytics;
+      return a?.kind !== "hours"
+        ? { data: {} }
+        : {
+            data: {
+              broadcast_by_rest_id: {
+                counts_time_series: a.hours.map((h) => ({
+                  timestamp: Date.parse(h.at),
+                  total_counts: {
+                    views: String(h.views),
+                    minutes_watched: String(h.minutesWatched),
+                  },
+                })),
+                id: btoa(`Broadcast:${a.broadcastId}`),
+              },
+            },
+          };
+    }
+    case "AboutAccountQuery":
+      return {
+        data: {
+          user_result_by_screen_name:
+            batch.about == null ? {} : { result: encodeAbout(batch.about) },
+        },
+      };
     case "UserByScreenName": {
       const user = batch.users[0];
       return { data: { user: user === undefined ? {} : { result: encodeUser(user) } } };
@@ -1878,6 +2354,52 @@ export function encodeBody(
       const g = batch.games?.[0];
       return { data: { nba_game: g === undefined ? {} : encodeGame(g) } };
     }
+    case "NHLGameHydrate":
+    case "NHLLiveGame": {
+      const game = batch.games?.[0];
+      return { data: { nhl_game: game === undefined ? {} : encodeGame(game) } };
+    }
+    case "NHLSchedule":
+      return { data: { nhl_schedule: { games: (batch.games ?? []).map(encodeGame) } } };
+    case "NHLGameOdds":
+      return {
+        data: { nhl_game: { betting_odds_v2: encodeOdds(batch.games?.[0]?.odds ?? null) } },
+      };
+    case "MLBGameHydrate":
+    case "MLBLiveGame": {
+      const game = batch.games?.[0];
+      return {
+        data: {
+          mlb_game: game === undefined ? {} : encodeMlbGame(game, batch.op === "MLBLiveGame"),
+        },
+      };
+    }
+    case "MLBSchedule":
+      return {
+        data: {
+          mlb_schedule: { games: (batch.games ?? []).map((game) => encodeMlbGame(game, false)) },
+        },
+      };
+    case "MLBGameOdds":
+      return {
+        data: { mlb_game: { betting_odds_v2: encodeOdds(batch.games?.[0]?.odds ?? null) } },
+      };
+    case "NBAGameOdds":
+      return {
+        data: { nba_game: { betting_odds_v2: encodeOdds(batch.games?.[0]?.odds ?? null) } },
+      };
+    case "NBAMatchup": {
+      const matchup = batch.nbaMatchup;
+      const [awayId, homeId] = batch.key?.split(":") ?? [];
+      return matchup?.kind !== "recent" || awayId === undefined || homeId === undefined
+        ? { data: {} }
+        : {
+            data: {
+              away_team: encodeMatchupSide(awayId, matchup.away),
+              home_team: encodeMatchupSide(homeId, matchup.home),
+            },
+          };
+    }
     case "SportsGameTopTimeline":
       return { data: { sports_timelines: { top: { id: "U3BvcnRzOjE=", timeline: timeline() } } } };
     case "SportsGameLatestTimeline":
@@ -1900,6 +2422,8 @@ export function encodeBody(
       return { data: { list: { subscribers_timeline: { timeline: timeline() } } } };
     case "Retweeters":
       return { data: { retweeters_timeline: { timeline: timeline() } } };
+    case "ModeratedTimeline":
+      return { data: { tweet: { result: { timeline_response: { timeline: timeline() } } } } };
     case "Favoriters":
       return { data: { favoriters_timeline: { timeline: timeline() } } };
     case "ConnectTabTimeline":
@@ -1954,7 +2478,25 @@ export function encodeBody(
         },
       };
     // X's claims for the account (main's GetUserClaims): one per plan, its features as resources.
+    case "activeFollowersTileQuery":
+      return viewerV2(
+        batch.activeFollowers === undefined
+          ? {}
+          : {
+              realtime_active_followers: {
+                active_count: batch.activeFollowers.count,
+                is_approximate: batch.activeFollowers.approximate,
+              },
+            },
+      );
+    case "videoDetailsProviderQuery":
+    case "videoDetailsProviderMediaPostsQuery":
+    case "postDetailsProviderMetricsTotalQuery":
+    case "postDetailsProviderAudienceQuery":
+    case "postDetailsProviderRealtimeDataQuery":
+      return encodeVideoOrPost(batch);
     case "accountOverviewDailyQuery":
+    case "accountOverviewHourlyQuery":
     case "contentPageQuery":
     case "mediaMetricsQuery":
     case "videoListProviderQuery":
@@ -2005,14 +2547,14 @@ export function encodeBody(
         insights_config: {
           __typename: "InsightsConfigSuccess",
           allow_build_query: false,
-          allow_granularity: ["Day"],
+          allow_granularity: batch.radarConfig?.hourly === true ? ["Hour", "Day"] : ["Day"],
           allow_impressions: false,
           allow_post_counts: true,
           allow_unique_users: false,
           saved_query_limit: batch.radarLimit ?? 0,
           subscription_type: "PremiumPlus",
-          time_range_limit_days: 7,
-          allow_alert_notifications: false,
+          time_range_limit_days: batch.radarConfig?.days ?? 7,
+          allow_alert_notifications: batch.radarConfig?.alerts === true,
           alerts_enabled_by_default: false,
         },
       });

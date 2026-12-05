@@ -15,6 +15,7 @@ import { Route as GameRoute } from "../../routes/nba.game.$id";
 import { markXReady, registerXWebview, xGo, type XWebview } from "../../state/x";
 import { EngineSync } from "./EngineSync";
 import { TeamSchedule } from "./Sports";
+import { synth } from "./engineFixtures";
 
 const batch = (op: string, extra: Partial<EngineBatch>): EngineBatch => ({
   op,
@@ -57,6 +58,12 @@ const game = (gameId: string, extra: Partial<EngineGame> = {}): EngineGame => ({
   clock: null,
   halftime: false,
   lastPlay: null,
+  lineScore: null,
+  boxScore: null,
+  venue: null,
+  broadcasts: null,
+  watchUrl: null,
+  odds: null,
   ...extra,
 });
 const live = game("52", {
@@ -308,4 +315,183 @@ it("presses a finished game's Latest at once in place, once X answered for it be
   } finally {
     registerXWebview(null);
   }
+});
+
+it("draws X's Stats and Odds tabs from the game's own calls, pressing nothing on X's page, and drops Odds once the game is over", async () => {
+  const bridge = installFakeBridge();
+  const scripts: Array<string> = [];
+  registerXWebview({
+    executeJavaScript: (code: string) => (scripts.push(code), Promise.resolve(true)),
+    getURL: () => "https://x.com/i/nba/game/52",
+    loadURL: () => Promise.resolve(),
+  } as unknown as XWebview);
+  markXReady();
+  const root = createRootRoute();
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({
+        getParentRoute: () => root,
+        path: "/nba/game/$id",
+        validateSearch: GameRoute.options.validateSearch,
+        component: GameRoute.options.component!,
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ["/nba/game/52"] }),
+  });
+  const player = (
+    playerId: string,
+    name: string,
+    starter: boolean,
+    stats: Record<string, number | string> | null,
+  ) => ({ playerId, name, position: "G", jersey: "7", starter, played: stats !== null, stats });
+  const detail: Partial<EngineGame> = {
+    lineScore: [
+      { period: 2, periodType: "QUARTER", away: 30, home: 38 },
+      { period: 1, periodType: "QUARTER", away: 28, home: 35 },
+    ],
+    boxScore: {
+      away: {
+        players: [
+          player("1", "Dario Vela", true, {
+            minutes: "27:40",
+            points: 21,
+            rebounds: 4,
+            assists: 7,
+            field_goals_made: 8,
+            field_goals_att: 15,
+            plus_minus: -6,
+          }),
+          player("2", "Kofi Mensah", true, { minutes: "25:12", points: 14, rebounds: 9 }),
+          player("3", "Ines Okafor", false, null),
+        ],
+        team: { field_goals_made: 31, field_goals_att: 74, rebounds: 37, assists: 18 },
+      },
+      home: {
+        players: [player("4", "Theo Varga", true, { minutes: "26:30", points: 27, assists: 9 })],
+        team: { field_goals_made: 40, field_goals_att: 79, rebounds: 45, assists: 27 },
+      },
+    },
+    venue: { name: "Harbor Arena", city: "Harbor City" },
+    broadcasts: ["Harbor Sports Net"],
+    watchUrl: "https://watch.example.com/52",
+  };
+  const odds = {
+    away: {
+      spread: { title: "+21.5", subTitle: "-110" },
+      total: { title: "O 224.5", subTitle: "-112" },
+      moneyLine: { title: "+1600", subTitle: null },
+    },
+    home: null,
+    url: "https://sportsbook.example.com/52",
+  };
+  try {
+    await using screen = await render(
+      <div style={{ height: 800, display: "flex" }}>
+        <EngineSync />
+        <RouterProvider router={router} />
+      </div>,
+      { router: false, service: {} },
+    );
+    bridge.emitEngine(batch("NBAGameHydrate", { key: "52", games: [{ ...live, ...detail }] }));
+    // X's odds call says nothing of the game but its odds.
+    const none = { abbreviation: null, name: null, points: null, timeouts: null, bonus: null };
+    const oddsOnly = game("52", { status: null, startsAt: null, away: none, home: none, odds });
+    bridge.emitEngine(
+      batch("NBAGameOdds", { key: "52", games: [{ ...oddsOnly, halftime: null }] }),
+    );
+    await screen.getByRole("tab", { name: "Stats" }).click();
+    // The line score: the quarters X sent in order, the rest dashed, then the score.
+    const lines = screen.getByRole("table").first();
+    await expect
+      .poll(() => lines.elements()[0]?.textContent)
+      .toBe("Team1234TTOR team2830--82LAL team3538--104");
+    await expect.element(screen.getByText("41.9% (31/74)")).toBeVisible();
+    // The box score opens on the away side: its starters, its bench dashed, its Team row.
+    await expect.element(screen.getByRole("rowheader", { name: "Dario Vela, G" })).toBeVisible();
+    const benched = screen.getByRole("row", { name: /Ines Okafor/ });
+    await expect.element(benched).toHaveTextContent("Ines Okafor, G––––––––––––––");
+    await expect
+      .element(screen.getByRole("row", { name: /^Team –/ }))
+      .toHaveTextContent("Team–8231-74––3718–––––––");
+    await screen.getByRole("radio", { name: "LAL" }).click();
+    await expect.element(screen.getByRole("rowheader", { name: "Theo Varga, G" })).toBeVisible();
+    // Game leaders as X picks them from the box score.
+    await expect
+      .element(screen.getByRole("listitem", { name: "Points" }))
+      .toHaveTextContent("Dario Vela21 PTSTheo Varga27 PTS");
+    await expect.element(screen.getByText("Harbor Arena · Harbor City")).toBeVisible();
+    await expect.element(screen.getByText("Harbor Sports Net")).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Watch live" }))
+      .toHaveAttribute("href", "https://watch.example.com/52");
+    await expect
+      .element(screen.getByRole("link", { name: "Watch", exact: true }))
+      .toHaveAttribute("href", "https://watch.example.com/52");
+
+    await screen.getByRole("tab", { name: "Odds" }).click();
+    await expect.element(screen.getByText("Odds by BetMGM")).toBeVisible();
+    await expect
+      .element(screen.getByRole("row", { name: /TOR team/ }))
+      .toHaveTextContent("TOR team+21.5-110O 224.5-112+1600");
+    // Stats and Odds are read, not pressed: X's own tabs are left alone.
+    expect(scripts.some((s) => s.includes('"Stats"') || s.includes('"Odds"'))).toBe(false);
+
+    // Final: X drops its Odds tab, and the page goes back to Top.
+    bridge.emitEngine(
+      batch("NBALiveGame", {
+        key: "52",
+        games: [{ ...game("52"), away: team("TOR", 110), home: team("LAL", 120) }],
+      }),
+    );
+    await expect
+      .element(screen.getByRole("tab", { name: "Top" }))
+      .toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Odds" }).elements()).toHaveLength(0);
+    expect(screen.getByRole("link", { name: "Watch", exact: true }).elements()).toHaveLength(0);
+  } finally {
+    registerXWebview(null);
+  }
+});
+
+it("keeps the Game tab selected when an NBA matchup tips off and swaps to live stats", async () => {
+  const bridge = installFakeBridge();
+  const id = "900000500005";
+  const root = createRootRoute();
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({
+        getParentRoute: () => root,
+        path: "/nba/game/$id",
+        validateSearch: GameRoute.options.validateSearch,
+        component: GameRoute.options.component!,
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: [`/nba/game/${id}?tab=stats`] }),
+  });
+  const fixtures = synth().sports!.batches;
+  const hydrate = fixtures.find((b) => b.op === "NBAGameHydrate" && b.key === id)!;
+  const matchup = fixtures.find((b) => b.op === "NBAMatchup")!;
+  await using screen = await render(
+    <div style={{ height: 800, display: "flex" }}>
+      <EngineSync />
+      <RouterProvider router={router} />
+    </div>,
+    { router: false, service: {} },
+  );
+  bridge.emitEngine(hydrate);
+  bridge.emitEngine(matchup);
+  await expect
+    .element(screen.getByRole("tab", { name: "Game", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByRole("heading", { name: "Season stats" })).toBeVisible();
+  bridge.emitEngine(
+    batch("NBALiveGame", {
+      key: id,
+      games: [{ ...live, gameId: id }],
+    }),
+  );
+  await expect
+    .element(screen.getByRole("tab", { name: "Stats", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("heading", { name: "Season stats" }).elements()).toHaveLength(0);
 });

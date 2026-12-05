@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
+import { EXPLORE_EVENT } from "../../../apps/web/src/components/xnative/engineFixtures.ts";
 import { inspirationTimelineId, radarRange } from "../mockX/state.ts";
+import { shot } from "../harness.ts";
 import { type Engine, startEngine } from "./harness.ts";
 
 /**
@@ -254,6 +256,27 @@ test("Follow from a post's ... presses X's own row, and Xtend holds what X's men
   expect(e.mock.state.user(author.userId)?.youFollow).toBe(true);
 });
 
+test("Following's arrow sorts it Popular and back to Recent through X's own menu", async () => {
+  const recent = e.mock.state.feed("following");
+  const popular = e.mock.state.batchFor("HomeLatestTimeline", { enableRanking: true })!.order;
+  const top = async () => (await nativeIds()).slice(0, 4);
+  const sort = async (to: "Popular" | "Recent") => {
+    await e.app.locator('main button[aria-label="Sort Following"]').click();
+    await e.app
+      .locator('[role="menu"] [role="menuitem"]', { hasText: new RegExp(`^${to}$`) })
+      .click();
+  };
+  await go("/home?feed=following");
+  await expect.poll(top).toEqual(recent.slice(0, 4));
+  expect(popular.slice(0, 4)).not.toEqual(recent.slice(0, 4));
+
+  await sort("Popular");
+  await expect.poll(top).toEqual(popular.slice(0, 4));
+  expect(presses()).toContain("press row:Popular following");
+  await sort("Recent");
+  await expect.poll(top).toEqual(recent.slice(0, 4));
+});
+
 test("A post opens with its replies, and Recent re-sorts them as X's page orders them", async () => {
   const focal = e.mock.state.fixtures().post!.batches[0]!;
   const id = focal.key!;
@@ -274,6 +297,37 @@ test("A post opens with its replies, and Recent re-sorts them as X's page orders
     `[...document.querySelectorAll("article")].map((a) => a.querySelector('a[href*="/status/"] time')?.parentElement.getAttribute("href").split("/status/")[1])`,
   );
   expect(xOrder).toEqual(recent);
+});
+
+test("A thread's Show more replies and Show probable spam press X's own buttons, and its hidden replies open natively", async () => {
+  const focal = e.mock.state.fixtures().post!.batches[0]!;
+  const id = focal.key!;
+  const handle = focal.posts[0]!.author.handle;
+  const more = (label: string) => e.app.locator("main button", { hasText: label });
+  await go(`/post/${id}?h=${handle}`);
+  await expect.poll(nativeIds).toEqual(focal.order);
+  await expect.poll(enginePath).toBe(`/${handle}/status/${id}`);
+
+  // Each press is X's own button on X's page; X's next replies go under the ones shown.
+  await more("Show more replies").click();
+  await expect.poll(() => more("Show probable spam").count()).toBe(1);
+  expect(await nativeIds()).toHaveLength(focal.order.length + 2);
+  await more("Show probable spam").click();
+  await expect.poll(async () => (await nativeIds()).length).toBe(focal.order.length + 3);
+  await expect.poll(() => e.app.locator("main button", { hasText: /^Show / }).count()).toBe(0);
+  expect(presses()).toEqual(
+    expect.arrayContaining([
+      `press show-replies ${focal.replyMore![0]!.cursor}`,
+      "press show-replies show-probable-spam",
+    ]),
+  );
+
+  // X's "..." row is Xtend's own screen of X's Hidden replies page.
+  await e.app.locator(`main [data-post="${id}"] button[aria-label="More"]`).first().click();
+  await e.app.getByRole("menuitem", { name: "View hidden replies", exact: true }).click();
+  await expect.poll(enginePath).toBe(`/${handle}/status/${id}/hidden`);
+  const hidden = e.mock.state.batchFor("ModeratedTimeline", { rootTweetId: id })!;
+  await expect.poll(nativeIds).toEqual(hidden.order);
 });
 
 test("Your own post's views and X's ... row open Post Analytics natively, with the numbers X's analytics page draws", async () => {
@@ -352,10 +406,11 @@ test("Analyze draws X's own analytics for the range X's page shows, a range pres
     "press range:7D",
   ]);
 
+  // A post opens its page of X's account analytics, as X's Content does.
   await go("/analyze?tab=x-content");
   await expect.poll(enginePath).toBe("/i/account_analytics/content");
   await e.app.getByText("Shipped a dark mode for the editor.", { exact: false }).click();
-  await expect.poll(enginePath).toBe("/you/status/700000000902/analytics");
+  await expect.poll(enginePath).toBe("/i/account_analytics/content/700000000902");
 
   // X's audience page answers with who follows the user and its Active times by the hour.
   await go("/analyze?tab=x-audience");
@@ -369,22 +424,44 @@ test("Analyze draws X's own analytics for the range X's page shows, a range pres
   const cells = e.app.locator("main [data-cell]");
   expect(await cells.count()).toBe(7 * 24);
   // The launch hour stands far above the rest: capped, it is X's deepest.
-  expect(
-    await cells.evaluateAll(
-      (cs) => cs.filter((c) => (c as HTMLElement).style.opacity === "1").length,
-    ),
-  ).toBe(1);
+  const deepest = () =>
+    cells.evaluateAll((cs) =>
+      cs.flatMap((c) =>
+        (c as HTMLElement).style.opacity === "1" ? [(c as HTMLElement).dataset.cell] : [],
+      ),
+    );
+  const likes = await deepest();
+  expect(likes).toHaveLength(1);
+  // Another metric is picked in X's own dropdown, and X asks its Active times for it.
+  const metricsAsked = () =>
+    e.mock.reads.flatMap((r) =>
+      r.op === "audienceOverviewDataQuery" && Array.isArray(r.variables.requested_metrics)
+        ? [String(r.variables.requested_metrics[0])]
+        : [],
+    );
+  const metricBefore = metricsAsked().length;
+  await e.app.getByRole("button", { name: "Metric: Likes" }).click();
+  await e.app.getByRole("menuitem", { name: "Impressions" }).click();
+  await expect.poll(() => metricsAsked().slice(metricBefore)).toEqual(["Impressions"]);
+  expect(presses()).toContain("press metric:Impressions");
+  await expect.poll(deepest).not.toEqual(likes);
+  // Back to Likes, which X's page holds: it asks nothing, and Likes's heatmap is back.
+  await e.app.getByRole("button", { name: "Metric: Impressions" }).click();
+  await e.app.getByRole("menuitem", { name: "Likes" }).click();
+  await expect.poll(presses).toContain("press metric:Likes");
+  await expect.poll(deepest).toEqual(likes);
+  expect(metricsAsked().slice(metricBefore)).toEqual(["Impressions"]);
 
   // X's Live page lists the user's broadcasts; one opens its own page and X's numbers for it.
   await go("/analyze?tab=x-live");
   await expect.poll(enginePath).toBe("/i/account_analytics/live");
   const rows = e.app.locator('main [data-x="broadcast-row"]');
   await expect
-    .poll(() => rows.locator(".font-medium").allTextContents())
+    .poll(async () => (await rows.locator(".font-medium").allTextContents()).slice(0, 3))
     .toEqual(["Launch week AMA", "Building Xtend live", "Office hours"]);
   await rows.getByRole("button", { name: /^Building Xtend live/ }).click();
   await expect.poll(enginePath).toBe("/i/account_analytics/live/900000800001");
-  const views = () => e.app.locator('main [data-x-tile="Views"] dd').textContent();
+  const views = () => e.app.locator('main [data-x-metric="Views"] td').last().textContent();
   await expect.poll(views).toBe("1,284");
   expect(
     await e.engine<string>(
@@ -392,6 +469,56 @@ test("Analyze draws X's own analytics for the range X's page shows, a range pres
     ),
   ).toBe("1284");
   await e.app.getByText("Peak Viewers: 120").waitFor();
+});
+
+test("Analyze reads X's Active followers for a window X's dropdown picks, X's 48H by the hour, a video's own page, and a post's page with its last hour and audience", async () => {
+  const tile = (label: string) =>
+    e.app.locator(`main [data-x-tile="${label}"] .font-mono`).first().textContent();
+  const asked = (op: string) => e.mock.reads.filter((r) => r.op === op).map((r) => r.variables);
+  await go("/analyze?tab=x-overview");
+  await expect.poll(enginePath).toBe("/i/account_analytics");
+  // The last 24 hours ride on X's overview.
+  await expect.poll(() => tile("Active followers")).toBe("1,102 / 1,840");
+  await e.app.getByRole("button", { name: "Active window: Last 24 hours" }).click();
+  await e.app.getByRole("menuitem", { name: "Last hour" }).click();
+  await expect.poll(() => tile("Active followers")).toBe("96 / 1,840");
+  expect(presses()).toContain("press window:OneHour");
+  expect(asked("activeFollowersTileQuery")).toEqual([{ window: "OneHour" }]);
+
+  // 48H: X's page asks by the hour, and the chart draws each hour.
+  await e.app.getByRole("tab", { name: "48H", exact: true }).click();
+  await expect.poll(() => asked("accountOverviewHourlyQuery").length).toBe(1);
+  await expect
+    .poll(() => e.app.locator("main [role=slider]").first().getAttribute("aria-valuemax"))
+    .toBe("48");
+
+  // A video opens its own page of X's analytics, and Back returns to X's Video overview.
+  await go("/analyze?tab=x-video");
+  await expect.poll(enginePath).toBe("/i/account_analytics/video");
+  await e.app.getByText("Editor dark mode walkthrough").click();
+  await expect.poll(enginePath).toMatch(/^\/i\/account_analytics\/video\/13_\d+$/);
+  await expect.poll(() => tile("Completion Rate")).toBe("66.7%");
+  await e.app.getByText("Posts (1)").waitFor();
+  await e.app.getByRole("button", { name: "Back to videos" }).click();
+  await expect.poll(enginePath).toBe("/i/account_analytics/video");
+
+  // A post's page of X's account analytics: X's totals, its last hour by the minute, who engaged.
+  await go("/analyze?tab=x-content");
+  await expect.poll(enginePath).toBe("/i/account_analytics/content");
+  await e.app.getByText("Rewrote our pricing page", { exact: false }).click();
+  await expect.poll(enginePath).toBe("/i/account_analytics/content/700000000027");
+  await expect.poll(() => tile("Impressions")).toBe("48,210");
+  await expect
+    .poll(() => e.app.locator("main [role=slider]").first().getAttribute("aria-valuemax"))
+    .toBe("60");
+  // The innermost section with that heading: the post's column is a section too.
+  const gender = e.app
+    .locator("main section")
+    .filter({ has: e.app.getByRole("heading", { name: "Gender", exact: true }) })
+    .last();
+  await expect
+    .poll(() => gender.locator("li").allTextContents())
+    .toEqual(["Male62.3%", "Female37.7%", "Not specified0.0%"]);
 });
 
 test("Without Premium X sends no claims: Analyze reads X's upsell on X's page and shows X's paywall", async () => {
@@ -442,6 +569,10 @@ test("A news row in Explore opens X's story natively, its Latest tab is X's own 
   await e.app.getByRole("tab", { name: "Latest", exact: true }).click();
   await expect.poll(enginePath).toBe(`/i/trending/${id}?timeline=story-latest`);
   await expect.poll(nativeIds).toEqual(posts("story-latest"));
+  await e.app.getByRole("link", { name: "Open on X", exact: true }).click();
+  await expect.poll(pane).toBe("panel");
+  await expect.poll(enginePath).toBe(`/i/trending/${id}?timeline=story-latest`);
+  await e.app.getByRole("button", { name: "Close X panel" }).click();
 
   // The league page: each tab is X's own page, its answer drawn as X's page has it.
   const standings = e.mock.state.batchFor("NBAStandings", {})!.standings!;
@@ -460,7 +591,27 @@ test("A news row in Explore opens X's story natively, its Latest tab is X's own 
     .toContain(leader.name);
 });
 
-test("A profile renders X's header and posts; its ... rows come from X, its bell is X's, and About opens X's page", async () => {
+test("Explore opens X's event pages and Global Trending beside it, then returns to its tab", async () => {
+  await go("/explore");
+  await e.app.getByRole("link", { name: new RegExp(EXPLORE_EVENT.name) }).click();
+  await expect.poll(pane).toBe("panel");
+  await expect.poll(enginePath).toBe(new URL(EXPLORE_EVENT.url).pathname);
+  await expect
+    .poll(() => e.engine<string>('document.querySelector("main h1")?.textContent'))
+    .toBe(EXPLORE_EVENT.name);
+  await e.app.getByRole("button", { name: "Close X panel" }).click();
+  await expect.poll(enginePath).toBe("/explore");
+
+  await e.app.getByRole("tab", { name: "Trending", exact: true }).click();
+  await expect.poll(enginePath).toBe("/explore/tabs/trending");
+  await e.app.getByRole("link", { name: "Global Trending", exact: true }).click();
+  await expect.poll(pane).toBe("panel");
+  await expect.poll(enginePath).toBe("/i/jf/global-trending/home");
+  await e.app.getByRole("button", { name: "Close X panel" }).click();
+  await expect.poll(enginePath).toBe("/explore/tabs/trending");
+});
+
+test("A profile renders X's header and posts; its ... rows come from X, its bell is X's, and About draws X's answer", async () => {
   const user = e.mock.state.people[0]!;
   await go(`/u/${user.handle}`);
   const profile = e.app.locator('main [data-x="profile"]');
@@ -489,11 +640,17 @@ test("A profile renders X's header and posts; its ... rows come from X, its bell
     );
   expect(await engineHas('[data-testid="Dropdown"]')).toBe(false);
   await e.app.getByRole("menuitem", { name: "About this account", exact: true }).click();
+  // X's About page loads under Xtend's own screen, which draws its rows from X's answer.
   await expect.poll(enginePath).toBe(`/${user.handle}/about`);
-  await expect.poll(pane).toBe("main");
-  await e.engine(`document.querySelector('[data-testid="app-bar-back"]').click()`);
-  await expect.poll(pane).toBe("hidden");
-  expect(await enginePath()).toBe(`/${user.handle}`);
+  const about = e.mock.state.batchFor("AboutAccountQuery", { screenName: user.handle })!.about!;
+  const rows = e.app.getByRole("list", { name: "About this account" });
+  await rows.getByText("Connected via", { exact: true }).waitFor();
+  await rows.getByText(about.connectedVia!, { exact: true }).waitFor();
+  await rows.getByText(`An affiliate of @${about.affiliate!.handle}`).waitFor();
+  expect(await pane()).toBe("hidden");
+  await e.app.getByRole("button", { name: "Back", exact: true }).click();
+  await profile.getByText(user.bio).waitFor();
+  await expect.poll(enginePath).toBe(`/${user.handle}`);
 });
 
 test("Your own profile's Edit profile is X's dialog over the main area: closing it changes nothing, and what X saves shows natively", async () => {
@@ -578,6 +735,76 @@ test("A creator's profile has X's Reposts and Subs: Reposts reads X's tab, Subs 
   await e.engine(`document.querySelector('#layers [data-testid="app-bar-close"]').click()`);
   await expect.poll(pane).toBe("hidden");
   expect(await enginePath()).toBe(`/${creator.handle}/subs`);
+});
+
+test("Profile details, Message and Subscribe use X's profile and focal post", async () => {
+  const creator = e.mock.state.fixtures().profile!.batches[0]!.users[0]!;
+  const profilePath = `/u/${creator.handle}`;
+  await go(profilePath);
+  const profile = e.app.locator('main [data-x="profile"]');
+  const snapshot = e.mock.state.knownFollowers(creator.userId);
+  const known = profile.getByRole("link", {
+    name: new RegExp(`Followed by ${snapshot.users[0]!.name}`),
+  });
+  await profile.getByText("Writer", { exact: true }).waitFor();
+  await profile.getByText("Born June 12", { exact: true }).waitFor();
+  await known.click();
+  await expect.poll(enginePath).toBe(`/${creator.handle}/followers_you_follow`);
+  await go(profilePath);
+
+  const writes = () => presses().filter((entry) => entry.startsWith("write "));
+  const before = writes();
+  await profile.getByRole("button", { name: "Message", exact: true }).click();
+  await expect.poll(enginePath).toBe(`/messages/compose?recipient_id=${creator.userId}`);
+  await expect.poll(pane).toBe("main");
+  await expect.poll(() => engineHas('[role="dialog"] textarea[aria-label="Message"]')).toBe(true);
+  await e.engine(`document.querySelector('[data-testid="app-bar-close"]').click()`);
+  await expect.poll(pane).toBe("hidden");
+  expect(await enginePath()).toBe(`/${creator.handle}`);
+
+  const subscribe = async (
+    button: ReturnType<typeof profile.getByRole>,
+    id: string,
+    restored: string,
+  ) => {
+    const pressed = () => presses().filter((entry) => entry === `press subscribe ${id}`).length;
+    const previous = pressed();
+    await button.click();
+    await expect.poll(pressed).toBe(previous + 1);
+    await expect.poll(pane).toBe("main");
+    await expect.poll(() => engineHas('#layers [role="dialog"]')).toBe(true);
+    await e.engine(`document.querySelector('#layers [data-testid="app-bar-close"]').click()`);
+    await expect.poll(pane).toBe("hidden");
+    await expect.poll(enginePath).toBe(restored);
+  };
+  await subscribe(
+    profile.getByRole("button", { name: "Subscribe", exact: true }),
+    creator.userId,
+    `/${creator.handle}`,
+  );
+
+  const post = e.mock.state.fixtures().post!.batches[0]!.posts[0]!;
+  await go(`/post/${post.postId}?h=${post.author.handle}`);
+  await subscribe(
+    e.app
+      .locator(`main [data-post="${post.postId}"]`)
+      .getByRole("button", { name: "Subscribe", exact: true }),
+    post.author.userId,
+    `/${post.author.handle}/status/${post.postId}`,
+  );
+  expect(writes()).toEqual(before);
+
+  const subscriber = e.mock.state.user(
+    e.mock.state.fixture("ConnectTabTimeline", "connect:creators")!.people[1]!,
+  )!;
+  await go(`/u/${subscriber.handle}`);
+  await profile.getByText("Subscribed", { exact: true }).waitFor();
+  await profile.getByRole("tab", { name: "Subs", exact: true }).click();
+  await expect.poll(enginePath).toBe(`/${subscriber.handle}/subs`);
+  const timeline = e.mock.state.batchFor("UserSuperFollowTweets", { userId: subscriber.userId })!;
+  expect(timeline.order.length).toBeGreaterThan(0);
+  await expect.poll(nativeIds).toEqual(timeline.order);
+  expect(await profile.getByRole("button", { name: "Subscribe", exact: true }).count()).toBe(0);
 });
 
 test("The Follow page lists X's two tabs with X's buttons, and Follow presses <id>-follow on the engine", async () => {
@@ -1003,7 +1230,204 @@ test("A team's profile shows X's schedule, a card opens its game, and Latest is 
   ).toEqual([]);
 });
 
-test("Library's Radar is X's: its intro without Premium, then X's queries, a query's days and posts, and a new query and a delete through X's own form and dialog", async () => {
+test("A game's Stats and Odds are X's own numbers from the calls its page made, read without a press", async () => {
+  const hydrate = e.mock.state.fixtures().sports!.batches.find((b) => b.op === "NBAGameHydrate")!;
+  const game = hydrate.games![0]!;
+  const odds = e.mock.state.batchFor("NBAGameOdds", { rest_id: game.gameId })!.games![0]!.odds!;
+  await go(`/nba/game/${game.gameId}`);
+  await expect.poll(enginePath).toBe(`/i/nba/game/${game.gameId}`);
+  const reads = e.mock.reads.length;
+  await e.app.getByRole("tab", { name: "Stats", exact: true }).click();
+  // The box score names the away side's players, the line score its quarters, from X's hydrate.
+  const box = e.app.locator('main [data-x="box-score"] th[scope="row"]');
+  await expect
+    .poll(() => box.allTextContents())
+    .toEqual([...game.boxScore!.away.players.map((p) => `${p.name}, ${p.position}`), "Team"]);
+  const quarters = game.lineScore!.map((p) => String(p.away));
+  await expect
+    .poll(() => e.app.locator('main [data-x="line-score"] tbody tr').first().textContent())
+    .toBe(`${game.away.name}${quarters.join("")}-${game.away.points}`);
+  await shot(e.app, "game-stats");
+  await e.app.locator('main [data-x="box-score"]').scrollIntoViewIfNeeded();
+  await shot(e.app, "game-box-score");
+  await e.app.locator('main [data-x="game-info"]').scrollIntoViewIfNeeded();
+  await shot(e.app, "game-leaders-info");
+  await e.app.getByRole("tab", { name: "Odds", exact: true }).click();
+  await expect
+    .poll(() => e.app.locator('main [data-x="game-odds"] tbody tr').first().textContent())
+    .toBe(
+      `${game.away.name}${[odds.away!.spread, odds.away!.total, odds.away!.moneyLine]
+        .map((m) => `${m!.title}${m!.subTitle ?? ""}`)
+        .join("")}`,
+    );
+  await shot(e.app, "game-odds");
+  // Both tabs come from what X already sent: X's page stays on Top and is asked nothing more.
+  const xTab = () =>
+    e.engine(`document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim()`);
+  expect(await xTab()).toBe("Top");
+  expect(e.mock.reads.slice(reads)).toEqual([]);
+});
+
+test("The NBA Game tab draws X's pregame matchup without a press or extra request", async () => {
+  const id = "900000500005";
+  await go(`/nba/game/${id}`);
+  await expect.poll(enginePath).toBe(`/i/nba/game/${id}`);
+  await expect.poll(() => e.mock.reads.some((r) => r.op === "NBAMatchup")).toBe(true);
+  const reads = e.mock.reads.length;
+  await e.app.getByRole("tab", { name: "Game", exact: true }).click();
+  const season = e.app.locator('main [data-x="season-stats"]');
+  await season.getByText("Points per game", { exact: true }).waitFor();
+  expect(await season.getByText("115.9", { exact: true }).count()).toBe(1);
+  await shot(e.app, "nba-pregame-stats");
+  const injuries = e.app.locator('main [data-x="injury-report"]');
+  await injuries.getByText("Ada Quinn", { exact: true }).waitFor();
+  const recent = e.app.getByRole("region", { name: "Recent games" });
+  await recent.getByText("117-111", { exact: false }).waitFor();
+  await recent.scrollIntoViewIfNeeded();
+  await shot(e.app, "nba-pregame-injuries-recent");
+  await injuries.getByRole("button", { name: "Hawks", exact: true }).click();
+  await injuries.getByText("No injuries reported", { exact: true }).waitFor();
+  expect(
+    await e.engine(
+      `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim()`,
+    ),
+  ).toBe("Top");
+  expect(e.mock.reads.slice(reads)).toEqual([]);
+});
+
+test("NHL Stats and Odds use the game's passive responses and leave X on Top", async () => {
+  const id = "900000500021";
+  await go(`/nhl/game/${id}`);
+  await expect.poll(enginePath).toBe(`/i/nhl/game/${id}`);
+  await e.app.getByText("The Foxes take the lead on the power play.", { exact: true }).waitFor();
+  await e.app.getByRole("tab", { name: "Odds", exact: true }).waitFor();
+  await e.app.getByText("P2 04:19", { exact: true }).waitFor();
+  const reads = e.mock.reads.length;
+  const earlier = presses().length;
+  await e.app.getByRole("tab", { name: "Stats", exact: true }).click();
+  const line = e.app.locator('main [data-x="line-score"]');
+  await line.getByRole("columnheader", { name: "SOG", exact: true }).waitFor();
+  expect(await line.getByRole("columnheader").allTextContents()).toEqual([
+    "Team",
+    "1",
+    "2",
+    "3",
+    "T",
+    "SOG",
+  ]);
+  expect(await line.locator("tbody tr").first().textContent()).toBe("Harbor Foxes11-219");
+  await shot(e.app, "nhl-stats");
+  const skaters = e.app.getByRole("table", { name: "Skaters" });
+  await skaters.getByRole("row", { name: /Nika Vale/ }).waitFor();
+  await skaters.getByRole("row", { name: /Tess Morrow/ }).waitFor();
+  await e.app.getByRole("table", { name: "Goalies" }).getByText(".923", { exact: true }).waitFor();
+  const box = e.app.locator('main [data-x="box-score"]');
+  await box.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await shot(e.app, "nhl-box-score");
+  await box.getByRole("button", { name: "PNO", exact: true }).click();
+  await e.app
+    .getByRole("table", { name: "Goalies" })
+    .getByText("Oona Bell", { exact: false })
+    .waitFor();
+  await e.app.getByRole("tab", { name: "Odds", exact: true }).click();
+  await e.app.getByText("+1.5", { exact: true }).waitFor();
+  await shot(e.app, "nhl-odds");
+  expect(
+    await e.engine(
+      `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim()`,
+    ),
+  ).toBe("Top");
+  expect(presses().slice(earlier)).toEqual([]);
+  expect(e.mock.reads.slice(reads)).toEqual([]);
+  await e.app.getByRole("link", { name: "Open on X", exact: true }).click();
+  try {
+    await expect.poll(pane).toBe("panel");
+    await shot(e.app, "nhl-on-x");
+  } finally {
+    await e.app.getByRole("button", { name: "Close X panel", exact: true }).click();
+    await expect.poll(pane).toBe("hidden");
+  }
+});
+
+test("MLB keeps its innings and box scores through a live poll, and Stats, Odds and teams read nothing new", async () => {
+  const id = "900000500031";
+  await go(`/mlb/game/${id}`);
+  await expect.poll(enginePath).toBe(`/i/mlb/game/${id}`);
+  await e.app.getByText("The Herons put two more on the board.", { exact: true }).waitFor();
+  await e.app.getByRole("tab", { name: "Odds", exact: true }).waitFor();
+  const situation = e.app.getByRole("region", { name: "Game situation" });
+  await situation.getByRole("img", { name: "Runners on first, third" }).waitFor();
+  await situation.getByText("1 out · 2-1", { exact: true }).waitFor();
+  await e.app.locator('main [data-x="game"]').getByText("Bot 7", { exact: true }).waitFor();
+  const reads = e.mock.reads.length;
+  const earlier = presses().length;
+
+  await e.app.getByRole("tab", { name: "Stats", exact: true }).click();
+  const inning = e.app.getByRole("region", { name: "Inning scores" });
+  expect(await inning.getByRole("columnheader").allTextContents()).toEqual([
+    "Team",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "R",
+    "H",
+    "E",
+  ]);
+  expect(await inning.locator("tbody tr").first().getByRole("cell").allTextContents()).toEqual([
+    "Harbor Herons",
+    "1",
+    "0",
+    "2",
+    "0",
+    "0",
+    "2",
+    "-",
+    "-",
+    "-",
+    "5",
+    "8",
+    "0",
+  ]);
+  await shot(e.app, "mlb-innings");
+  const batting = e.app.getByRole("table", { name: "Batting" });
+  const pitching = e.app.getByRole("table", { name: "Pitching" });
+  const batter = batting.getByRole("row", { name: /Jo Arden/ });
+  await batter.getByText("3/4", { exact: true }).waitFor();
+  await pitching.getByText("92-61", { exact: true }).waitFor();
+  const box = e.app.locator('main [data-x="box-score"]');
+  await box.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await shot(e.app, "mlb-box-score");
+  await box.getByRole("button", { name: "CYN", exact: true }).click();
+  await batting.getByRole("row", { name: /Tala Reyes/ }).waitFor();
+  await pitching.getByText("79-52", { exact: true }).waitFor();
+  await e.app.getByRole("tab", { name: "Odds", exact: true }).click();
+  await e.app.getByText("+135", { exact: true }).waitFor();
+  await shot(e.app, "mlb-odds");
+  expect(e.mock.reads.slice(reads)).toEqual([]);
+  expect(presses().slice(earlier)).toEqual([]);
+
+  const finalId = "900000500032";
+  await e.app
+    .getByRole("navigation", { name: "Today's games" })
+    .getByRole("link", { name: /Final\/10/ })
+    .click();
+  await expect.poll(enginePath).toBe(`/i/mlb/game/${finalId}`);
+  await e.app.getByRole("tab", { name: "Stats", exact: true }).click();
+  await inning.getByRole("columnheader", { name: "10", exact: true }).waitFor();
+  await e.app.getByRole("heading", { name: "Pitching decisions" }).waitFor();
+  await e.app.getByText("3-1 · 2.71 ERA", { exact: true }).waitFor();
+  await shot(e.app, "mlb-final");
+  expect(await e.app.getByRole("tab", { name: "Odds", exact: true }).count()).toBe(0);
+  expect(await situation.count()).toBe(0);
+});
+
+test("Library's Radar is X's: its intro without Premium, then X's queries, a query's days and posts, its range, tab, alerts and title through X's own controls, and a new query and a delete through X's own form and dialog", async () => {
   const radar = e.mock.state.radar;
   const earlier = presses().length;
   const rows = () => e.app.locator("main li").allTextContents();
@@ -1014,9 +1438,9 @@ test("Library's Radar is X's: its intro without Premium, then X's queries, a que
         ...new Set(as.map((a) => a.getAttribute("href")!.split("/status/")[1])),
       ]);
   const { from, to, since } = radarRange();
-  const total = (id: string) =>
+  const total = (id: string, range = { from, to }) =>
     e.mock.state
-      .batchFor("usePostCountQuery", { id, from_time: from, to_time: to })!
+      .batchFor("usePostCountQuery", { id, from_time: range.from, to_time: range.to })!
       .radarCounts!.reduce((n, d) => n + (d.count ?? 0), 0)
       .toLocaleString("en");
 
@@ -1027,6 +1451,8 @@ test("Library's Radar is X's: its intro without Premium, then X's queries, a que
   expect(e.mock.reads.filter((r) => /^(insight|usePostCount|postList)/.test(r.op))).toEqual([]);
 
   radar.premium = true;
+  // An account X gives 30 days, hours and Radar Alerts.
+  Object.assign(radar, { days: 30, hourly: true, alerts: true });
   await go("/home");
   await expect.poll(enginePath).toBe("/home");
   await go("/library?tab=radar");
@@ -1048,6 +1474,29 @@ test("Library's Radar is X's: its intro without Premium, then X's queries, a que
   await expect.poll(cards).toEqual(top);
   await e.app.getByText(total("1801"), { exact: true }).waitFor();
 
+  // 30D and Latest press X's own buttons there; Xtend shows X's answer for 30 days, then Latest.
+  const month = radarRange(30);
+  await e.app.getByRole("tablist", { name: "Range" }).getByRole("tab", { name: "30D" }).click();
+  await e.app.getByText(total("1801", month), { exact: true }).waitFor();
+  await e.app.getByRole("tablist", { name: "Posts" }).getByRole("tab", { name: "Latest" }).click();
+  const latest = { cursor: null, query: `growth OR ads -is:retweet since:${month.since}` };
+  await expect
+    .poll(cards)
+    .toEqual(e.mock.state.batchFor("postListQuery", { ...latest, product: "Latest" })!.order);
+  expect(
+    e.mock.reads.filter((r) => r.op === "postListQuery").map((r) => r.variables.product),
+  ).toEqual(["Top", "Top", "Latest"]);
+
+  // X's Radar Alerts toggle and X's own title field: X's answers change the query in Xtend.
+  await e.app.getByRole("button", { name: "Radar Alerts" }).click();
+  await expect
+    .poll(() => e.app.getByRole("button", { name: "Radar Alerts" }).getAttribute("aria-pressed"))
+    .toBe("true");
+  await e.app.getByRole("button", { name: "Edit title" }).click();
+  await e.app.getByRole("textbox", { name: "Title" }).fill("Growth loops");
+  await e.app.getByRole("button", { name: "Save title" }).click();
+  await e.app.getByRole("heading", { name: "Growth loops" }).waitFor();
+
   // A new query goes into X's own form and X's own Submit; X opens its page, and so does Xtend.
   await e.app.getByRole("button", { name: "All queries" }).click();
   await e.app.getByRole("button", { name: "New query" }).click();
@@ -1061,7 +1510,7 @@ test("Library's Radar is X's: its intro without Premium, then X's queries, a que
   // takes the row off.
   await e.app.getByRole("button", { name: "All queries" }).click();
   await expect.poll(async () => (await rows()).length).toBe(3);
-  await e.app.getByRole("button", { name: "Delete Growth" }).click();
+  await e.app.getByRole("button", { name: "Delete Growth loops" }).click();
   await expect.poll(() => engineHas('#layers [role="dialog"]')).toBe(true);
   await expect.poll(pane).toBe("main");
   await e.engine(
@@ -1077,8 +1526,14 @@ test("Library's Radar is X's: its intro without Premium, then X's queries, a que
   expect(
     presses()
       .slice(earlier)
-      .filter((p) => /radar|Insight|dialog:/.test(p)),
+      .filter((p) => /radar|[Ii]nsight|Alert|dialog:/.test(p)),
   ).toEqual([
+    "press radar:30D",
+    "press radar:Latest",
+    "press radar:Radar Alerts 1801",
+    "write toggleAlertNotificationMutation 1801",
+    "press radar:Edit title 1801",
+    "write insightProviderUpdateMutation 1801",
     "press radar:Submit",
     "write createInsightInputMutation",
     "press radar:Delete 1801",
@@ -1087,7 +1542,7 @@ test("Library's Radar is X's: its intro without Premium, then X's queries, a que
   ]);
 });
 
-test("Search reads X's Top and People tabs for the query", async () => {
+test("Search reads X's Top, People, Media and Lists tabs for the query", async () => {
   const q = "design system";
   await go(`/search?q=${encodeURIComponent(q)}&f=top`);
   await expect
@@ -1099,6 +1554,70 @@ test("Search reads X's Top and People tabs for the query", async () => {
     .poll(nativeHandles)
     .toEqual(people.people.map((id) => people.users.find((u) => u.userId === id)!.handle));
   await expect.poll(enginePath).toBe(`/search?q=${encodeURIComponent(q)}&src=typed_query&f=user`);
+
+  // Media is X's grid: a tile per post, each the post's first photo or video.
+  await go(`/search?q=${encodeURIComponent(q)}&f=media`);
+  const media = e.mock.state.batchFor("SearchTimeline", { product: "Media", rawQuery: q })!;
+  await expect
+    .poll(() =>
+      e.app
+        .locator('main [data-x="media-tile"] img')
+        .evaluateAll((imgs) => imgs.map((i) => i.getAttribute("src"))),
+    )
+    .toEqual(media.order.map((id) => media.posts.find((p) => p.postId === id)!.media[0]!.url));
+  await expect.poll(enginePath).toBe(`/search?q=${encodeURIComponent(q)}&src=typed_query&f=media`);
+
+  // Lists is X's own tab, its Lists in X's order; a row opens the List.
+  await go(`/search?q=${encodeURIComponent(q)}&f=lists`);
+  const lists = e.mock.state.batchFor("SearchTimeline", { product: "Lists", rawQuery: q })!.lists;
+  await expect.poll(enginePath).toBe(`/search?q=${encodeURIComponent(q)}&src=typed_query&f=list`);
+  const rows = e.app.locator('main [data-x="list-row"]');
+  await expect
+    .poll(() => rows.evaluateAll((rs) => rs.map((r) => r.querySelector("b")?.textContent)))
+    .toEqual(lists.map((l) => l.name));
+  await rows.first().click();
+  await expect.poll(() => e.app.evaluate(() => location.hash)).toBe(`#/lists/${lists[0]!.listId}`);
+});
+
+test("Search's box shows what X's own box suggests as it types, and X's recent searches while empty", async () => {
+  const pressed = presses().length;
+  const typed = () => e.mock.reads.filter((r) => r.op === "search/typeahead");
+  const rows = () =>
+    e.app
+      .getByRole("listbox", { name: "Search suggestions" })
+      .getByRole("option")
+      .allTextContents();
+  const person = (u: { name: string; screen_name: string }) => `${u.name}@${u.screen_name}`;
+  // No query yet: the engine is on X's Explore, whose box lists X's recent searches.
+  await go("/search");
+  await expect.poll(enginePath).toBe("/explore");
+  const box = e.app.locator("main").getByLabel("Search X");
+  await box.focus();
+  const recent = e.mock.state.recentSearches();
+  await expect.poll(rows).toEqual([...recent.queries, ...recent.users.map(person)]);
+  expect(typed()).toEqual([]);
+
+  // Typing types into X's box, and X asks its own typeahead: searches, people, Go to @.
+  await box.fill("mira");
+  const found = e.mock.state.typeahead("mira");
+  await expect
+    .poll(rows)
+    .toEqual([...found.topics.map((t) => t.topic), ...found.users.map(person), "Go to @mira"]);
+  expect(typed().at(-1)?.variables).toEqual({ q: "mira" });
+  // A person opens their profile in Xtend.
+  await e.app.getByRole("option", { name: found.users[0]!.name }).click();
+  await expect
+    .poll(() => e.app.evaluate(() => location.hash))
+    .toBe(`#/u/${found.users[0]!.screen_name}`);
+
+  // Explore's box is X's too; a search row runs it on Search's Top.
+  await go("/explore");
+  await expect.poll(enginePath).toBe("/explore");
+  await e.app.locator("main").getByLabel("Search X").fill("design");
+  await e.app.getByRole("option", { name: "design", exact: true }).click();
+  await expect.poll(enginePath).toBe("/search?q=design&src=typed_query");
+  // Reading X's dropdown pressed nothing in X.
+  expect(presses().length).toBe(pressed);
 });
 
 test("Advanced search writes X's operators, and X's SearchTimeline runs them", async () => {

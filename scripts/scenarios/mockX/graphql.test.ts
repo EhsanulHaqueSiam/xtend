@@ -18,16 +18,22 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
   ["/home", "following"],
   ["/home", "forYou"],
   ["/noor_lind/status/700000000016"],
+  ["/noor_lind/status/700000000996"],
+  ["/noor_lind/status/700000000996/history"],
   ["/theo_varga/article/700000000980"],
   ["/mira_brandt"],
+  ["/mira_brandt/about"],
   ["/notifications"],
   ["/notifications/mentions"],
   ["/search?q=design%20system&src=typed_query"],
   ["/search?q=design%20system&src=typed_query&f=user"],
+  ["/search?q=design%20system&src=typed_query&f=media"],
+  ["/search?q=design%20system&src=typed_query&f=list"],
   ["/i/bookmarks"],
   ["/i/bookmarks/800000000001"],
   ["/i/bookmarks/800000000002"],
   ["/explore"],
+  ["/explore/tabs/trending"],
   ["/you/lists"],
   ["/i/lists/600000000001"],
   ["/i/connect_people"],
@@ -46,8 +52,17 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
   ["/yuki_mensah20"],
   ["/i/nba/game/900000500004", "Top"],
   ["/i/nba/game/900000500004", "Latest"],
+  ["/i/nba/game/900000500005", "Top"],
+  ["/i/nhl/game/900000500021", "Top"],
+  ["/i/mlb/game/900000500031", "Top"],
+  ["/i/mlb/game/900000500032", "Stats"],
   ["/i/account_analytics"],
   ["/i/account_analytics", "4W"],
+  ["/i/account_analytics", "48H"],
+  ["/i/account_analytics", "7D:Likes:OneHour"],
+  ["/i/account_analytics", "7D:Likes:ThreeHours"],
+  ["/i/account_analytics", "7D:Likes:SixHours"],
+  ["/i/account_analytics/content/700000000027"],
   ["/i/account_analytics/content"],
   ["/i/account_analytics/video"],
   ["/i/account_analytics/audience"],
@@ -57,29 +72,46 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
   ["/i/nba/players"],
   ["/sam_sato/status/700000000034"],
   ["/ines_berg/status/700000000035"],
-  ["/sam_sato/status/700000000036"],
+  ["/noor_lind/status/700000000036"],
+  ["/sam_sato/status/700000000037"],
   ["/i/spaces/900000700001/peek"],
   ["/i/spaces/900000700003/peek"],
   ["/i/account_analytics/spaces"],
   ["/i/account_analytics/spaces/900000700003"],
   ["/i/account_analytics/live"],
   ["/i/account_analytics/live/900000800001"],
+  ["/i/account_analytics/live/900000800001", "live:7D"],
   ["/i/account_analytics/live/900000800002"],
 ];
 
 it("answers every request X's pages make with the batch the made-up fixtures hold, as the capture reads it", () => {
   const state = createMockState();
   const read: Array<EngineBatch> = [];
-  for (const [path, tab = "forYou"] of PAGES)
+  // A video's own page, by the media key X's list names it by.
+  const videos = state.fixture("videoListProviderQuery", "videos")!.accountAnalytics;
+  const video = videos?.kind === "videos" ? videos.videos[0]!.mediaKey : "";
+  for (const [path, tab = "forYou"] of [
+    ...PAGES,
+    [`/i/account_analytics/video/${encodeURIComponent(video)}`] as const,
+  ]) {
+    const page = route(state, path, tab);
     for (const { op, variables } of [
       { op: "Viewer", variables: {} },
       { op: "GetUserClaims", variables: {} },
-      ...route(state, path, tab).requests,
+      ...page.requests,
     ])
       // A response round-trips through JSON on its way to the capture.
       read.push(
         renderEngineBatch(op, variables, JSON.parse(JSON.stringify(state.respond(op, variables)))),
       );
+    for (const rest of page.rest ?? []) {
+      const url = new URL(rest, "https://x.com");
+      const id = url.searchParams.get("user_id");
+      if (id === null) continue;
+      const batch = renderKnownFollowers(url.href, state.knownFollowers(id));
+      if (batch !== null) read.push(batch);
+    }
+  }
 
   // A recording's captions come from X's recording chat, JSON lines no GraphQL call answers.
   const fixtures = Object.values(state.fixtures())
@@ -97,7 +129,17 @@ it("answers every request X's pages make with the batch the made-up fixtures hol
     ];
     expect(got!.users.map((u) => u.userId)).toEqual(expect.arrayContaining(needed));
     const users = new Map(want.users.map((u) => [u.userId, u]));
-    for (const u of got!.users) expect(u).toEqual(users.get(u.userId));
+    for (const u of got!.users) {
+      const expected = users.get(u.userId);
+      expect(u).toEqual(
+        want.op === "UserByScreenName"
+          ? {
+              ...expected,
+              profileDetails: expected?.profileDetails ?? { category: null, birthday: null },
+            }
+          : expected,
+      );
+    }
     // The analytics range a fixture shows is set by dev replay only; X's answers never carry it.
     expect({ ...got!, users: [] }).toEqual({ ...want, users: [], analyticsShown: undefined });
   }
@@ -133,6 +175,21 @@ it("answers every request X's pages make with the batch the made-up fixtures hol
   expect(roundTrip("UserSuperFollowTweets", subs).prompt).toEqual(
     state.batchFor("UserSuperFollowTweets", subs)!.prompt,
   );
+
+  // The fixture's thread: Show more replies brings X's next replies and Show probable spam, which
+  // brings the last; its author's hidden replies are their own page.
+  const thread = state.fixtures().post!.batches[0]!;
+  const pressed = (cursor: string) =>
+    roundTrip("TweetDetail", { focalTweetId: thread.key, rankingMode: "Relevance", cursor });
+  const more = pressed(thread.replyMore![0]!.cursor);
+  expect([more.key, more.posts.length, more.replyMore]).toEqual([
+    thread.key,
+    2,
+    [{ cursor: "show-probable-spam", label: "Show probable spam" }],
+  ]);
+  expect(pressed("show-probable-spam").replyMore).toBeUndefined();
+  const hidden = roundTrip("ModeratedTimeline", { rootTweetId: thread.key, count: 20 });
+  expect([hidden.key, hidden.posts.length]).toEqual([thread.key, 2]);
 
   // X's REST count of followers you know, for someone with them and someone with none.
   const known = (handle: string) => {

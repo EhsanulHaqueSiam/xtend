@@ -7,7 +7,7 @@ import {
 } from "@effect/atom-react";
 import type { XSettingChange, XSettingValue } from "@xtend/contracts";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { ArrowUpRight, ChevronRight, Search } from "lucide-react";
+import { ArrowUpRight, Check, ChevronRight, Search } from "lucide-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useContext, useEffect, useRef, useState } from "react";
@@ -24,6 +24,7 @@ import {
   xSettingsAtom,
   xSettingsNow,
   xSettingsPress,
+  xSettingsType,
   type XSettingsItem,
   type XSettingsRead,
 } from "../../state/xSettings";
@@ -107,7 +108,7 @@ function fileRead(
   }) => Promise<ReadonlyArray<XSettingChange>>,
   refresh: () => void,
 ) {
-  if (read.loading || read.typing) return;
+  if (read.loading || read.password) return;
   const values = loggedValues(read);
   if (values.length === 0) return;
   const account = accountId();
@@ -129,8 +130,9 @@ function fileRead(
 
 /**
  * One of X's settings pages, drawn by Xtend from what X's page draws in the engine (X's words, X's
- * order), in X's column. Each control presses X's own for the user's click, one at a time; a page
- * that asks for typing, and the pages X keeps (`isXOnly`), show as X's own page over the main area.
+ * order), in X's column. Each control presses X's own for the user's click, one at a time, and
+ * typing goes into X's own field; a page that asks for the password, and the pages X keeps
+ * (`isXOnly`), show as X's own page over the main area.
  */
 export function XSettingsScreen({
   section: id,
@@ -154,17 +156,23 @@ export function XSettingsScreen({
   const known = section.pages.find((p) => p.path === path)?.title;
   const title = (read?.path === path && read.title !== "" ? read.title : known) ?? section.label;
   const back = asked === null ? undefined : () => router.history.back();
-  // A row of X's own page opened from this one: over the main area until its Back.
-  const [opened, setOpened] = useState<{ readonly path: string; readonly title: string } | null>(
-    null,
-  );
+  // A row of X's own page opened from this one: over the main area until its Back, or until the
+  // user opens another page here.
+  const [openedFrom, setOpenedFrom] = useState<{
+    readonly from: string;
+    readonly path: string;
+    readonly title: string;
+  } | null>(null);
+  const opened = openedFrom?.from === path ? openedFrom : null;
+  const setOpened = (page: { readonly path: string; readonly title: string } | null) =>
+    setOpenedFrom(page === null ? null : { ...page, from: path });
   const xOnly = isXOnly(path);
-  const typing = read?.path === path && read.typing;
-  const over = xOnly ? { path, title } : typing ? { path, title } : opened;
+  const password = read?.path === path && read.password;
+  const over = xOnly || password ? { path, title } : opened;
   useXPage(
     isElectron ? (over?.path ?? null) : null,
     over?.title ?? title,
-    xOnly || typing ? () => router.history.back() : () => setOpened(null),
+    xOnly || password ? () => router.history.back() : () => setOpened(null),
   );
 
   const setOver = useAtomSet(xOverAtom);
@@ -211,6 +219,11 @@ export function XSettingsScreen({
     };
     void (async () => {
       const answer = await xSettingsPress(path, index, item, over, value);
+      // X went on to another page: Xtend follows to it, or shows it as X's own over the main area.
+      if (typeof answer === "object" && answer !== null) {
+        if (isXOnly(answer.moved)) setOpened({ path: answer.moved, title });
+        else void navigate({ href: xSettingsHref(id, answer.moved) });
+      }
       if (target !== null) {
         // After X's confirm, only X's page says whether the user confirmed or cancelled there.
         const now = answer === "over" ? await xSettingsNow(path, index, item) : null;
@@ -259,12 +272,12 @@ export function XSettingsScreen({
         <p className={cn(MUTED, "px-4 py-5")}>
           X's settings are read from your X session, which lives in Xtend's desktop app.
         </p>
-      ) : xOnly || typing ? (
+      ) : xOnly || password ? (
         <div className="flex flex-col items-start gap-3 px-4 py-5">
           <p className={MUTED}>
             {xOnly
               ? "This stays X's own page: Xtend shows it over the main area and reads nothing on it."
-              : "X asks for your typing on this page, so it shows as X's own page."}
+              : "X asks for your password on this page, so it shows as X's own page."}
           </p>
         </div>
       ) : items.length === 0 ? (
@@ -282,6 +295,7 @@ export function XSettingsScreen({
                 item={item}
                 busy={pressing !== null}
                 onPress={(value) => press(i, item, value)}
+                onType={(value) => void xSettingsType(path, i, item, value)}
                 onOpen={open}
                 onX={() => setOpened({ path, title })}
               />
@@ -337,12 +351,15 @@ function Item({
   item,
   busy,
   onPress,
+  onType,
   onOpen,
   onX,
 }: {
   readonly item: XSettingsItem;
   readonly busy: boolean;
   readonly onPress: (value?: string) => void;
+  /** Puts what the user typed in X's own field; X's own button saves it. */
+  readonly onType: (value: string) => void;
   /** Opens one of X's links: a settings page here, X's own page over the main area, or off X. */
   readonly onOpen: (href: string, label: string) => void;
   /** Shows this page as X's own over the main area, for a control Xtend does not draw. */
@@ -438,13 +455,33 @@ function Item({
         <div className="px-4 py-2">
           <button
             type="button"
-            disabled={busy}
-            className="cursor-pointer rounded-full border border-white/[0.2] px-4 py-1.5 text-[14px] font-bold hover:bg-white/[0.06]"
+            disabled={busy || item.disabled}
+            className="cursor-pointer rounded-full border border-white/[0.2] px-4 py-1.5 text-[14px] font-bold hover:bg-white/[0.06] disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent"
             onClick={() => onPress()}
           >
             {item.label}
           </button>
         </div>
+      );
+    case "field":
+      return <FieldRow item={item} onType={onType} />;
+    case "pick":
+      return (
+        <button
+          type="button"
+          aria-pressed={item.checked}
+          disabled={busy}
+          className={cn(ROW, "cursor-pointer hover:bg-white/[0.03]")}
+          onClick={() => onPress()}
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px]">{item.label}</span>
+            {item.hint === "" ? null : <span className={cn(MUTED, "block")}>{item.hint}</span>}
+          </span>
+          {item.checked ? (
+            <Check aria-hidden="true" className="size-5 shrink-0 text-[#1d9bf0]" />
+          ) : null}
+        </button>
       );
     case "other":
       return (
@@ -459,6 +496,46 @@ function Item({
         </button>
       );
   }
+}
+
+/**
+ * X's text field as X draws it, its label over what is typed. X's value shows until the user types;
+ * then theirs, each change put in X's own field so X's page checks it as it would there.
+ */
+function FieldRow({
+  item,
+  onType,
+}: {
+  readonly item: Extract<XSettingsItem, { readonly kind: "field" }>;
+  readonly onType: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const type = (value: string) => {
+    setDraft(value);
+    onType(value);
+  };
+  const input = "bg-transparent text-[17px] text-foreground outline-hidden disabled:opacity-50";
+  return (
+    <label className="mx-4 my-3 flex flex-col rounded-[4px] border border-white/[0.2] px-2 pt-1.5 pb-2 focus-within:border-[#1d9bf0]">
+      <span className="text-[13px] text-[#71767b]">{item.label}</span>
+      {item.multiline ? (
+        <textarea
+          rows={3}
+          className={cn(input, "resize-none")}
+          value={draft ?? item.value}
+          disabled={item.disabled}
+          onChange={(e) => type(e.target.value)}
+        />
+      ) : (
+        <input
+          className={input}
+          value={draft ?? item.value}
+          disabled={item.disabled}
+          onChange={(e) => type(e.target.value)}
+        />
+      )}
+    </label>
+  );
 }
 
 /**

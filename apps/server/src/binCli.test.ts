@@ -66,6 +66,20 @@ describe("xtend cli", () => {
     }),
   );
 
+  it.effect("call runs any method with its JSON payload; a paid one needs --yes", () =>
+    Effect.gen(function* () {
+      const api = stub(() => ({}));
+      yield* run(["call", "automate.runsList", '{"ruleId":3}'], api.layer);
+      const refused = yield* Effect.flip(run(["call", "scores.run", '{"handle":"a"}'], api.layer));
+      expect(refused).toMatchObject({ _tag: "ApiError", detail: expect.stringContaining("--yes") });
+      yield* run(["call", "scores.run", '{"handle":"a"}', "--yes"], api.layer);
+      expect(api.calls).toEqual([
+        ["automate.runsList", { ruleId: 3 }],
+        ["scores.run", { handle: "a" }],
+      ]);
+    }),
+  );
+
   it.live(
     "a desktop's child stops once the desktop's end of its stdin closes; launchd and shell runs never",
     () =>
