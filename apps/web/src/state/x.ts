@@ -846,6 +846,85 @@ export const xRadarDelete = async (
   return true;
 };
 
+/** Radar presses in the order asked: a range then a tab both reach X's page. */
+let radarPresses: Promise<unknown> = Promise.resolve();
+
+/**
+ * Presses X's own range (1D, 7D, 30D) or tab (Top, Latest) `label` on Radar query `id`'s page,
+ * where the engine shows it, for the user's pick. Reads only: X asks again for that range or tab.
+ */
+export const xRadarPress = (id: string, label: string) => {
+  // It goes into a script run in X's page: digits only.
+  if (!/^\d{1,25}$/.test(id)) return Promise.resolve(false);
+  const press = radarPresses.then(
+    async () =>
+      (await xRun(`(async () => {
+    for (let i = 0; i < 40 && location.pathname === "/i/radar/${id}"; i++) {
+      const button = [...document.querySelectorAll("main button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)});
+      if (button !== undefined) {
+        button.click();
+        return true;
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    return false;
+  })()`)) === true,
+  );
+  radarPresses = press.catch(() => false);
+  return press;
+};
+
+/**
+ * Renames Radar query `id` for the user's click through X's own title field on its page: X's
+ * "Edit title", the field set as typing sets it, then X's "Save title", which saves as the field
+ * loses focus. False when X showed no field (a one-query plan has none).
+ */
+export const xRadarRename = async (id: string, title: string) => {
+  if (!/^\d{1,25}$/.test(id)) return false;
+  const run = await nextRun();
+  return (
+    (await xRun(`(async () => {
+    const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+    const find = (label) => location.pathname === "/i/radar/${id}" ? document.querySelector('main button[aria-label="' + label + '"]') : null;
+    for (let i = 0; i < 40 && !find("Edit title") && !find("Save title") && ${stillMine(run)}; i++) await wait();
+    if (!${stillMine(run)}) return false;
+    find("Edit title")?.click();
+    for (let i = 0; i < 20 && !find("Save title"); i++) await wait();
+    const save = find("Save title");
+    const input = save?.parentElement?.querySelector("input");
+    if (!input || !${stillMine(run)}) return false;
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(title)});
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    save.click();
+    // An engine page without focus never moves it, so X's field is told it lost it.
+    for (let i = 0; i < 5 && input.isConnected; i++) await wait(100);
+    if (input.isConnected) input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    return true;
+  })()`)) === true
+  );
+};
+
+/**
+ * Turns X's Radar Alerts for query `id` to `on` for the user's click: presses X's own toggle on
+ * the query's page (its pressed state is X's), unless X shows it so already. False when X showed
+ * no toggle (an account X gives no alerts).
+ */
+export const xRadarAlerts = async (id: string, on: boolean) => {
+  if (!/^\d{1,25}$/.test(id)) return false;
+  const run = await nextRun();
+  return (
+    (await xRun(`(async () => {
+    const find = () => location.pathname === "/i/radar/${id}" ? document.querySelector('main button[aria-label="Radar Alerts"][aria-pressed]') : null;
+    for (let i = 0; i < 40 && !find() && ${stillMine(run)}; i++) await new Promise((r) => setTimeout(r, 150));
+    const toggle = find();
+    if (!toggle || !${stillMine(run)}) return false;
+    if (toggle.getAttribute("aria-pressed") !== "${on}") toggle.click();
+    return true;
+  })()`)) === true
+  );
+};
+
 /**
  * X's own buttons on a post, by test id, for the user's click on Xtend's copy of it: what each
  * turns into once pressed, and the confirm X asks for first.

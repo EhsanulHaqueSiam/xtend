@@ -21,6 +21,7 @@ import type {
   EnginePost,
   EngineProfileSave,
   EnginePrompt,
+  EngineRadarConfig,
   EngineRadarCount,
   EngineXArticle,
   EngineRadarQuery,
@@ -244,8 +245,20 @@ const tabKey = <P extends "tag" | "community" | "communitySearch" | "list">(
   prefix: P,
 ) => (key?.startsWith(`${prefix}:`) === true ? (key as `${P}:${string}`) : undefined);
 
-/** A Radar query's posts on X's Top tab, X's default, as the capture keys them. */
-export const radarSurface = (query: string) => `radar:Top:${query}` as const;
+/** A Radar query's posts on X's tab (Top, Latest) from `since`, as the capture keys them. */
+export const radarSurface = (query: string, tab: string, since: string) =>
+  `radar:${tab}:${since}:${query}` as const;
+
+/**
+ * The first day (UTC, `YYYY-MM-DD`) X's Radar page searches for a range of `days` ending today:
+ * as X computes it, the local day's end less `days - 1` days, read in UTC.
+ */
+export const radarSince = (days: number, now = new Date()) => {
+  const from = new Date(now);
+  from.setHours(23, 59, 59, 999);
+  from.setDate(from.getDate() - (days - 1));
+  return from.toISOString().slice(0, 10);
+};
 
 /**
  * Which surfaces a response feeds, its own first; none for the many X calls no screen lists.
@@ -641,7 +654,7 @@ export const emptyEngine: EngineState = {
   leaders: [],
   nbaDay: null,
   formatting: null,
-  radar: { list: null, queries: new Map(), limit: null, counts: new Map() },
+  radar: { list: null, queries: new Map(), limit: null, config: null, counts: new Map() },
   xArticles: { byId: new Map(), Draft: null, Published: null },
   cursors: {},
   claims: null,
@@ -1328,6 +1341,8 @@ interface Radar {
   readonly queries: ReadonlyMap<string, EngineRadarQuery>;
   /** How many queries X lets the account keep, once X said. */
   readonly limit: number | null;
+  /** X's ranges and Radar Alerts for the account, once X said. */
+  readonly config: EngineRadarConfig | null;
   /** Per query, X's daily post counts, oldest first. */
   readonly counts: ReadonlyMap<string, ReadonlyArray<EngineRadarCount>>;
 }
@@ -1342,13 +1357,15 @@ function mergeRadar(radar: Radar, batch: EngineBatch): Radar {
     radarQueries === undefined &&
     radarCounts === undefined &&
     batch.radarLimit === undefined &&
-    batch.radarDeleted === undefined
+    batch.radarDeleted === undefined &&
+    batch.radarUpdated === undefined
   )
     return radar;
-  const queries =
-    radarQueries === undefined
-      ? radar.queries
-      : new Map([...radar.queries, ...radarQueries.map((q) => [q.id, q] as const)]);
+  const queries = new Map(radar.queries);
+  for (const q of radarQueries ?? []) queries.set(q.id, q);
+  const updated = batch.radarUpdated;
+  const known = updated === undefined ? undefined : queries.get(updated.id);
+  if (updated !== undefined && known !== undefined) queries.set(known.id, { ...known, ...updated });
   let counts = radar.counts;
   if (radarCounts !== undefined && key !== null) {
     const known = radar.counts.get(key) ?? [];
@@ -1368,6 +1385,7 @@ function mergeRadar(radar: Radar, batch: EngineBatch): Radar {
         : (radar.list?.filter((id) => id !== batch.radarDeleted) ?? null),
     queries,
     limit: batch.radarLimit ?? radar.limit,
+    config: batch.radarConfig ?? radar.config,
     counts,
   };
 }
