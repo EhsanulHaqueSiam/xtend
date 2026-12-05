@@ -1472,6 +1472,9 @@ function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
             lastPlay: g.lastPlay ?? known.lastPlay,
             lineScore: g.lineScore ?? known.lineScore,
             boxScore: g.boxScore ?? known.boxScore,
+            ...(g.mlbBoxScore === undefined ? {} : { mlbBoxScore: g.mlbBoxScore }),
+            ...(g.mlbSituation === undefined ? {} : { mlbSituation: g.mlbSituation }),
+            ...(g.mlbDecisions === undefined ? {} : { mlbDecisions: g.mlbDecisions }),
             venue: g.venue ?? known.venue,
             broadcasts: g.broadcasts ?? known.broadcasts,
             watchUrl: g.watchUrl ?? known.watchUrl,
@@ -1488,7 +1491,7 @@ function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
         ? new Map(state.schedules).set(batch.key, ids)
         : state.schedules,
     gameDays:
-      batch.op === "NBASchedule" || batch.op === "NHLSchedule"
+      batch.op === "NBASchedule" || batch.op === "NHLSchedule" || batch.op === "MLBSchedule"
         ? new Map([...state.gameDays, ...ids.map((id) => [id, ids] as const)])
         : state.gameDays,
     nbaDay: batch.op === "NBASchedule" ? ids : state.nbaDay,

@@ -58,6 +58,10 @@ NHL game links open in Xtend on desktop. **Stats** shows goals by period, shots 
 team stats, skater and goalie box scores, game leaders, and broadcast information when X has it.
 **Odds** appears while X offers a market. **Open on X** opens the original game page in the panel.
 
+MLB game links show the live inning, count and runners. **Stats** has inning scores, team totals,
+batting and pitching for both teams, and pitching decisions after the game. Detailed pregame
+matchups, Highlights, Plays and Chat are on X's page.
+
 A news row in Explore opens its story: X's headline, when X last updated it, Grok's summary with
 X's caveat, and the story's posts in X's tabs (Top, Latest). Saving, reporting and sharing a story
 stay on x.com.

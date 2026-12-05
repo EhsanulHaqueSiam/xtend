@@ -4177,3 +4177,93 @@ it("reads NHL goals, shots, and goalies without treating the live poll as an NBA
   );
   expect(mismatched.games).toBeUndefined();
 });
+
+it("reads MLB runs, innings, batting, pitching and decisions from X's baseball fields", () => {
+  const batch = renderEngineBatch(
+    "MLBGameHydrate",
+    { rest_id: "61" },
+    {
+      data: {
+        mlb_game: {
+          rest_id: "61",
+          summary: {
+            status: "COMPLETED",
+            away: { name: "Herons", runs: 5, hits: 8 },
+            home: { name: "Canyons", runs: 4, errors: 0 },
+          },
+          live: { final_inning: 10 },
+          line_score: {
+            innings: [{ inning: 10, away_runs: 1, home_runs: 0 }],
+            away: { errors: 1 },
+          },
+          boxscore: {
+            away: {
+              batting: [
+                { player: { rest_id: "71" }, name: "Jo Arden", stats: { hits: 3, at_bats: 4 } },
+              ],
+              pitching: [
+                {
+                  player: { rest_id: "72" },
+                  name: "Mara Bell",
+                  decision: "W",
+                  stats: { innings_pitched: 6.2 },
+                },
+              ],
+              left_on_base: 2,
+            },
+            home: { batting: [], pitching: [], hits: 7 },
+          },
+          decisions: { win: { name: "Mara Bell", wins: 3, losses: 1, era: 2.72 } },
+        },
+      },
+    },
+  );
+  expect(batch).toMatchObject({
+    key: "61",
+    games: [
+      {
+        gameId: "61",
+        league: "mlb",
+        status: "COMPLETED",
+        period: 10,
+        away: { points: 5, hits: 8, errors: 1 },
+        home: { points: 4, hits: 7, errors: 0 },
+        lineScore: [{ period: 10, away: 1, home: 0 }],
+        mlbBoxScore: {
+          away: {
+            batting: [{ name: "Jo Arden", stats: { hits: 3, at_bats: 4 } }],
+            pitching: [{ name: "Mara Bell", decision: "W", stats: { innings_pitched: 6.2 } }],
+            leftOnBase: 2,
+          },
+        },
+        mlbDecisions: [{ kind: "win", name: "Mara Bell", wins: 3, losses: 1, era: 2.72 }],
+      },
+    ],
+  });
+});
+
+it("reads a sparse MLB live poll and keeps the last half when X advances the inning early", () => {
+  const live = {
+    away_runs: 4,
+    away_hits: 9,
+    inning: 8,
+    half: "TOP",
+    outs: 3,
+    last_play: { half: "BOTTOM", inning: 7 },
+  };
+  const read = (game: unknown) =>
+    renderEngineBatch(
+      "MLBLiveGame",
+      { rest_id: "61" },
+      {
+        data: { mlb_game: game },
+      },
+    );
+  expect(read({ live }).games?.[0]).toMatchObject({
+    league: "mlb",
+    away: { points: 4, hits: 9 },
+    lineScore: null,
+    mlbSituation: { inning: 7, half: "BOTTOM", halfOver: true },
+  });
+  expect(read({ rest_id: "62", live }).games).toBeUndefined();
+});

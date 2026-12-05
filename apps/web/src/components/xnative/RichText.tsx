@@ -55,13 +55,13 @@ export function xtendRoute(href: string): string | null {
   }
   if (
     first === "i" &&
-    second === "nhl" &&
+    (second === "nhl" || second === "mlb") &&
     third === "game" &&
     fourth !== undefined &&
     /^\d{1,25}$/.test(fourth) &&
     fifth === undefined
   )
-    return `/nhl/game/${fourth}`;
+    return `/${second}/game/${fourth}`;
   if (first === "i" && second === "nba" && fourth === undefined) {
     const tab = third === "standings" || third === "players" ? third : "games";
     return third === undefined || ["home", "games", "standings", "players"].includes(third)

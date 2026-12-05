@@ -753,6 +753,86 @@ function encodeGame(g: EngineGame): Json {
   };
 }
 
+function encodeMlbGame(g: EngineGame, liveOnly: boolean): Json {
+  const side = (team: EngineGameTeam) => ({
+    name: team.name,
+    abbreviation: team.abbreviation,
+    runs: team.points,
+    hits: team.hits,
+    errors: team.errors,
+    team: { rest_id: team.teamId },
+  });
+  const player = (p: NonNullable<EngineGame["mlbBoxScore"]>["away"]["batting"][number]) => ({
+    player: { rest_id: p.playerId },
+    name: p.name,
+    position: p.position,
+    stats: p.stats,
+  });
+  const boxSide = (b: NonNullable<EngineGame["mlbBoxScore"]>["away"]) => ({
+    batting: b.batting.map(player),
+    pitching: b.pitching.map((p) => ({ ...player(p), decision: p.decision })),
+    team_batting: b.teamBatting,
+    left_on_base: b.leftOnBase,
+  });
+  const s = g.mlbSituation;
+  return {
+    ...(liveOnly
+      ? {}
+      : {
+          rest_id: g.gameId,
+          summary: {
+            status: g.status,
+            scheduled_ms: g.startsAt === null ? null : String(Date.parse(g.startsAt)),
+            away: side(g.away),
+            home: side(g.home),
+            venue: g.venue,
+          },
+        }),
+    live: {
+      status: g.status,
+      ...(g.status === "COMPLETED" ? { final_inning: g.period } : {}),
+      away_runs: g.away.points,
+      home_runs: g.home.points,
+      ...(s === undefined
+        ? {}
+        : {
+            inning: s.inning,
+            half: s.half,
+            half_over: s.halfOver,
+            balls: s.balls,
+            strikes: s.strikes,
+            outs: s.outs,
+            ...Object.fromEntries(
+              s.bases.map((base) => [`on_${base}`, { player: { rest_id: "83" } }]),
+            ),
+            batter: s.batter === null ? null : { name: s.batter },
+            pitcher: s.pitcher === null ? null : { name: s.pitcher, pitch_count: s.pitchCount },
+          }),
+    },
+    line_score:
+      g.lineScore === null
+        ? undefined
+        : {
+            innings: g.lineScore.map((p) => ({
+              inning: p.period,
+              away_runs: p.away,
+              home_runs: p.home,
+            })),
+          },
+    boxscore:
+      g.mlbBoxScore === undefined
+        ? undefined
+        : {
+            away: boxSide(g.mlbBoxScore.away),
+            home: boxSide(g.mlbBoxScore.home),
+          },
+    decisions:
+      g.mlbDecisions === undefined
+        ? undefined
+        : Object.fromEntries(g.mlbDecisions.map(({ kind, ...result }) => [kind, result])),
+  };
+}
+
 const encodeSeason = (season: EngineNbaSeasonStats | null) =>
   season === null ? null : { team_stats: season.team, opponent_stats: season.opponent };
 
@@ -1866,6 +1946,25 @@ export function encodeBody(
     case "NHLGameOdds":
       return {
         data: { nhl_game: { betting_odds_v2: encodeOdds(batch.games?.[0]?.odds ?? null) } },
+      };
+    case "MLBGameHydrate":
+    case "MLBLiveGame": {
+      const game = batch.games?.[0];
+      return {
+        data: {
+          mlb_game: game === undefined ? {} : encodeMlbGame(game, batch.op === "MLBLiveGame"),
+        },
+      };
+    }
+    case "MLBSchedule":
+      return {
+        data: {
+          mlb_schedule: { games: (batch.games ?? []).map((game) => encodeMlbGame(game, false)) },
+        },
+      };
+    case "MLBGameOdds":
+      return {
+        data: { mlb_game: { betting_odds_v2: encodeOdds(batch.games?.[0]?.odds ?? null) } },
       };
     case "NBAGameOdds":
       return {
