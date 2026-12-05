@@ -207,6 +207,10 @@ async function home(feed) {
 }
 
 /** Empties surfaces in the store, so a check sees only what X sends from now on. */
+/** The Following list Home draws: X keeps Popular and Recent apart, and Home shows the one X sorts by. */
+const FOLLOWING_KEY = `($.followingSort === "Popular" ? "following:popular" : "following")`;
+/** Only posts: X's unavailable-post rows sit in lists too, drawn without a post link. */
+const FOLLOWING = `($.lists[${FOLLOWING_KEY}] ?? []).filter((id) => $.posts.has(id))`;
 const reset = (...surfaces) =>
   app(`${JSON.stringify(surfaces)}.forEach((s) => window.__xtendEngineReset(s)), true`);
 /**
@@ -335,7 +339,7 @@ const benchmarks = [
       await until(() => app(`typeof window.__xtendEngine === "function"`), 20_000);
       await sameAppPage({ reloadEngine: false });
       return until(async () => {
-        const [ids, list] = [await nativeIds(), await store(`$.lists.following`)];
+        const [ids, list] = [await nativeIds(), await store(`${FOLLOWING}`)];
         return ids.length >= 1 && list?.length >= 3 && list[0] === ids[0] && list.length;
       }, 30_000);
     },
@@ -345,13 +349,13 @@ const benchmarks = [
     async () => {
       // As at the app's start: the engine loads X's Home in full, so X sends its Home tabs too.
       await engine(`location.href = "https://x.com/home", true`).catch(() => {});
-      await reset("following", "forYou");
+      await reset("following", "following:popular", "forYou");
       await until(async () => (await engine(`document.readyState`)) === "complete", 15_000);
       // Arriving from another screen, as a user does, so the Home screen picks X's tab itself.
       await go("#/settings");
       await go("#/home?feed=following");
       return until(async () => {
-        const [ids, list] = [await nativeIds(), await store(`$.lists.following`)];
+        const [ids, list] = [await nativeIds(), await store(`${FOLLOWING}`)];
         // A tall post can fill the screen, so the screen may draw fewer posts than the store holds.
         return (
           ids.length >= 1 &&
@@ -941,9 +945,10 @@ const benchmarks = [
             : state === "NotStarted"
               ? "Set reminder"
               : "Play recording";
+        // X draws emoji as images, so its page text has a title's words but not its emoji.
         const page = () =>
           engine(
-            `(() => ({ peek: location.pathname === ${JSON.stringify(`/i/spaces/${id}/peek`)}, error: document.body.innerText.includes(${JSON.stringify(error)}), title: ${JSON.stringify(ours?.title ?? "")} !== "" && document.body.innerText.includes(${JSON.stringify(ours?.title ?? "")}), buttons: ["Start listening", "Set reminder", "Play recording"].filter((l) => document.querySelector(\`[aria-label="\${l}"]\`)), sheets: document.querySelectorAll('[role="dialog"], [role="alertdialog"], [data-testid="sheetDialog"]').length }))()`,
+            `(() => ({ peek: location.pathname === ${JSON.stringify(`/i/spaces/${id}/peek`)}, error: document.body.innerText.includes(${JSON.stringify(error)}), title: ((t) => t !== "" && document.body.innerText.replace(/\\s+/g, " ").includes(t))(${JSON.stringify(ours?.title ?? "")}.replace(/\\p{Extended_Pictographic}|\\uFE0F/gu, "").replace(/\\s+/g, " ").trim()), buttons: ["Start listening", "Set reminder", "Play recording"].filter((l) => document.querySelector(\`[aria-label="\${l}"]\`)), sheets: document.querySelectorAll('[role="dialog"], [role="alertdialog"], [data-testid="sheetDialog"]').length }))()`,
           );
         const xs = await until(async () => {
           const p = await page();
@@ -1281,7 +1286,7 @@ const benchmarks = [
           const x = await store(`$.inspiration`);
           if (!x || (period !== undefined && x.period !== period)) return false;
           const list = await store(
-            `at($.lists, "inspiration:" + $.inspiration.engagement + ":" + $.inspiration.period + ":" + $.inspiration.language)`,
+            `at($.lists, "inspiration:" + $.inspiration.engagement + ":" + $.inspiration.period + ":" + $.inspiration.language).filter((id) => $.posts.has(id))`,
           );
           const ours = await app(
             `[...document.querySelectorAll('main article a[href*="/status/"]')].map((a) => a.getAttribute("href").split("/status/")[1]).slice(0, 3)`,
@@ -1797,7 +1802,7 @@ const benchmarks = [
       await go("#/home?feed=following");
       const handle = await until(() =>
         store(
-          `(() => { const p = $.lists.following.map((id) => $.posts.get(id)).find((p) => p && $.users.get(p.author.userId)?.youFollow === true); return p?.author.handle; })()`,
+          `(() => { const p = ${FOLLOWING}.map((id) => $.posts.get(id)).find((p) => p && $.users.get(p.author.userId)?.youFollow === true); return p?.author.handle; })()`,
         ),
       );
       if (!handle) return false;
@@ -2508,20 +2513,20 @@ const benchmarks = [
       const loadedSince = async (origin) => (await engine(`performance.timeOrigin`)) !== origin;
       await home("following");
       let origin = await engine(`performance.timeOrigin`);
-      if ((await refresh("following")) !== 0) return false;
+      if ((await refresh(await store(`${FOLLOWING_KEY}`))) !== 0) return false;
       // X's first dated article (an ad has no timestamp link), against the store's first non-ad.
       const xFirst = `(() => { for (const a of document.querySelectorAll("article")) { const href = a.querySelector('a[href*="/status/"] time')?.parentElement.getAttribute("href"); if (href) return href.split("/status/")[1].split("/")[0]; } })()`;
       const homeOk = await until(async () => {
         if (!(await loadedSince(origin))) return false;
-        const [ids, list] = [await nativeIds(), await store(`$.lists.following`)];
-        const first = await store(`$.lists.following.find((id) => !$.posts.get(id).isPromoted)`);
+        const [ids, list] = [await nativeIds(), await store(`${FOLLOWING}`)];
+        const first = await store(`${FOLLOWING}.find((id) => !$.posts.get(id).isPromoted)`);
         return (
           list?.length >= 3 && ids[0] === list[0] && first === (await engine(xFirst)) && list.length
         );
       }, 30_000);
       if (!homeOk) return false;
       const post = await store(
-        `(() => { const p = $.posts.get($.lists.following.find((id) => !$.posts.get(id).isPromoted && $.posts.get(id).metrics.replies > 0)); return p && { id: p.postId, handle: p.author.handle }; })()`,
+        `(() => { const p = $.posts.get(${FOLLOWING}.find((id) => !$.posts.get(id).isPromoted && $.posts.get(id).metrics.replies > 0)); return p && { id: p.postId, handle: p.author.handle }; })()`,
       );
       if (!post) return false;
       const surface = `post:${post.id}`;
