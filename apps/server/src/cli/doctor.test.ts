@@ -31,7 +31,7 @@ describe("xtend doctor", () => {
         serviceUrl: "http://127.0.0.1:1",
         version: "0.0.1",
         pathEnv: `/nonexistent:${bin}`,
-        launchd: { installed: true, loaded: false },
+        osService: { supervisor: "systemd" as const, installed: true, loaded: false },
         homeDir: root,
       };
 
@@ -42,7 +42,7 @@ describe("xtend doctor", () => {
         "trace file": false,
         "treg token": false,
         "assist cli": true,
-        launchd: false,
+        systemd: false,
       });
 
       yield* Effect.gen(function* () {
@@ -57,7 +57,7 @@ describe("xtend doctor", () => {
 
       const checks = yield* Doctor.runDoctor({
         ...input,
-        launchd: { installed: false, loaded: false },
+        osService: { supervisor: "systemd", installed: false, loaded: false },
       });
       expect(verdicts(checks)).toEqual({
         "base dir": true,
@@ -66,7 +66,7 @@ describe("xtend doctor", () => {
         "trace file": true,
         "treg token": true,
         "assist cli": true,
-        launchd: true,
+        systemd: true,
       });
       const report = Doctor.formatChecks(checks);
       expect(report).toContain("written 5 min ago");

@@ -7,6 +7,7 @@ import type {
   EngineArticleBlock,
   EngineBatch,
   EngineBoxPlayer,
+  EngineBroadcastRow,
   EngineCard,
   EngineCommunity,
   EngineEntities,
@@ -16,6 +17,7 @@ import type {
   EngineNotification,
   EnginePost,
   EngineSpace,
+  EngineSpaceRow,
   EngineSpacePerson,
   EngineTrend,
   EngineUser,
@@ -320,10 +322,15 @@ export function scrub(batches: ReadonlyArray<EngineBatch>): ReadonlyArray<Engine
   });
   const trend = (t: EngineTrend, n: number): EngineTrend => {
     const shownName = text(t.name);
+    const eventId = t.kind === "event" ? /\/i\/events\/(\d+)/.exec(t.url)?.[1] : undefined;
     return {
+      ...(eventId === undefined ? {} : { kind: "event" }),
       name: shownName,
       context: t.context === null ? null : text(t.context),
-      url: `https://x.com/search?q=${encodeURIComponent(shownName)}`,
+      url:
+        eventId === undefined
+          ? `https://x.com/search?q=${encodeURIComponent(shownName)}`
+          : `https://x.com/i/events/${id(eventId)}`,
       images: t.images.map((_, i) => placeholder(`trend-${n}-${i}`, 120, 120)),
       group: t.group,
     };
@@ -426,12 +433,71 @@ export const LIVE_SPACE = "900000700001";
 /** The user's own made-up recorded Space, and one they scheduled. */
 export const RECORDED_SPACE = "900000700003";
 const SCHEDULED_SPACE = "900000700004";
+
+/** `n` made-up Spaces the user hosted before `before`, a week apart, numbered from `from`. */
+export const earlierSpaces = (
+  before: Pick<EngineSpaceRow, "startedAt" | "endedAt">,
+  from: number,
+  n: number,
+): Array<EngineSpaceRow> =>
+  Array.from({ length: n }, (_, i) => {
+    const weeks = (from + i) * 7 * 86_400_000;
+    const at = (iso: string | null) =>
+      iso === null ? null : new Date(Date.parse(iso) - weeks).toISOString();
+    return {
+      spaceId: `90000071${String(from + i).padStart(4, "0")}`,
+      title: `Earlier Space ${from + i}`,
+      state: "Ended",
+      startedAt: at(before.startedAt),
+      endedAt: at(before.endedAt),
+      scheduledStart: null,
+      listening: 40 + from + i,
+      replays: null,
+      recorded: false,
+      speakers: 1,
+    };
+  });
+
+/** `n` made-up broadcasts the user ran before `before`, a week apart, numbered from `from`. */
+export const earlierBroadcasts = (
+  before: Pick<EngineBroadcastRow, "startedAt" | "endedAt">,
+  from: number,
+  n: number,
+): Array<EngineBroadcastRow> =>
+  Array.from({ length: n }, (_, i) => {
+    const weeks = (from + i) * 7 * 86_400_000;
+    const at = (iso: string | null) =>
+      iso === null ? null : new Date(Date.parse(iso) - weeks).toISOString();
+    return {
+      broadcastId: `90000081${String(from + i).padStart(4, "0")}`,
+      title: `Earlier broadcast ${from + i}`,
+      state: "Ended",
+      startedAt: at(before.startedAt),
+      endedAt: at(before.endedAt),
+      scheduledStart: null,
+      imageUrl: null,
+      views: 60 + from + i,
+      viewers: 20 + from + i,
+      minutesWatched: 120 + from + i,
+    };
+  });
+
 /** A made-up Space X answers with no Space, as for one ended and removed. */
 export const GONE_SPACE = "900000700007";
+/** Someone's made-up scheduled Space, whose page offers Set reminder. */
+export const UPCOMING_SPACE = "900000700008";
 /** The user's own made-up ended broadcast, with X's numbers for it. */
 export const ENDED_BROADCAST = "900000800001";
 /** The made-up news story the first Today's News row opens. */
 const STORY_ID = "900000600001";
+export const EXPLORE_EVENT = {
+  kind: "event",
+  name: "The night sky this week",
+  context: "Science",
+  url: "https://x.com/i/events/900000600002",
+  images: [],
+  group: null,
+} satisfies EngineTrend;
 /** One team's made-up standing, the rest of X's columns filled in from its record. */
 const standing = (
   n: string,
@@ -577,6 +643,7 @@ const UNPAGED = new Set([
   "spacesDetailsProviderQuery",
   "liveOverviewProviderQuery",
   "liveDetailsQuery",
+  "liveDetailsTimeSeriesQuery",
 ]);
 /** A batch with the parts every response shares empty. */
 const batch = (
@@ -803,7 +870,16 @@ export function synth(): Readonly<Record<string, Fixture>> {
     meta: meta("post", "A post page: the focal post with a photo and four replies", [
       `/post/${focal.postId}?h=${focal.author.handle}`,
     ]),
-    batches: [batch("TweetDetail", focal.postId, [focal, ...replies], { users: PEOPLE })],
+    // X's thread with more behind its button; one page, so no cursor to scroll for more.
+    batches: [
+      batch("TweetDetail", focal.postId, [focal, ...replies], {
+        users: PEOPLE.map((user) =>
+          user.userId === focal.author.userId ? { ...user, offersSubscriptions: true } : user,
+        ),
+        bottom: null,
+        replyMore: [{ cursor: "show-more-replies", label: "Show more replies" }],
+      }),
+    ],
   };
 
   // An X Article: its post carries the card, X's reader page the body. Built apart from `say` so
@@ -887,7 +963,15 @@ export function synth(): Readonly<Record<string, Fixture>> {
     ],
   };
 
-  const profileUser = PEOPLE[0]!;
+  const profileUser: EngineUser = {
+    ...PEOPLE[0]!,
+    offersSubscriptions: true,
+    canMessage: true,
+    profileDetails: {
+      category: "Writer",
+      birthday: { month: 6, day: 12, year: 1994, visibility: "Public", yearVisibility: "Self" },
+    },
+  };
   const pinned = say(
     0,
     "Start here: everything I learned growing an account from zero to 48k.",
@@ -898,14 +982,50 @@ export function synth(): Readonly<Record<string, Fixture>> {
   );
   const own = [pinned, ...following.filter((p) => p.author.userId === profileUser.userId)];
   const profile: Fixture = {
-    meta: meta("profile", `@${profileUser.handle}'s profile: header, pinned post, posts`, [
-      `/u/${profileUser.handle}`,
-    ]),
+    meta: meta(
+      "profile",
+      `@${profileUser.handle}'s profile: header, pinned post, posts, and X's About this account`,
+      [`/u/${profileUser.handle}`, `/u/${profileUser.handle}/about`],
+    ),
     batches: [
       batch("UserByScreenName", profileUser.handle, [], {
         users: [{ ...profileUser, pinnedPostId: pinned.postId }],
       }),
       batch("UserTweets", profileUser.userId, own, { users: PEOPLE }),
+      batch("FriendsFollowingList", profileUser.userId, [], {
+        top: null,
+        bottom: null,
+        knownFollowers: 5,
+        knownFollowerPreview: PEOPLE.slice(3, 6).map(({ userId, handle, name, avatarUrl }) => ({
+          userId,
+          handle,
+          name,
+          avatarUrl,
+        })),
+      }),
+      batch("AboutAccountQuery", profileUser.handle, [], {
+        top: null,
+        bottom: null,
+        about: {
+          userId: profileUser.userId,
+          handle: profileUser.handle,
+          name: profileUser.name,
+          avatarUrl: profileUser.avatarUrl,
+          avatarShape: profileUser.avatarShape,
+          verified: profileUser.verified,
+          verifiedType: profileUser.verifiedType,
+          joinedAt: profileUser.joinedAt,
+          joinedIn: "Portugal",
+          joinedInAccurate: true,
+          basedIn: "Portugal",
+          basedInAccurate: false,
+          verifiedSince: "2023-04-01T00:00:00.000Z",
+          idVerified: true,
+          affiliate: { handle: PEOPLE[2]!.handle, badgeUrl: PEOPLE[2]!.avatarUrl },
+          usernameChanges: { count: 2, lastAt: "2024-08-01T00:00:00.000Z" },
+          connectedVia: "Portugal App Store",
+        },
+      }),
     ],
   };
 
@@ -988,21 +1108,6 @@ export function synth(): Readonly<Record<string, Fixture>> {
     ],
   };
 
-  const query = "design system";
-  const search: Fixture = {
-    meta: meta("search", `Search "${query}": Top posts and People`, [
-      `/search?q=${encodeURIComponent(query)}&f=top`,
-      `/search?q=${encodeURIComponent(query)}&f=people`,
-    ]),
-    batches: [
-      batch("SearchTimeline", `Top:${query}`, [focal, ...forYou.slice(0, 3)], { users: PEOPLE }),
-      batch("SearchTimeline", `People:${query}`, [], {
-        users: PEOPLE,
-        people: PEOPLE.slice(0, 5).map((u) => u.userId),
-      }),
-    ],
-  };
-
   const saved = [forYou[3]!, following[4]!, focal].map((p) => ({ ...p, bookmarked: true }));
   // A Premium account's folders (X's claim for them first): one with two posts, one empty.
   const folders = [
@@ -1063,6 +1168,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
       images: [],
       group: null,
     },
+    EXPLORE_EVENT,
   ];
   // Then Who to follow, and Posts For You: the start of the feed X pages in as it scrolls.
   const recommended = [forYou[1]!, following[0]!, following[1]!, forYou[3]!];
@@ -1074,7 +1180,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
     meta: meta(
       "explore",
       "Explore: For you with Today's News, trends, Who to follow and Posts For You",
-      ["/explore"],
+      ["/explore", "/explore?tab=explore-trending"],
     ),
     batches: [
       batch("ExplorePage", "explore-for-you", recommended, {
@@ -1084,6 +1190,18 @@ export function synth(): Readonly<Record<string, Fixture>> {
         people: whoToFollow.userIds,
         order: [...exploreModules.map((m) => m.id), ...recommended.map((p) => p.postId)],
         modules: exploreModules,
+      }),
+      batch("GenericTimelineById", "explore-trending", [], {
+        trends: Array.from({ length: 30 }, (_, index) => {
+          const name = `#${index + 1}: ${recommended[index % recommended.length]!.text.split(" ").slice(0, 4).join(" ")}`;
+          return {
+            name,
+            context: "Trending",
+            url: `https://x.com/search?q=${encodeURIComponent(name)}`,
+            images: [],
+            group: null,
+          };
+        }),
       }),
     ],
   };
@@ -1137,6 +1255,35 @@ export function synth(): Readonly<Record<string, Fixture>> {
       batch("ListByRestId", `list:${owned.listId}`, [], { lists: [{ ...owned, group: null }] }),
       batch("ListLatestTweetsTimeline", `list:${owned.listId}`, forYou.slice(0, 3), {
         users: PEOPLE,
+      }),
+    ],
+  };
+
+  const query = "design system";
+  const search: Fixture = {
+    meta: meta("search", `Search "${query}": Top posts, People, Media and Lists`, [
+      `/search?q=${encodeURIComponent(query)}&f=top`,
+      `/search?q=${encodeURIComponent(query)}&f=people`,
+      `/search?q=${encodeURIComponent(query)}&f=media`,
+      `/search?q=${encodeURIComponent(query)}&f=lists`,
+    ]),
+    batches: [
+      batch("SearchTimeline", `Top:${query}`, [focal, ...forYou.slice(0, 3)], { users: PEOPLE }),
+      batch("SearchTimeline", `People:${query}`, [], {
+        users: PEOPLE,
+        people: PEOPLE.slice(0, 5).map((u) => u.userId),
+      }),
+      batch(
+        "SearchTimeline",
+        `Media:${query}`,
+        [...new Map([focal, ...following, ...forYou].map((p) => [p.postId, p])).values()].filter(
+          (p) => p.hasMedia,
+        ),
+        { users: PEOPLE },
+      ),
+      // Search results name no section a List sits in.
+      batch("SearchTimeline", `Lists:${query}`, [], {
+        lists: [discover, owned].map((l) => ({ ...l, group: null })),
       }),
     ],
   };
@@ -1378,9 +1525,32 @@ export function synth(): Readonly<Record<string, Fixture>> {
         Follows: 3,
         Unfollows: 1,
       },
+      hours: null,
       followers: 1_840,
       verifiedFollowers: 212,
+      activeFollowers: { count: 1_102, approximate: false },
     });
+  // X's 48H asks by the hour, from the midnight two days back.
+  const hours = Array.from({ length: 48 }, (_, i) => {
+    const busy = Math.max(0, Math.round(9 * Math.sin((Math.PI * ((i % 24) - 6)) / 16)));
+    return { Impressions: 12 + busy * 14, Likes: busy, ProfileVisits: busy % 3 };
+  });
+  const sumDay = (d: number) => ({
+    Impressions: hours.slice(d * 24, d * 24 + 24).reduce((n, h) => n + h.Impressions, 0),
+    Likes: hours.slice(d * 24, d * 24 + 24).reduce((n, h) => n + h.Likes, 0),
+    ProfileVisits: hours.slice(d * 24, d * 24 + 24).reduce((n, h) => n + h.ProfileVisits, 0),
+  });
+  const hourly = ranged("accountOverviewHourlyQuery", "overview:2", {
+    kind: "overview",
+    days: 2,
+    from: new Date(today - DAY).toISOString(),
+    daily: [sumDay(0), sumDay(1)],
+    hours,
+    previous: { Impressions: 610, Likes: 70, ProfileVisits: 9, Follows: 0, Unfollows: 0 },
+    followers: 1_840,
+    verifiedFollowers: 212,
+    activeFollowers: { count: 1_102, approximate: false },
+  });
   // The user's broadcasts on X's Live analytics: two ended, one scheduled.
   const broadcast = (
     n: number,
@@ -1420,6 +1590,21 @@ export function synth(): Readonly<Record<string, Fixture>> {
     batches: [
       overview(7),
       overview(28),
+      hourly,
+      // X's Active followers for the windows its tile offers besides the last 24 hours.
+      ...(
+        [
+          ["OneHour", 96],
+          ["ThreeHours", 241],
+          ["SixHours", 388],
+        ] as const
+      ).map(([window, count]) =>
+        batch("activeFollowersTileQuery", window, [], {
+          top: null,
+          bottom: null,
+          activeFollowers: { window, count, approximate: false },
+        }),
+      ),
       ranged("contentPageQuery", "content:7", {
         kind: "content",
         days: 7,
@@ -1462,6 +1647,163 @@ export function synth(): Readonly<Record<string, Fixture>> {
           Playback75: 2,
           PlaybackComplete: 2,
         },
+        from: new Date(today - 6 * DAY).toISOString(),
+        // The video posted the day before yesterday, watched over its first two days.
+        daily: [
+          {},
+          {},
+          {},
+          {},
+          {
+            VideoView: 2,
+            WatchTime: 74_000,
+            PlaybackStart: 2,
+            Playback25: 2,
+            Playback50: 2,
+            Playback75: 2,
+            PlaybackComplete: 2,
+          },
+          { VideoView: 1, WatchTime: 37_000, PlaybackStart: 1, Playback25: 1, Playback50: 1 },
+          {},
+        ],
+      }),
+      // The walkthrough's own page, on X's All time.
+      batch("videoDetailsProviderQuery", mediaKey(1_500), [], {
+        top: null,
+        bottom: null,
+        videoAnalytics: {
+          kind: "video",
+          video: {
+            mediaKey: mediaKey(1_500),
+            name: "Editor dark mode walkthrough",
+            previewUrl: placeholder("video-1", 640, 360),
+            views: 3,
+            completionRate: 66.7,
+            averageWatchMs: 37_000,
+            quartiles: [
+              { stage: "Start", views: 3 },
+              { stage: "25%", views: 3 },
+              { stage: "50%", views: 3 },
+              { stage: "75%", views: 2 },
+              { stage: "Complete", views: 2 },
+            ],
+            series: [
+              { at: new Date(today - 2 * DAY).toISOString(), views: 2, watchMs: 74_000 },
+              { at: new Date(today - DAY).toISOString(), views: 1, watchMs: 37_000 },
+              { at: new Date(today).toISOString(), views: 0, watchMs: 0 },
+            ],
+            countries: [
+              { name: "US", share: 66.7 },
+              { name: "BD", share: 33.3 },
+            ],
+            devices: [
+              { name: "iOS", share: 66.7 },
+              { name: "Web", share: 33.3 },
+            ],
+          },
+        },
+      }),
+      batch("videoDetailsProviderMediaPostsQuery", mediaKey(1_500), [], {
+        top: null,
+        bottom: null,
+        videoAnalytics: {
+          kind: "posts",
+          mediaKey: mediaKey(1_500),
+          posts: [
+            {
+              postId: "700000000902",
+              text: "Shipped a dark mode for the editor. Took a weekend.",
+              createdAt: ago(4_200),
+              reply: false,
+              community: false,
+              metrics: { Impressions: 9_870, Likes: 233, Replies: 18, Retweets: 25 },
+            },
+          ],
+        },
+      }),
+      // The user's post on its page of X's account analytics: its totals, who engaged, and its last
+      // hour by the minute up to the fixture's now.
+      batch("postDetailsProviderMetricsTotalQuery", yours.postId, [], {
+        top: null,
+        bottom: null,
+        postAnalytics: {
+          kind: "totals",
+          postId: yours.postId,
+          metrics: {
+            Impressions: 48_210,
+            Engagements: 1_380,
+            Likes: 912,
+            Replies: 41,
+            Retweets: 77,
+            Bookmark: 130,
+            Share: 22,
+            ProfileVisits: 96,
+            Follows: 7,
+            MediaViews: 0,
+          },
+        },
+      }),
+      batch("postDetailsProviderAudienceQuery", yours.postId, [], {
+        top: null,
+        bottom: null,
+        postAnalytics: {
+          kind: "audience",
+          postId: yours.postId,
+          rows: [
+            {
+              type: "Displayed",
+              count: 30_000,
+              age: "Age25to34",
+              gender: "Male",
+              app: "129032",
+              country: null,
+              inNetwork: false,
+            },
+            {
+              type: "Displayed",
+              count: 18_210,
+              age: "Age18to24",
+              gender: "Female",
+              app: "3033300",
+              country: null,
+              inNetwork: true,
+            },
+            {
+              type: "Displayed",
+              count: 31_000,
+              age: null,
+              gender: null,
+              app: null,
+              country: "US",
+              inNetwork: null,
+            },
+            {
+              type: "Displayed",
+              count: 17_210,
+              age: null,
+              gender: null,
+              app: null,
+              country: "GB",
+              inNetwork: null,
+            },
+          ],
+        },
+      }),
+      batch("postDetailsProviderRealtimeDataQuery", yours.postId, [], {
+        top: null,
+        bottom: null,
+        postAnalytics: {
+          kind: "realtime",
+          postId: yours.postId,
+          realtime: {
+            to: SYNTH_AT,
+            minutes: Array.from({ length: 60 }, (_, i) => ({
+              at: ago(59 - i),
+              type: "Displayed",
+              count: 4 + ((i * 7) % 9),
+            })),
+          },
+        },
       }),
       batch("videoListProviderQuery", "videos", [], {
         top: null,
@@ -1475,7 +1817,6 @@ export function synth(): Readonly<Record<string, Fixture>> {
               views: 3,
               durationMs: 74_000,
               previewUrl: placeholder("video-1", 640, 360),
-              postId: "700000000902",
               createdAt: ago(1_500),
             },
             {
@@ -1484,7 +1825,6 @@ export function synth(): Readonly<Record<string, Fixture>> {
               views: 0,
               durationMs: 12_000,
               previewUrl: null,
-              postId: null,
               createdAt: ago(9_000),
             },
           ],
@@ -1562,11 +1902,13 @@ export function synth(): Readonly<Record<string, Fixture>> {
           };
         }),
       }),
+      // X's first page of 30, and more to come (mock X makes up the next page).
       batch("liveOverviewProviderQuery", "live", [], {
         liveAnalytics: {
           kind: "list",
-          broadcasts: [ended, office, scheduled],
-          more: false,
+          broadcasts: [ended, office, scheduled, ...earlierBroadcasts(ended, 1, 27)],
+          first: true,
+          more: true,
         },
       }),
       // A broadcast since deleted: X answers its page with none.
@@ -1582,9 +1924,41 @@ export function synth(): Readonly<Record<string, Fixture>> {
             concurrent: Array.from({ length: 73 }, (_, i) =>
               Math.round(120 * Math.sin((Math.PI * i) / 72) ** 0.6),
             ),
+            live: { views: 900, viewers: 300, minutesWatched: 3_000 },
+            replay: { views: 384, viewers: 102, minutesWatched: 910 },
+            countries: [
+              { key: "BD", views: 610 },
+              { key: "US", views: 280 },
+              { key: "IN", views: 190 },
+              { key: "GB", views: 104 },
+              { key: "DE", views: 60 },
+              { key: "CA", views: 40 },
+            ],
+            devices: [
+              { key: "iPhone", views: 540 },
+              { key: "Android", views: 410 },
+              { key: "Web", views: 300 },
+              { key: "Unknown", views: 34 },
+            ],
           },
         },
       }),
+      // Its hours for X's 48H and 7D: the live hours, then the replay's tail.
+      ...[2, 7].map((days) =>
+        batch("liveDetailsTimeSeriesQuery", `${ENDED_BROADCAST}:${days}`, [], {
+          liveAnalytics: {
+            kind: "hours",
+            broadcastId: ENDED_BROADCAST,
+            from: ended.startedAt!,
+            days,
+            hours: Array.from({ length: days * 24 }, (_, h) => ({
+              at: new Date(Date.parse(ended.startedAt!) + h * 3_600_000).toISOString(),
+              views: h < 2 ? [820, 380][h]! : Math.round(40 * Math.exp(-h / 8)),
+              minutesWatched: h < 2 ? [2_400, 1_100][h]! : Math.round(60 * Math.exp(-h / 8)),
+            })),
+          },
+        }),
+      ),
     ],
   };
 
@@ -1973,20 +2347,42 @@ export function synth(): Readonly<Record<string, Fixture>> {
   const gonePost = say(4, "Rewatch our launch Space from last month.", 600, {
     spaceId: GONE_SPACE,
   });
+  const upcomingPost = say(2, "Thursday: an hour on onboarding emails people open.", 45, {
+    spaceId: UPCOMING_SPACE,
+  });
+  const upcoming: EngineSpace = {
+    ...liveSpace,
+    spaceId: UPCOMING_SPACE,
+    state: "NotStarted",
+    title: "Onboarding emails people open",
+    scheduledStart: new Date(Date.parse(SYNTH_AT) + 2 * DAY).toISOString(),
+    startedAt: null,
+    listening: null,
+    people: liveSpace.people.slice(0, 1),
+    total: null,
+  };
   const spaces: Fixture = {
     meta: meta(
       "spaces",
-      "A post with a live Space's card and X's answer for it; your recorded Space with its captions and X's Space analytics",
-      [`/post/${spacePost.postId}`, `/spaces/${RECORDED_SPACE}`, "/analyze?tab=x-spaces"],
+      "A post with a live Space's card and X's answer for it; someone's scheduled Space; your recorded Space with its captions and X's Space analytics",
+      [
+        `/post/${spacePost.postId}`,
+        `/post/${upcomingPost.postId}`,
+        `/spaces/${RECORDED_SPACE}`,
+        "/analyze?tab=x-spaces",
+      ],
     ),
     batches: [
       batch("TweetDetail", spacePost.postId, [spacePost], { users: PEOPLE, bottom: null }),
       batch("AudioSpaceById", LIVE_SPACE, [], { spaces: [liveSpace] }),
       batch("AudioSpaceById", RECORDED_SPACE, [], { spaces: [recorded] }),
       batch("LiveChatReplay", RECORDED_SPACE, [], { spaceCaptions: captions }),
+      // X's first page of 30, and more to come (mock X makes up the next page).
       batch("spacesOverviewProviderQuery", "spaces", [], {
         spaceAnalytics: {
           kind: "list",
+          first: true,
+          more: true,
           spaces: [
             row(recorded, "Ended"),
             row(
@@ -2004,6 +2400,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
               },
               "Scheduled",
             ),
+            ...earlierSpaces(recorded, 1, 28),
           ],
         },
       }),
@@ -2031,6 +2428,40 @@ export function synth(): Readonly<Record<string, Fixture>> {
         },
       }),
       batch("TweetDetail", gonePost.postId, [gonePost], { users: PEOPLE, bottom: null }),
+      batch("TweetDetail", upcomingPost.postId, [upcomingPost], { users: PEOPLE, bottom: null }),
+      batch("AudioSpaceById", UPCOMING_SPACE, [], { spaces: [upcoming] }),
+    ],
+  };
+
+  // An edited post and X's Edit History page for it. Fixed ids, so every other fixture keeps its own.
+  const chain = ["700000000995", "700000000996"];
+  const version = (postId: string, text: string, minutes: number): EnginePost => ({
+    ...focal,
+    postId,
+    text,
+    createdAt: ago(minutes),
+    media: [],
+    hasMedia: false,
+    edits: chain,
+  });
+  const latest = version(
+    chain[1]!,
+    "We just open sourced our design system. MIT licensed, docs included.",
+    40,
+  );
+  const edits: Fixture = {
+    meta: meta("edits", "An edited post: its page and X's Edit History, two versions", [
+      `/post/${latest.postId}/history?h=${latest.author.handle}`,
+      `/post/${latest.postId}?h=${latest.author.handle}`,
+    ]),
+    batches: [
+      batch("TweetDetail", latest.postId, [latest], { users: PEOPLE, bottom: null }),
+      batch(
+        "TweetEditHistory",
+        latest.postId,
+        [latest, version(chain[0]!, "We just open sourced our design system. MIT licensed.", 45)],
+        { users: PEOPLE, top: null, bottom: null },
+      ),
     ],
   };
 
@@ -2051,5 +2482,6 @@ export function synth(): Readonly<Record<string, Fixture>> {
     news,
     sports,
     spaces,
+    edits,
   };
 }

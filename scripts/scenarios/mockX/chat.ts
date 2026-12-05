@@ -40,20 +40,40 @@ interface MockConversation {
   readonly time: string;
   readonly preview: string;
   readonly unread?: boolean;
-  readonly muted?: boolean;
+  muted?: boolean;
   readonly pinned?: boolean;
   readonly messages: Array<MockMessage>;
+  /** The user's nickname for them, which X shows in place of their name. */
+  nickname?: string;
+  /** X's disappearing messages time, unset while off. */
+  ttl?: string;
+  /** The user marked their safety number verified. */
+  verified?: boolean;
+  /** The user blocked their messages. */
+  blocked?: boolean;
 }
+
+/** X's disappearing messages times (Mobbin's Turning on disappearing messages). */
+const TIMES = ["None", "5 minutes", "1 hour", "8 hours", "1 day", "1 week", "4 weeks"];
+/** The pages of X's conversation info, which X switches in place as its More, rows and Back do. */
+const INFO_PAGES = ["info", "vanishing", "safety", "nickname", "screenshots"] as const;
+type InfoPage = (typeof INFO_PAGES)[number];
 
 /** X's quick reactions, as its picker offers them before the user picks others (pin-page-rweb). */
 const QUICK = ["👍", "👎", "❤️", "😂", "🎉", "😮"];
+
+/** X's name for a conversation: the user's nickname for them, else their name. */
+const title = (c: MockConversation) => c.nickname ?? c.name;
 
 const oneToOne = (u: EngineUser) =>
   BigInt(u.userId) < BigInt(ME) ? `${u.userId}:${ME}` : `${ME}:${u.userId}`;
 const link = (c: MockConversation, base = "/i/chat") => `${base}/${c.id.replace(":", "-")}`;
 
-/** What mock X's Chat holds: made-up conversations with the fixtures' people, and its lock. */
-export function createMockChat(locked: boolean, people: ReadonlyArray<EngineUser>) {
+/**
+ * What mock X's Chat holds: made-up conversations with the fixtures' people, and its lock: X asks
+ * for the passcode (`recover`), or to create one first (`new`).
+ */
+export function createMockChat(lock: "recover" | "new" | null, people: ReadonlyArray<EngineUser>) {
   const [a, b, c, d, e, f] = people;
   if (f === undefined) throw new Error("mock chat needs six fixture people");
   const face = (u: EngineUser) => u.avatarUrl ?? "";
@@ -61,6 +81,7 @@ export function createMockChat(locked: boolean, people: ReadonlyArray<EngineUser
     {
       id: oneToOne(a!),
       name: a!.name,
+      handle: a!.handle,
       avatars: [face(a!)],
       time: "2m",
       preview: "See you at 6 then",
@@ -89,6 +110,7 @@ export function createMockChat(locked: boolean, people: ReadonlyArray<EngineUser
     {
       id: oneToOne(b!),
       name: b!.name,
+      handle: b!.handle,
       avatars: [face(b!)],
       time: "1h",
       preview: "You: Thanks!",
@@ -143,24 +165,38 @@ export function createMockChat(locked: boolean, people: ReadonlyArray<EngineUser
       ],
     },
   ];
-  let isLocked = locked;
+  let isLocked = lock;
+  let infoPage: InfoPage = "info";
+  let confirming = false;
   let sent = 0;
   const writes: Array<string> = [];
+  const opened: Array<string> = [];
   const find = (id: string) => [...conversations, ...requests, ...other].find((c) => c.id === id);
   return {
     conversations,
     requests,
     other,
     /** Conversation pages X's page opened, in order: X marks a conversation read once it opens. */
-    opened: [] as Array<string>,
+    opened,
+    get unreadCount() {
+      return conversations.filter((c) => c.unread === true && !opened.includes(link(c))).length;
+    },
     /** What X's controls changed, in order: `<kind> <message or conversation>`. */
     writes,
     get locked() {
       return isLocked;
     },
-    /** The user typed X's passcode. */
-    unlock: () => {
-      isLocked = false;
+    /** The page X's conversation info shows, and whether X's Block Messages confirm is over it. */
+    get infoPage() {
+      return infoPage;
+    },
+    get confirming() {
+      return confirming;
+    },
+    /** The user typed X's passcode, or created one: X's page says which, never the digits. */
+    unlock: (created: boolean) => {
+      writes.push(created ? "passcode created" : "passcode entered");
+      isLocked = null;
     },
     /** What one of X's controls does, as X's page asks for it. */
     write: (body: Record<string, unknown>) => {
@@ -179,6 +215,37 @@ export function createMockChat(locked: boolean, people: ReadonlyArray<EngineUser
           ...(typeof body.replyTo === "string" ? { replyTo: body.replyTo } : {}),
         });
         writes.push(`send ${id}`);
+        return true;
+      }
+      // X's conversation info: the page shown, and what its rows, list and confirm change.
+      if (kind === "info-page") {
+        infoPage = INFO_PAGES.find((p) => p === body.page) ?? "info";
+        confirming = false;
+        return true;
+      }
+      if (kind === "confirm") {
+        confirming = body.open === true;
+        return true;
+      }
+      if (
+        kind === "nickname" ||
+        kind === "ttl" ||
+        kind === "verify" ||
+        kind === "block" ||
+        kind === "mute"
+      ) {
+        const text = String(body.text ?? "");
+        if (kind === "nickname" && text.trim() === "") delete c.nickname;
+        else if (kind === "nickname") c.nickname = text;
+        if (kind === "ttl" && text === "None") delete c.ttl;
+        else if (kind === "ttl") c.ttl = text;
+        if (kind === "verify") c.verified = c.verified !== true;
+        if (kind === "block") c.blocked = c.blocked !== true;
+        if (kind === "mute") c.muted = c.muted !== true;
+        // X goes back to its info once a nickname or a time is set, and its confirm closes.
+        if (kind === "nickname" || kind === "ttl") infoPage = "info";
+        confirming = false;
+        writes.push(`${kind} ${c.id}`);
         return true;
       }
       if (kind === "accept" || kind === "decline") {
@@ -228,7 +295,7 @@ const faces = (urls: ReadonlyArray<string>) =>
 
 /** X's inbox row (pin-screen's row layout): face, then name and time over preview, then marks. */
 const inboxRow = (c: MockConversation) =>
-  `<div data-inbox-row="" class="mx-4 flex cursor-pointer flex-row items-stretch gap-4 rounded-md ps-2 pe-4"><div class="py-3">${faces(c.avatars)}</div><div class="flex min-w-0 flex-1 flex-col justify-center gap-1"><div class="text-body flex min-w-0 flex-row items-center justify-between gap-1.5 font-medium"><div class="min-w-0 flex-1"><span>${esc(c.name)}</span></div><div class="flex flex-row gap-1.5 items-center shrink-0">${c.pinned === true ? icon("icon-pin") : ""}<span>${esc(c.time)}</span></div></div><div class="flex min-w-0 flex-row items-center justify-between gap-4"><div class="min-w-0 flex-1 overflow-hidden"><span>${esc(c.preview)}</span></div><div class="flex flex-row gap-1.5 items-center shrink-0">${c.muted === true ? icon("icon-bell-off") : ""}${c.unread === true ? icon("icon-circle-fill") : ""}</div></div></div></div>`;
+  `<div data-inbox-row="" class="mx-4 flex cursor-pointer flex-row items-stretch gap-4 rounded-md ps-2 pe-4"><div class="py-3">${faces(c.avatars)}</div><div class="flex min-w-0 flex-1 flex-col justify-center gap-1"><div class="text-body flex min-w-0 flex-row items-center justify-between gap-1.5 font-medium"><div class="min-w-0 flex-1"><span>${esc(title(c))}</span></div><div class="flex flex-row gap-1.5 items-center shrink-0">${c.pinned === true ? icon("icon-pin") : ""}<span>${esc(c.time)}</span></div></div><div class="flex min-w-0 flex-row items-center justify-between gap-4"><div class="min-w-0 flex-1 overflow-hidden"><span>${esc(c.preview)}</span></div><div class="flex flex-row gap-1.5 items-center shrink-0">${c.muted === true ? icon("icon-bell-off") : ""}${c.unread === true ? icon("icon-circle-fill") : ""}</div></div></div></div>`;
 
 const host = (inner: string) =>
   `<div data-testid="xchatEmbedRoute"><template data-shadow><div data-testid="dm-container" class="flex w-full">${inner}</div></template></div>`;
@@ -250,7 +317,7 @@ const inbox = (chat: MockChat) => {
   const options = chat.conversations
     .map(
       (c) =>
-        `<a id="dm-search-conversation-option-${esc(c.id)}" role="option" aria-selected="false" href="${link(c)}" data-name="${esc(c.name)}"><div class="size-14">${faces(c.avatars)}</div><div class="mt-2 flex max-w-full"><span>${esc(c.name)}</span></div><span>${c.id.startsWith("g") ? "3 people" : "@someone"}</span></a>`,
+        `<a id="dm-search-conversation-option-${esc(c.id)}" role="option" aria-selected="false" href="${link(c)}" data-name="${esc(c.name)}"><div class="size-14">${faces(c.avatars)}</div><div class="mt-2 flex max-w-full"><span>${esc(title(c))}</span></div><span>${c.id.startsWith("g") ? "3 people" : "@someone"}</span></a>`,
     )
     .join("");
   return host(
@@ -340,25 +407,110 @@ const requestPrompt = (c: MockConversation) =>
 
 const conversationPage = (c: MockConversation, requested: boolean) =>
   host(
-    `<div data-testid="dm-conversation-panel" data-mock-conversation="${esc(c.id)}"><div data-testid="dm-conversation-header"><button data-testid="dm-conversation-back-button" aria-label="Back">←</button>${faces(c.avatars)}<span data-testid="dm-conversation-username">${esc(c.name)}</span><button data-testid="dm-conversation-more-button" aria-label="More">…</button></div><div data-testid="dm-message-list" class="relative h-full"><div data-testid="dm-message-scroller" style="overflow-y: auto; max-height: 70vh"><div data-testid="dm-informational-item-today">Today</div>${c.messages.map((m, i) => message(m, i, !requested)).join("")}</div></div>${requested ? requestPrompt(c) : composer}</div>`,
+    `<div data-testid="dm-conversation-panel" data-mock-conversation="${esc(c.id)}"><div data-testid="dm-conversation-header"><button data-testid="dm-conversation-back-button" aria-label="Back">←</button>${faces(c.avatars)}<span data-testid="dm-conversation-username">${esc(title(c))}</span><button data-testid="dm-conversation-more-button" aria-label="More">…</button></div><div data-testid="dm-message-list" class="relative h-full"><div data-testid="dm-message-scroller" style="overflow-y: auto; max-height: 70vh"><div data-testid="dm-informational-item-today">Today</div>${c.messages.map((m, i) => message(m, i, !requested)).join("")}</div></div>${requested ? requestPrompt(c) : c.blocked === true ? readOnly : composer}</div>`,
   );
 
-/** X's page about a conversation (its info), which X's More opens; Back returns to it. */
-const infoPage = (c: MockConversation, path: string) =>
-  host(
-    `<div data-testid="dm-conversation-info"><a href="${esc(path)}" aria-label="Back">←</a><span>${esc(c.name)}</span><div>Nickname</div><div>Disappearing Messages</div><div>Safety Number</div><div>Block Messages</div></div>`,
-  );
+/** X's notice in place of the composer once the user blocked the conversation's messages. */
+const readOnly = `<div data-testid="dm-read-only-notice">This conversation is currently in read-only mode.</div>`;
 
-/** X's passcode screen, which X shows until the user types the chat passcode in X's page. */
-const pinPage = () =>
-  host(
-    `<div class="mx-auto flex max-w-md grow flex-col items-center justify-center gap-6 text-center"><h1 data-testid="pin-title">Enter your passcode</h1><div role="group" aria-label="Passcode" data-testid="pin-code-input-container">${'<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1">'.repeat(4)}</div><button data-testid="pin-forgot-pin">Forgot passcode</button></div>`,
-  );
+/**
+ * X's list rows (its settings list, xds-list): X's icon, label, value and what trails it (a
+ * chevron, or the check on a time set). `mock` is what the page script does on its click.
+ */
+const listRow = (
+  label: string,
+  value: string | null,
+  leading: string,
+  mock: string,
+  trailing = icon("icon-chevron-right-sm"),
+) =>
+  `<li><button type="button" data-mock-info="${mock}">${leading === "" ? "" : `<span data-slot="xds-list-leading">${icon(leading)}</span>`}<span data-slot="xds-list-label">${esc(label)}</span>${value === null && trailing === "" ? "" : `<span class="flex max-w-[50%] min-w-0 shrink-0 items-center gap-1">${value === null ? "" : `<span class="text-subtext2 text-secondary inline-flex"><span class="truncate">${esc(value)}</span></span>`}${trailing === "" ? "" : `<span class="text-tertiary flex shrink-0 items-center">${trailing}</span>`}</span>`}</button></li>`;
+
+/** A page in X's info past its first: Back, X's title, and X's right side (a spacer, or Save). */
+const subPage = (heading: string, right: string, body: string) =>
+  `<div class="flex h-full w-full flex-col overflow-hidden"><div class="relative flex h-16 w-full shrink-0 items-center px-4 py-2"><button type="button" aria-label="Back" data-mock-info="back">${icon("icon-arrow-left")}</button><div class="flex-1"><span>${esc(heading)}</span></div>${right}</div>${body}</div>`;
+
+/** A made-up safety number for `c`: twelve groups of five digits, the same for its id each time. */
+const safetyNumber = (c: MockConversation) => {
+  let seed = [...c.id].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) % 99991, 7);
+  const group = () => {
+    seed = (seed * 48271) % 2147483647;
+    return String(seed % 100000).padStart(5, "0");
+  };
+  return [0, 1, 2].map(() => [0, 1, 2, 3].map(group));
+};
+
+/**
+ * X's conversation info over its conversation (the embed's isStringUnion bundle): a dialog titled
+ * out of sight, on `page`: X's info (header, person, round buttons, rows), a time, the safety
+ * number, the nickname, or Block Screenshots. X's More list rides in a template its button shows.
+ */
+const infoDialog = (c: MockConversation, page: InfoPage, confirming: boolean) => {
+  const one = !c.id.startsWith("g");
+  const round = (label: string, name: string, mock: string, attrs = "") =>
+    `<div class="flex flex-col items-center gap-3"><button type="button" class="flex size-16 items-center justify-center rounded-full" aria-label="${label}" data-mock-info="${mock}"${attrs}>${icon(name)}</button><span>${label}</span></div>`;
+  const spacer = '<div class="w-9"></div>';
+  const body = (inner: string) =>
+    `<div class="scrollbar-thin-custom flex-1 overflow-y-auto px-4 py-6">${inner}</div>`;
+  const pages: Record<InfoPage, () => string> = {
+    info: () =>
+      `<div class="scrollbar-thin-custom relative flex h-full w-full flex-col overflow-y-auto"><div class="bg-modal sticky top-0 z-10 flex w-full shrink-0 flex-row items-center justify-between px-4 py-2"><button type="button" aria-label="Back" data-mock-info="back">${icon("icon-arrow-left")}</button><div class="flex flex-row items-center gap-1">${one ? `<button type="button" aria-label="Edit nickname" data-mock-info="page:nickname">${icon("icon-edit")}</button>` : ""}</div></div><div class="flex flex-col items-center gap-6 pb-6"><div class="h-24 w-24">${faces(c.avatars)}</div><div class="flex flex-col items-center gap-1"><span>${esc(title(c))}</span><span>${one ? `@${esc(c.handle ?? "someone")}` : "3 members"}</span></div></div><div class="relative flex w-full flex-col gap-6 p-4"><div class="flex flex-col items-center gap-12"><div class="flex w-full justify-center gap-12">${round("Voice", "icon-phone-stroke", "call")}${round("Video", "icon-camera-video-stroke", "call")}${one ? `<div class="flex flex-col items-center gap-3"><a href="https://x.com/${esc(c.handle ?? "")}" aria-label="Profile" data-mock-info="profile">${icon("icon-people2-stroke")}</a><span>Profile</span></div>` : ""}${round("More", "icon-more", "more", ' aria-haspopup="dialog" aria-expanded="false"')}</div><div class="flex w-full flex-col gap-6"><ul role="list">${listRow("Disappearing Messages", c.ttl ?? "Off", "icon-chat-bubble-temp", "page:vanishing")}${listRow("Block Screenshots", "Off", "icon-screenshot", "page:screenshots")}${one ? listRow("Safety Number", c.verified === true ? "Verified" : "Unverified", "icon-lock-stroke", "page:safety") : ""}</ul></div></div></div><template data-mock-info-list><div role="dialog" data-mock-list><button type="button" class="flex min-h-12 w-full items-center gap-3 px-4" data-mock-info="mute">${icon(c.muted === true ? "icon-notifications-stroke" : "icon-notifications-off")}<span>${c.muted === true ? "Unmute" : "Mute"}</span></button>${one ? `<button type="button" class="flex min-h-12 w-full items-center gap-3 px-4${c.blocked === true ? "" : " text-red-500"}" data-mock-info="${c.blocked === true ? "block" : "confirm"}">${icon("icon-no")}<span>${c.blocked === true ? "Unblock Messages" : "Block Messages"}</span></button>` : ""}</div></template></div>`,
+    vanishing: () =>
+      subPage(
+        "Set disappearing messages",
+        spacer,
+        body(
+          `<div class="flex w-full flex-col items-center gap-6"><div class="flex justify-start gap-3">${icon("icon-stopwatch")}<span>After messages in this chat get read, they will vanish after the selected time below.</span></div><ul role="list" class="w-full">${TIMES.map((t) => listRow(t, null, "", `ttl:${t}`, (c.ttl ?? "None") === t ? icon("icon-checkmark") : "")).join("")}</ul></div>`,
+        ),
+      ),
+    safety: () =>
+      subPage(
+        "Safety number",
+        spacer,
+        `<div class="scrollbar-thin-custom flex flex-1 flex-col items-center gap-6 overflow-y-auto px-4 py-6"><ul role="list"><li class="text-body"><div class="flex w-full items-center gap-3 rounded px-3 py-3"><div class="flex w-full flex-col items-center gap-6 p-2 pt-6"><div class="h-[180px] w-[180px]"><svg viewBox="0 0 10 10"></svg></div><div class="flex flex-col gap-1">${safetyNumber(
+          c,
+        )
+          .map(
+            (line) =>
+              `<div class="flex justify-center gap-4">${line.map((g) => `<span>${g}</span>`).join("")}</div>`,
+          )
+          .join(
+            "",
+          )}</div></div></div></li></ul><div class="flex w-full flex-col items-center gap-3 px-4 text-center"><span>To verify end-to-end encryption with ${esc(c.name)}, compare numbers above with their device. </span></div><button type="button" data-mock-info="verify">${c.verified === true ? "Mark as unverified" : "Mark as verified"}</button></div>`,
+      ),
+    nickname: () =>
+      subPage(
+        "Nickname",
+        '<button type="button" data-mock-info="save" disabled>Save</button>',
+        body(
+          `<div class="flex flex-col gap-6"><div class="flex items-center gap-4 rounded bg-quaternary p-4">${icon("icon-information-circle")}<span>Nicknames are end-to-end encrypted and visible only to you.</span></div><div class="flex flex-col gap-2"><span>Nickname</span><div><input placeholder="Nickname" value="${esc(c.nickname ?? "")}" data-mock-nickname="${esc(c.nickname ?? "")}"></div></div>${c.nickname === undefined ? "" : '<button type="button" data-mock-info="remove-nickname">Remove nickname</button>'}</div>`,
+        ),
+      ),
+    screenshots: () =>
+      subPage(
+        "Block Screenshots",
+        spacer,
+        body(
+          '<ul role="list"><li><label><span>Block Screenshots</span><button type="button" role="switch" aria-checked="false"></button></label></li></ul>',
+        ),
+      ),
+  };
+  const confirm = confirming
+    ? `<div role="dialog" aria-labelledby="mock-confirm-title" aria-describedby="mock-confirm-text"><h2 id="mock-confirm-title">Block Messages</h2><p id="mock-confirm-text">They will no longer be able to send you message requests or messages.</p><button type="button" data-mock-info="cancel">Cancel</button><button type="button" data-mock-info="block">Confirm</button></div>`
+    : "";
+  return `<div role="dialog" aria-labelledby="mock-info-title" data-mock-info-dialog><h2 id="mock-info-title" class="sr-only">Conversation info</h2><div class="relative min-h-0 flex-1 overflow-hidden">${pages[page]()}</div></div>${confirm}`;
+};
+
+/**
+ * X's passcode screens, which X's page draws as the user types (the page script, `chatRoot`):
+ * its welcome then Create and Confirm on a `new` account, Enter on a `recover` one.
+ */
+const pinPage = (lock: "recover" | "new") => host(`<div data-mock-pin="${lock}"></div>`);
 
 /** Mock X's page for a path under /i/chat: the passcode screen while locked, else what X draws. */
 export function chatPage(chat: MockChat, path: string): { title: string; html: string } {
   const title = "Chat / X";
-  if (chat.locked) return { title, html: pinPage() };
+  if (chat.locked !== null) return { title, html: pinPage(chat.locked) };
   if (path === "/i/chat") return { title, html: inbox(chat) };
   if (path === "/i/chat/requests") return { title, html: requestsPage(chat.requests, false) };
   if (path === "/i/chat/requests/other") return { title, html: requestsPage(chat.other, true) };
@@ -369,7 +521,16 @@ export function chatPage(chat: MockChat, path: string): { title: string; html: s
     (x) => x.id.replace(":", "-") === id,
   );
   if (c === undefined) return { title, html: inbox(chat) };
-  if (info) return { title, html: infoPage(c, at) };
+  const requested = !chat.conversations.includes(c);
+  // X's info is a dialog over its conversation, which stays drawn under it.
+  if (info)
+    return {
+      title,
+      html: conversationPage(c, requested).replace(
+        /<\/template><\/div>$/,
+        `${infoDialog(c, chat.infoPage, chat.confirming)}</template></div>`,
+      ),
+    };
   chat.opened.push(path);
-  return { title, html: conversationPage(c, !chat.conversations.includes(c)) };
+  return { title, html: conversationPage(c, requested) };
 }
