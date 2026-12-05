@@ -1,4 +1,4 @@
-import { Engage_METHODS, type EngineSpace } from "@xtend/contracts";
+import { Engage_METHODS, type EngineSpace, type EngineSpacePerson } from "@xtend/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -16,6 +16,11 @@ import { xGo, xKeepPage, xPressOver, xRun, xRunHeld } from "./x";
 
 /** The Space the dock shows; null when it is closed. Kept across screens, as X keeps its dock. */
 export const spaceDockAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive);
+
+/** The reminders X's own Set reminder answered with this session, by Space: true once set. */
+export const spaceRemindersAtom = Atom.make<ReadonlyMap<string, boolean>>(new Map()).pipe(
+  Atom.keepAlive,
+);
 
 /** X's word for where a Space is: live, scheduled, or over (with or without its recording). */
 export const spacePhase = (space: Pick<EngineSpace, "state" | "recorded">) =>
@@ -169,6 +174,20 @@ const READ = `(() => { const read = ${readSpaceDock.toString()}; const root = ${
 
 const decodeDock = Schema.decodeUnknownOption(Schema.NullOr(SpaceDockRead));
 
+/**
+ * X's Guests view (its Manage Space), which X draws in its dock's place, its header included, with
+ * its own Back. Runs in X's page as source.
+ */
+function spaceGuestsPanel(doc: Document): Element | null {
+  const title = [...doc.querySelectorAll("h2")].find(
+    (h) =>
+      (h.textContent ?? "").trim() === "Guests" &&
+      h.parentElement?.querySelector('[aria-label="Back"]') != null,
+  );
+  return title?.parentElement?.parentElement ?? null;
+}
+const GUESTS_UP = `(${spaceGuestsPanel.toString()})(document) !== null`;
+
 /** X's dock as X's page draws it now; null for none (or no engine). */
 export const xSpaceDockNow = async () =>
   Option.getOrNull(decodeDock(await xRun(`${READ}()`))) ?? null;
@@ -185,7 +204,8 @@ export const watchSpaceDock = (signal: AbortSignal, onRead: (read: SpaceDockRead
         `(async () => {
         const read = ${READ};
         const hash = (s) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return String(h); };
-        const look = () => { const r = read(); return { hash: hash(JSON.stringify(r)), read: r }; };
+        // X's Guests view hides its dock's header for a moment, not the Space: the last read holds.
+        const look = () => { const r = read(); return { hash: r === null && ${GUESTS_UP} ? ${JSON.stringify(last)} : hash(JSON.stringify(r)), read: r }; };
         const now = look();
         if (now.hash !== ${JSON.stringify(last)}) return now;
         return new Promise((done) => {
@@ -205,7 +225,7 @@ export const watchSpaceDock = (signal: AbortSignal, onRead: (read: SpaceDockRead
       if (signal.aborted) return;
       const next = Option.getOrNull(decodeRead(answer));
       if (next === null) await new Promise((r) => setTimeout(r, 1000));
-      else {
+      else if (next.hash !== last) {
         last = next.hash;
         // A full load of X's page ends the Space X plays: while it plays, the engine moves only
         // through X's router.
@@ -314,6 +334,110 @@ const pressOnPage = async (
   if (moved) await xRun(`${ON_PEEK(spaceId)} && history.back(), true`);
   return answer === "joined" ? true : answer === "unsure" ? ("unsure" as const) : null;
 };
+
+/**
+ * Presses X's own Set reminder (`on`) or Reminder set (off) on scheduled Space `spaceId`'s page for
+ * the user's click, only while X's button reads the other way. X's reminder after the press (true:
+ * set), whether pressed or already so; null when X's page offered no reminder button.
+ */
+export const xSpaceRemind = async (spaceId: string, on: boolean) => {
+  if (!validSpace(spaceId)) return null;
+  const moved = await xGo(peekUrl(spaceId));
+  const answer = await xPressOver(
+    (mine) => `(async () => {
+    // X labels its icon-only button, and writes the word in its full one.
+    const word = (b) => b.getAttribute("aria-label") ?? (b.textContent ?? "").trim();
+    const find = () => [...document.querySelectorAll('[role="button"], button')].find((b) => word(b) === "Set reminder" || word(b) === "Reminder set");
+    for (let i = 0; i < 50 && ${ON_PEEK(spaceId)} && !find(); i++) await new Promise((r) => setTimeout(r, 100));
+    const button = find();
+    if (!button || !(${ON_PEEK(spaceId)})) return null;
+    const set = () => word(find() ?? button) === "Reminder set";
+    if (set() === ${on}) return set() ? "set" : "unset";
+    if (!${mine}) return null;
+    button.click();
+    for (let i = 0; i < 30 && set() !== ${on}; i++) await new Promise((r) => setTimeout(r, 100));
+    return set() ? "set" : "unset";
+  })()`,
+    "false",
+    () => {},
+  );
+  if (moved) await xRun(`${ON_PEEK(spaceId)} && history.back(), true`);
+  return answer === "set" ? true : answer === "unset" ? false : null;
+};
+
+/** The rows of X's Manage menu on a guest in its Guests view, as X words them. */
+export type SpaceGuestRow =
+  | "Invite to Speak"
+  | "Invite to Co-host"
+  | "Remove from Co-hosts"
+  | "Remove from Speakers"
+  | "Remove";
+
+/**
+ * What X's Manage menu offers `me` (the user's role) for a guest of role `them`, by X's own rules:
+ * a host or co-host invites listeners to speak and removes listeners and speakers; only the host
+ * invites a speaker to co-host and removes a co-host. None for the host, or for anyone else.
+ */
+export const spaceGuestRows = (
+  me: EngineSpacePerson["role"] | undefined,
+  them: EngineSpacePerson["role"],
+): ReadonlyArray<SpaceGuestRow> => {
+  if (me !== "host" && me !== "cohost") return [];
+  const host = me === "host";
+  return [
+    ...(them === "listener" ? (["Invite to Speak"] as const) : []),
+    ...(host && them === "speaker" ? (["Invite to Co-host"] as const) : []),
+    ...(host && them === "cohost" ? (["Remove from Co-hosts"] as const) : []),
+    ...(them === "speaker" ? (["Remove from Speakers"] as const) : []),
+    ...(them === "listener" || them === "speaker" || (host && them === "cohost")
+      ? (["Remove"] as const)
+      : []),
+  ];
+};
+
+/**
+ * Picks row `row` of X's own Manage menu on guest `handle` in X's Guests view, for the user's
+ * click while they host or co-host: X's Manage Space opens the view, and X's Back closes it again.
+ * "done" once pressed; null when X draws no such guest or row (X invited them already, say).
+ */
+export const xSpaceGuest = async (handle: string, row: SpaceGuestRow) =>
+  /^[A-Za-z0-9_]{1,15}$/.test(handle) &&
+  ((await xPressOver(
+    (mine) => `(async () => {
+    const panel = ${spaceGuestsPanel.toString()};
+    const wait = async (find) => { for (let i = 0; i < 20 && !find(); i++) await new Promise((r) => setTimeout(r, 100)); return find(); };
+    // X's row for the guest: their @handle, beside X's Manage on it.
+    const manage = () => {
+      const box = panel(document);
+      const at = box && [...box.querySelectorAll("*")].find((e) => e.childElementCount === 0 && (e.textContent ?? "").trim().toLowerCase() === ${JSON.stringify(`@${handle.toLowerCase()}`)});
+      for (let r = at?.parentElement; r && r !== box; r = r.parentElement) {
+        const b = r.querySelector('[aria-label="Manage"]');
+        if (b) return b;
+      }
+      return null;
+    };
+    let opened = false;
+    if (!panel(document)) {
+      const open = (${spaceDockRoot.toString()})(document)?.box.querySelector('[aria-label="Manage Space"]');
+      if (!open) return null;
+      open.click();
+      opened = true;
+    }
+    const back = () => { if (opened) panel(document)?.querySelector('[aria-label="Back"]')?.click(); };
+    const escape = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    const button = await wait(manage);
+    if (!button) return (back(), null);
+    button.click();
+    const item = await wait(() => [...document.querySelectorAll('[role="menuitem"]')].find((m) => (m.textContent ?? "").trim() === ${JSON.stringify(row)} && m.getAttribute("aria-disabled") !== "true" && !m.hasAttribute("data-disabled")));
+    if (!item || !${mine}) return (escape(), back(), null);
+    item.click();
+    back();
+    return "done";
+  })()`,
+    "false",
+    () => {},
+  )) === "done" ||
+    null);
 
 /** Takes the engine off Space `spaceId`'s page, where X goes once its host ended it. */
 export const xSpaceLeavePage = (spaceId: string) =>

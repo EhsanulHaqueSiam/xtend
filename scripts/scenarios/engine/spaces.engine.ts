@@ -4,6 +4,7 @@ import {
   GONE_SPACE,
   LIVE_SPACE,
   RECORDED_SPACE,
+  UPCOMING_SPACE,
 } from "../../../apps/web/src/components/xnative/engineFixtures.ts";
 import { STARTED_SPACE } from "../mockX/spaces.ts";
 import { type Engine, startEngine } from "./harness.ts";
@@ -108,6 +109,80 @@ test("Start a Space opens X's own Create your Space over the main area, and End 
   // X showed the Space ended; the engine is back on Home, and the dock says so.
   await dock().getByText("ENDED").waitFor();
   await expect.poll(enginePath).toBe("/home");
+});
+
+test("Hosting, People offers X's own Manage rows on each guest and picks them in X's Guests view; a scheduled Space sets X's reminder through X's own button", async () => {
+  await go("/home?feed=following");
+  await palette("Start a Space");
+  await expect.poll(pane).toBe("main");
+  await e.engine(
+    `(() => { document.querySelector('[data-space-start] input[name="title"]').value = "Host tools"; document.querySelector("[data-space-start-now]").click(); return true; })()`,
+  );
+  await expect.poll(pane).toBe("hidden");
+  await dock().getByText("Host tools").waitFor();
+  const guest = (role: "cohost" | "speaker" | "listener") =>
+    e.mock.state.spaces.space(LIVE_SPACE)!.people.find((p) => p.role === role)!;
+  const [cohost, speaker, listener] = [guest("cohost"), guest("speaker"), guest("listener")];
+  e.mock.state.spaces.join([cohost, speaker, listener]);
+  await e.engine("window.__mockDrawDock().then(() => true)");
+  await dock().getByRole("button", { name: "People" }).click();
+  const people = dock().locator('[data-x="space-people"]');
+  const row = (handle: string) => people.getByText(`@${handle}`).locator("xpath=../..");
+  await row(listener.handle).waitFor();
+  const pick = async (name: string, item: string) => {
+    await dock()
+      .getByRole("button", { name: `Manage ${name}` })
+      .click();
+    await e.app.getByRole("menuitem", { name: item, exact: true }).click();
+  };
+
+  await pick(listener.name, "Invite to Speak");
+  await expect.poll(presses).toContain(`write space:guest Invite to Speak @${listener.handle}`);
+  // X invited them already: its row is disabled, so the pick presses nothing and says so.
+  await pick(listener.name, "Invite to Speak");
+  await e.app.getByText("X did not take that. Try again in a moment.").waitFor();
+  await pick(speaker.name, "Invite to Co-host");
+  await expect.poll(presses).toContain(`write space:guest Invite to Co-host @${speaker.handle}`);
+  // Xtend's list follows X's answer as X's roster changes.
+  await pick(speaker.name, "Remove from Speakers");
+  await expect.poll(() => row(speaker.handle).textContent()).toContain("Listener");
+  await pick(cohost.name, "Remove from Co-hosts");
+  await expect.poll(() => row(cohost.handle).textContent()).toContain("Speaker");
+  await pick(listener.name, "Remove");
+  await expect.poll(() => people.getByText(`@${listener.handle}`).count()).toBe(0);
+  expect(presses().filter((p) => p.startsWith("write space:guest"))).toHaveLength(5);
+  // X's Guests view closed after each pick, and the Space plays on.
+  expect(await e.engine("!!document.querySelector('[data-mock-dock] [data-space-word]')")).toBe(
+    true,
+  );
+  expect(e.mock.state.spaces.dock?.spaceId).toBe(STARTED_SPACE);
+
+  await dock().getByRole("button", { name: "End", exact: true }).click();
+  const confirm = `document.querySelector('#layers [data-testid="confirmationSheetConfirm"]')`;
+  await expect.poll(() => e.engine(`!!${confirm}`)).toBe(true);
+  await e.engine(`${confirm}.click(), true`);
+  await expect.poll(presses).toContain(`write space:end ${STARTED_SPACE}`);
+  await dock().getByRole("button", { name: "Close" }).click();
+
+  const upcoming = e.mock.state
+    .fixtures()
+    .spaces!.batches.find((b) => b.op === "TweetDetail" && b.posts[0]!.spaceId === UPCOMING_SPACE)!
+    .posts[0]!;
+  const page = `/${upcoming.author.handle}/status/${upcoming.postId}`;
+  await go(`/post/${upcoming.postId}?h=${upcoming.author.handle}`);
+  await expect.poll(enginePath).toBe(page);
+  await e.app.locator('main [data-x="space-card"]').click();
+  await dock().getByText("SCHEDULED").waitFor();
+  await dock().getByRole("button", { name: "Set reminder" }).click();
+  await dock().getByRole("button", { name: "Reminder set" }).waitFor();
+  expect(presses()).toContain(`write space:remind ${UPCOMING_SPACE}`);
+  expect(e.mock.state.spaces.reminded(UPCOMING_SPACE)).toBe(true);
+  await expect.poll(enginePath).toBe(page);
+  await dock().getByRole("button", { name: "Reminder set" }).click();
+  await dock().getByRole("button", { name: "Set reminder" }).waitFor();
+  expect(e.mock.state.spaces.reminded(UPCOMING_SPACE)).toBe(false);
+  await expect.poll(enginePath).toBe(page);
+  await dock().getByRole("button", { name: "Close" }).click();
 });
 
 test("X's Space analytics show X's paywall to an account without Premium", async () => {
