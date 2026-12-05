@@ -152,6 +152,8 @@ export interface MockOptions {
   readonly chatLocked?: boolean;
   /** The account is past X's free Grok limit: X answers with its SuperGrok upsell. */
   readonly grokLimited?: boolean;
+  /** X serves the account its older Grok client (bundle.Grok) at /i/grok, not its newer one. */
+  readonly grokLegacy?: boolean;
   /**
    * X's compact layout, as in a narrow engine window: X's flows and sheets are pages of their
    * own, titled in the app bar beside its Back, not dialogs.
@@ -1202,9 +1204,15 @@ export function createMockState(options: MockOptions = {}) {
   }
 
   /** X's GraphQL answer to one request; writes go through `write`. */
+  const grok = createMockGrok(
+    options.grokLimited === true,
+    options.compact === true,
+    options.grokLegacy === true,
+  );
   const respond = (op: string, variables: Json): Json => {
     const article = articles.respond(op, variables, premium);
     if (article !== undefined) return article;
+    if (op === "GrokHistory") return grok.history();
     const b = batchFor(op, variables);
     return b === null ? { data: {} } : encodeBody(b, liveUsers(), variables);
   };
@@ -1720,7 +1728,7 @@ export function createMockState(options: MockOptions = {}) {
     /** X's Chat: conversations, requests, the pages X opened, and its passcode lock. */
     chat: createMockChat(options.chatLocked === true, people),
     /** X's Grok: its conversations, X's pick of model, Private, and its free limit. */
-    grok: createMockGrok(options.grokLimited === true, options.compact === true),
+    grok,
     /** X's Radar: whether the account has Premium, X's query limit, and its queries. */
     radar,
     /** The user's Articles on X; X gives its Articles pages only with Premium (`premium`). */

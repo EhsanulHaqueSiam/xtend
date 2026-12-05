@@ -358,6 +358,8 @@ function GrokScreen() {
   const read = grok.read;
   const page = read?.page ?? null;
   const asked = useRef(false);
+  // X's older client's Focus Mode: its conversation alone, the rail out of the way.
+  const [focus, setFocus] = useState(false);
 
   // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- moves the engine (the session view) to X's Grok page or the conversation the user opened.
   useEffect(() => {
@@ -437,7 +439,7 @@ function GrokScreen() {
     <div className="flex h-full min-h-0 bg-black">
       <section aria-label="Grok" className="flex min-w-0 flex-1 flex-col">
         {page === "other" ? (
-          <GrokLegacy />
+          <GrokLegacy focus={focus} onFocus={() => setFocus(!focus)} />
         ) : read === null || page !== "xweb" ? (
           <>
             <div className="drag-region min-h-[53px]" />
@@ -456,6 +458,7 @@ function GrokScreen() {
       <MediaViewer />
       <aside
         aria-label="Grok rail"
+        hidden={focus && page === "other"}
         className="flex w-[360px] min-w-[300px] shrink-0 flex-col border-l border-border"
       >
         {page === "other" ? (

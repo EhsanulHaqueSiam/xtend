@@ -790,7 +790,7 @@ const Model = Schema.Struct({
   more: Schema.Boolean,
 });
 export type GrokModel = typeof Model.Type;
-const decodeModels = Schema.decodeUnknownOption(
+export const decodeModels = Schema.decodeUnknownOption(
   Schema.Union([Schema.Array(Model), Schema.Struct({ failed: Schema.String })]),
 );
 

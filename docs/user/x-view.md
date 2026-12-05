@@ -115,7 +115,7 @@ Explain this post, is X's own: Grok answers beside the screen, and the arrow ope
 In Compose, Ask Grok puts your post into Grok's box for you to send, and Insert puts Grok's answer
 into the post. Grok's images show in its answers and in History's Media tab when X has it. To edit
 your profile photo with Grok, use X's Edit your photo with Imagine in Edit profile. If X still
-serves your account its older Grok page, X's page shows instead. Grok needs the desktop app. Chat reads your conversations from X's own page and opens one
+serves your account its older Grok page, Xtend draws that one too, with its model, Private, Focus Mode, and Rename and Delete under a chat's More; Delete there is at once, as in X. Grok needs the desktop app. Chat reads your conversations from X's own page and opens one
 only when you click it, since X then marks it read. What you write, react, edit or delete there
 goes through X's own controls in your session, free; what X asks next (a delete's confirm, the
 forward picker, a request's Delete) shows X's page for you to answer; so does the first message

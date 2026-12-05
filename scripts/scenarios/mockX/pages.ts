@@ -13,7 +13,7 @@ import type {
 
 import { articlesPage } from "./articles.ts";
 import { chatPage } from "./chat.ts";
-import { grokHistoryPage, grokPage } from "./grok.ts";
+import { grokHistoryPage, grokLegacyPage, grokPage } from "./grok.ts";
 import { settingsPage } from "./settings.ts";
 import {
   type GraphqlRequest,
@@ -534,6 +534,14 @@ export function route(
   if (lower === "i" && second === "grok" && third === "history") {
     const page = grokHistoryPage(state.grok);
     return { title: page.title, requests: [], render: () => page.html };
+  }
+  if (lower === "i" && second === "grok" && third === undefined && state.grok.legacy) {
+    const page = grokLegacyPage(state.grok, q.get("conversation"));
+    return {
+      title: page.title,
+      requests: [{ op: "GrokHistory", variables: {} }],
+      render: () => page.html,
+    };
   }
   if (lower === "i" && second === "grok" && (third === undefined || third === "c")) {
     const page = grokPage(state.grok, url.pathname, q.get("conversation"));
