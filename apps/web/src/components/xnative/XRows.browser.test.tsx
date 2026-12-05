@@ -10,7 +10,8 @@ import type { XWebview } from "../../state/x";
 installFakeBridge();
 const { markXReady, registerXWebview, xOverAtom, xUrlAtom } = await import("../../state/x");
 const { xPageBarAtom } = await import("../../state/xSettings");
-const { useMore, XEmpty } = await import("./XRows");
+const { XColumn } = await import("./XColumn");
+const { useMore, XEmpty, XRows } = await import("./XRows");
 
 /** A column `tall` px high in a 400 px window, and a button that plays the list reaching its end. */
 function Column({ tall, high = 400 }: { readonly tall: number; readonly high?: number }) {
@@ -128,4 +129,37 @@ it("shows X's own sign-in over the main area once X sends a signed-out session t
   await screen.getByRole("button", { name: "On Home" }).click();
   await expect.element(screen.getByText("Loading Home from X.")).toBeVisible();
   expect(xPage.elements()).toHaveLength(0);
+});
+
+it("lands where it was left on a list of rows opened again, as Back to a tab does", async () => {
+  const rows = (prefix: string) => Array.from({ length: 40 }, (_, i) => `${prefix} row ${i}`);
+  const list = (key: "a" | "b") => (
+    <div style={{ height: 600, display: "flex" }}>
+      <XColumn header={null}>
+        <XRows
+          waitKey={key}
+          items={rows(key)}
+          rowKey={(r) => r}
+          row={(r) => <p style={{ height: 80, margin: 0 }}>{r}</p>}
+          empty="Loading"
+          onReopen={() => {}}
+          paged={false}
+        />
+      </XColumn>
+    </div>
+  );
+  await using screen = await render(list("a"), { service: {} });
+  await expect.element(screen.getByText("a row 0", { exact: true })).toBeVisible();
+  const scroller = document.querySelector<HTMLElement>("[data-virtuoso-scroller]")!;
+  // This file loads no stylesheet; the column's scroller needs its own two rules to scroll.
+  Object.assign(scroller.style, { height: "600px", overflowY: "auto" });
+  scroller.scrollTo({ top: 1600, behavior: "instant" });
+  await expect.element(screen.getByText("a row 20", { exact: true })).toBeInTheDocument();
+  const left = scroller.scrollTop;
+
+  await screen.rerender(list("b"));
+  scroller.scrollTo({ top: 0, behavior: "instant" });
+  await expect.element(screen.getByText("b row 0", { exact: true })).toBeVisible();
+  await screen.rerender(list("a"));
+  await expect.poll(() => scroller.scrollTop).toBe(left);
 });

@@ -7,6 +7,7 @@ import type {
   EngineNotification,
   EnginePost,
   EngineProfileSave,
+  EngineSoccerClock,
   EngineUser,
   EngineXArticle,
 } from "@xtend/contracts";
@@ -27,14 +28,17 @@ import {
   communitySurface,
   endAnalyticsPick,
   emptyEngine,
+  gameKey,
   gameSurface,
   type EngineState,
   gifSurface,
+  hiddenSurface,
   hideTrend,
   inspirationSurface,
   listFollowing,
   listPinned,
   mergeBatch,
+  nbaPregame,
   pickAnalyticsRange,
   postOn,
   postSurface,
@@ -112,6 +116,16 @@ const batch = (
   ...extra,
 });
 
+it("keeps the last Chat badge count until X sends another, including zero", () => {
+  const viewer = { userId: "1", handle: "ann", name: "Ann", avatarUrl: null };
+  const signedIn = mergeBatch(emptyEngine, batch("Viewer", [], { viewer }));
+  const unread = mergeBatch(signedIn, batch("ViewerBadgeCounts", [], { chatUnread: 3 }));
+  expect(mergeBatch(unread, batch("HomeTimeline", [])).chatUnread).toBe(3);
+  expect(mergeBatch(unread, batch("ViewerBadgeCounts", [], { chatUnread: 0 })).chatUnread).toBe(0);
+  const other = { userId: "2", handle: "bea", name: "Bea", avatarUrl: null };
+  expect(mergeBatch(unread, batch("Viewer", [], { viewer: other })).chatUnread).toBe(0);
+});
+
 it("keeps X's order, leaves quoted posts out of the list, and holds newer posts behind the pill", () => {
   let state = mergeBatch(
     emptyEngine,
@@ -151,6 +165,18 @@ it("keeps X's order, leaves quoted posts out of the list, and holds newer posts 
   expect(state.waiting.following).toEqual(["3"]);
   state = showWaiting(state, "following");
   expect(state.lists.following).toEqual(["3", "2", "1", "0"]);
+
+  // Following sorted Popular is its own list, and the sort X shows now.
+  expect(state.followingSort).toBe("Recent");
+  state = mergeBatch(
+    state,
+    batch("HomeLatestTimeline", [post("1", "2026-10-31T01:00:00Z")], { key: "popular" }),
+  );
+  expect([state.followingSort, state.lists["following:popular"], state.lists.following]).toEqual([
+    "Popular",
+    ["1"],
+    ["3", "2", "1", "0"],
+  ]);
 
   // An operation no screen draws only feeds the store.
   state = mergeBatch(state, batch("UserFollowers", [post("7", "2026-10-29T00:00:00Z")]));
@@ -313,11 +339,17 @@ it("files pinned Home tabs, Lists, Communities and Explore tabs under their own 
     "search:Latest:from:theo",
     "search",
   ]);
+  // X's Lists tab is a search of its own, which lists Lists, not posts.
+  expect(surfacesOf({ op: "SearchTimeline", key: "Lists:react" })).toEqual([
+    "search:Lists:react",
+    "search",
+  ]);
   expect(surfacesOf({ op: "TweetDetail", key: "42" })).toEqual(["post:42", "post"]);
   expect(surfacesOf({ op: "TweetDetail", key: "42:Recency" })).toEqual([
     postSurface("42", "Recency"),
     "post",
   ]);
+  expect(surfacesOf({ op: "ModeratedTimeline", key: "42" })).toEqual([hiddenSurface("42")]);
   expect(surfacesOf({ op: "Retweeters", key: "42" })).toEqual(["reposters:42"]);
   expect(surfacesOf({ op: "Favoriters", key: "42" })).toEqual(["likers:42"]);
   expect(surfacesOf({ op: "ListMembers", key: "list:12" })).toEqual(["listMembers:12"]);
@@ -875,13 +907,47 @@ it("keeps notifications in X's order, newer on top, people by surface, and follo
   expect([...state.asked]).toEqual([["5", false]]);
   expect(askFollow(state, "5", null).asked.size).toBe(0);
 
-  // A creator's Subscriptions hold when a later response names them without saying.
+  // A timeline can carry less detail than the profile it names.
+  const profileDetails = { category: "Writer", birthday: null };
   state = mergeBatch(
     state,
-    batch("UserByScreenName", [], { users: [{ ...user("5", "theo"), offersSubscriptions: true }] }),
+    batch("UserByScreenName", [], {
+      users: [
+        {
+          ...user("5", "theo"),
+          offersSubscriptions: true,
+          subscribed: true,
+          canMessage: true,
+          profileDetails,
+        },
+      ],
+    }),
   );
   state = mergeBatch(state, batch("Other", [], { users: [user("5", "theo")] }));
-  expect(state.users.get("5")?.offersSubscriptions).toBe(true);
+  expect(state.users.get("5")).toMatchObject({
+    offersSubscriptions: true,
+    subscribed: true,
+    canMessage: true,
+    profileDetails,
+  });
+  state = mergeBatch(
+    state,
+    batch("UserByScreenName", [], {
+      users: [
+        {
+          ...user("5", "theo"),
+          subscribed: false,
+          canMessage: false,
+          profileDetails: { category: null, birthday: null },
+        },
+      ],
+    }),
+  );
+  expect(state.users.get("5")).toMatchObject({
+    subscribed: false,
+    canMessage: false,
+    profileDetails: { category: null },
+  });
 });
 
 it("keeps X's Subs prompt per profile across X's next page, until X lists posts there", () => {
@@ -1014,7 +1080,7 @@ it("keeps X's Post Analytics per post, as X last counted them", () => {
   ]);
 });
 
-const overviewAnswer = (days: number, impressions: number) => ({
+const overviewAnswer = (days: number, impressions: number, active: number | null = null) => ({
   ...batch("accountOverviewDailyQuery", []),
   key: `overview:${days}`,
   accountAnalytics: {
@@ -1022,9 +1088,11 @@ const overviewAnswer = (days: number, impressions: number) => ({
     days,
     from: "2026-10-27T00:00:00.000Z",
     daily: [{ Impressions: impressions }],
+    hours: null,
     previous: {},
     followers: 80,
     verifiedFollowers: null,
+    activeFollowers: active === null ? null : { count: active, approximate: false },
   },
 });
 
@@ -1042,6 +1110,113 @@ it("keeps X's account analytics per range and X's claim; answers never pick the 
   // X's claims every few minutes say the same, or that the account lost it.
   state = mergeBatch(state, { ...batch("GetUserClaims", []), claims: [] });
   expect(state.accountAnalytics.access).toBe(false);
+});
+
+it("keeps X's Active times per metric X's page asked them for, whatever the range", () => {
+  const audience = (days: number, metric: string, count: number) => ({
+    ...batch("audienceOverviewDataQuery", []),
+    key: `audience:${days}`,
+    accountAnalytics: {
+      kind: "audience" as const,
+      days,
+      rows: [],
+      activeMetric: metric,
+      active: [{ at: "2026-11-02T09:00:00.000Z", count }],
+    },
+  });
+  let state = mergeBatch(emptyEngine, audience(7, "Likes", 3));
+  state = mergeBatch(state, audience(7, "Impressions", 40));
+  state = mergeBatch(state, audience(28, "Likes", 5));
+  expect([...state.accountAnalytics.heatmaps].map(([m, h]) => [m, h[0]!.count])).toEqual([
+    ["Likes", 5],
+    ["Impressions", 40],
+  ]);
+});
+
+it("keeps X's active followers per window, the last 24 hours from X's overview too", () => {
+  const tile = (window: string, count: number) => ({
+    ...batch("activeFollowersTileQuery", []),
+    key: window,
+    activeFollowers: { window, count, approximate: false },
+  });
+  let state = mergeBatch(emptyEngine, overviewAnswer(7, 10, 30));
+  state = mergeBatch(state, tile("OneHour", 4));
+  state = mergeBatch(state, overviewAnswer(28, 90));
+  state = mergeBatch(state, tile("OneHour", 6));
+  expect([...state.accountAnalytics.activeFollowers].map(([w, a]) => [w, a.count])).toEqual([
+    ["OneDay", 30],
+    ["OneHour", 6],
+  ]);
+});
+
+it("keeps a post's page of X's account analytics: its totals, its audience, and the minutes X sent last", () => {
+  const post = (postAnalytics: NonNullable<EngineBatch["postAnalytics"]>) => ({
+    ...batch("postDetailsProviderRealtimeDataQuery", []),
+    key: postAnalytics.postId,
+    postAnalytics,
+  });
+  const minute = (at: string, count: number) => ({ at, type: "Displayed", count });
+  const hour = (minutes: ReadonlyArray<ReturnType<typeof minute>>) => ({
+    to: "2026-10-30T01:00:00.000Z",
+    minutes,
+  });
+  let state = mergeBatch(
+    emptyEngine,
+    post({ kind: "totals", postId: "42", metrics: { Impressions: 900 } }),
+  );
+  state = mergeBatch(state, post({ kind: "audience", postId: "42", rows: [] }));
+  state = mergeBatch(
+    state,
+    post({
+      kind: "realtime",
+      postId: "42",
+      realtime: hour([minute("2026-10-30T00:01:00.000Z", 3)]),
+    }),
+  );
+  // X asks for the whole last hour again every ten seconds: its newest answer is the hour.
+  state = mergeBatch(
+    state,
+    post({
+      kind: "realtime",
+      postId: "42",
+      realtime: hour([minute("2026-10-30T00:02:00.000Z", 5)]),
+    }),
+  );
+  state = mergeBatch(state, post({ kind: "totals", postId: "43", metrics: {} }));
+  expect(state.postStats.get("42")).toEqual({
+    totals: { Impressions: 900 },
+    audience: [],
+    realtime: hour([minute("2026-10-30T00:02:00.000Z", 5)]),
+  });
+  expect(state.postStats.get("43")).toEqual({ totals: {} });
+});
+
+it("lists X's Spaces page by page as X's list scrolls; X's first page starts the list over", () => {
+  const row = (spaceId: string) => ({
+    spaceId,
+    title: spaceId,
+    state: "Ended",
+    startedAt: null,
+    endedAt: null,
+    scheduledStart: null,
+    listening: null,
+    replays: null,
+    recorded: false,
+    speakers: 0,
+  });
+  const page = (first: boolean, more: boolean, ...ids: ReadonlyArray<string>) => ({
+    ...batch("spacesOverviewProviderQuery", []),
+    spaceAnalytics: { kind: "list" as const, first, more, spaces: ids.map(row) },
+  });
+  let state = mergeBatch(emptyEngine, page(true, true, "a1111111", "b2222222"));
+  // X's next page may repeat a Space its first listed: X lists it once.
+  state = mergeBatch(state, page(false, false, "b2222222", "c3333333"));
+  expect([state.spaceList?.map((s) => s.spaceId), state.spaceMore]).toEqual([
+    ["a1111111", "b2222222", "c3333333"],
+    false,
+  ]);
+  state = mergeBatch(state, page(true, true, "d4444444"));
+  expect([state.spaceList?.map((s) => s.spaceId), state.spaceMore]).toEqual([["d4444444"], true]);
 });
 
 it("replays the range a dev fixture says X's page shows; X's own answer says none", () => {
@@ -1100,6 +1275,12 @@ it("knows the day X's NBA schedule shows, an empty one too, and that X has not a
     clock: null,
     halftime: false,
     lastPlay: null,
+    lineScore: null,
+    boxScore: null,
+    venue: null,
+    broadcasts: null,
+    watchUrl: null,
+    odds: null,
   };
   expect(emptyEngine.nbaDay).toBe(null);
   let state = mergeBatch(emptyEngine, { ...batch("NBASchedule", []), games: [game] });
@@ -1165,6 +1346,35 @@ it("keeps a post's context and ad mark per page, and lets a thread's newer repli
     batch("TweetDetail", [post("3", "2026-10-31T01:00:00Z")], { key: "2", cursor: "t" }),
   );
   expect([at(state.lists, "post:2"), at(state.waiting, "post:2")]).toEqual([["2", "3"], []]);
+});
+
+it("keeps X's buttons under a thread's replies until the page they fetch answers", () => {
+  const at0 = "2026-10-31T00:00:00Z";
+  const more = { cursor: "m", label: "Show more replies" };
+  const spam = { cursor: "s", label: "Show probable spam" };
+  let state = mergeBatch(
+    emptyEngine,
+    batch("TweetDetail", [post("1", at0), post("2", at0)], {
+      key: "1",
+      top: "t",
+      replyMore: [more],
+    }),
+  );
+  expect(state.replyMore["post:1"]).toEqual([more]);
+  // Newer replies on top leave the button where it was.
+  state = mergeBatch(state, batch("TweetDetail", [post("5", at0)], { key: "1", cursor: "t" }));
+  expect(state.replyMore["post:1"]).toEqual([more]);
+  // Show more replies: X's next replies go under the ones shown, with X's next button.
+  state = mergeBatch(
+    state,
+    batch("TweetDetail", [post("3", at0)], { key: "1", cursor: "m", replyMore: [spam] }),
+  );
+  expect([at(state.lists, "post:1"), state.replyMore["post:1"]]).toEqual([
+    ["1", "2", "5", "3"],
+    [spam],
+  ]);
+  state = mergeBatch(state, batch("TweetDetail", [post("4", at0)], { key: "1", cursor: "s" }));
+  expect([at(state.lists, "post:1").at(-1), state.replyMore["post:1"]]).toEqual(["4", []]);
 });
 
 it("lists a pinned post X also shows quoted, in X's entry order", () => {
@@ -1374,35 +1584,62 @@ it("keeps what each response said of a game, a team's schedule, each game's day,
     clock: "00:00",
     halftime: false,
     lastPlay: { kind: "REBOUND", description: "Raptors offensive rebound" },
+    lineScore: [{ period: 1, periodType: "QUARTER", away: 30, home: 28 }],
+    boxScore: { away: { players: [], team: { points: 82 } }, home: { players: [], team: null } },
+    venue: { name: "Bay Arena", city: "Harbor City" },
+    broadcasts: ["Net One"],
+    watchUrl: "https://watch.example/41",
+    odds: null,
     ...extra,
   });
+  const odds = {
+    away: { spread: { title: "-5.5", subTitle: "-110" }, total: null, moneyLine: null },
+    home: null,
+    url: null,
+  };
   let state = mergeBatch(
     emptyEngine,
     batch("UserSportsProfile", [], { key: "20", games: [game("41"), game("40")] }),
   );
   state = mergeBatch(state, batch("NBASchedule", [], { games: [game("42"), game("41")] }));
-  // X's live re-poll names the new score only.
-  state = mergeBatch(
-    state,
+  // X's live re-poll names the new score and line score only; its odds call the odds only.
+  const lineScore = [
+    { period: 1, periodType: "QUARTER", away: 30, home: 28 },
+    { period: 2, periodType: "QUARTER", away: 25, home: 31 },
+  ];
+  const nothing = {
+    status: null,
+    startsAt: null,
+    period: null,
+    periodType: null,
+    clock: null,
+    halftime: null,
+    lastPlay: null,
+    lineScore: null,
+    boxScore: null,
+    venue: null,
+    broadcasts: null,
+    watchUrl: null,
+  };
+  state = [
     batch("NBALiveGame", [], {
       key: "41",
       games: [
         game("41", {
+          ...nothing,
           away: { ...team(null, 85), timeouts: 2, bonus: true },
           home: team(null, null),
-          status: null,
-          startsAt: null,
-          period: null,
-          periodType: null,
-          clock: null,
-          halftime: null,
-          lastPlay: null,
+          lineScore,
         }),
       ],
     }),
-  );
+    batch("NBAGameOdds", [], {
+      key: "41",
+      games: [game("41", { ...nothing, away: team(null, null), home: team(null, null), odds })],
+    }),
+  ].reduce(mergeBatch, state);
   expect(state.games.get("41")).toEqual(
-    game("41", { away: { ...team("TOR", 85), timeouts: 2, bonus: true } }),
+    game("41", { away: { ...team("TOR", 85), timeouts: 2, bonus: true }, lineScore, odds }),
   );
   expect(state.schedules.get("20")).toEqual(["41", "40"]);
   expect([state.gameDays.get("41"), state.gameDays.get("40")]).toEqual([["42", "41"], undefined]);
@@ -1424,6 +1661,181 @@ it("keeps what each response said of a game, a team's schedule, each game's day,
     at(state.lists, gameSurface("41", "Top")),
     at(state.lists, gameSurface("41", "Latest")),
   ]).toEqual([["7"], ["8"]]);
+
+  // An EPL strip is the match's matchweek. X's matchweeks name no stats or clock, so the match's
+  // own call keeps them until its live record names no minute.
+  const side = { stats: { shots_total: 9 }, players: [], manager: null };
+  const epl = (id: string, extra: Partial<EngineGame>) =>
+    game(id, {
+      ...nothing,
+      league: "epl",
+      away: team(null, null),
+      home: team(null, null),
+      ...extra,
+    });
+  const live = { status: "IN_PROGRESS", soccerClock: { minute: 68, stoppage: null } };
+  state = [
+    batch("SoccerGame", [], {
+      key: "51",
+      games: [epl("51", { ...live, soccer: { away: side, home: side } })],
+    }),
+    batch("SoccerMatchweeks", [], {
+      games: [
+        epl("50", { matchweek: 9 }),
+        epl("51", { matchweek: 10, status: "IN_PROGRESS" }),
+        epl("52", { matchweek: 10 }),
+      ],
+    }),
+  ].reduce(mergeBatch, state);
+  expect([state.gameDays.get("epl:51"), state.gameDays.get("epl:50")]).toEqual([
+    ["epl:51", "epl:52"],
+    ["epl:50"],
+  ]);
+  expect(state.games.get("epl:51")).toMatchObject({ ...live, soccer: { home: side } });
+  state = mergeBatch(
+    state,
+    batch("SoccerGame", [], {
+      key: "51",
+      games: [epl("51", { status: "COMPLETED", soccerClock: null })],
+    }),
+  );
+  expect(state.games.get("epl:51")).toMatchObject({ status: "COMPLETED", soccerClock: null });
+
+  // A football strip is the game's season week, across every schedule window X fetched, in start
+  // order. A live poll that leaves stats out keeps them; its score clears the down once X names none.
+  const nfl = (id: string, extra: Partial<EngineGame>) =>
+    game(id, {
+      ...nothing,
+      league: "nfl",
+      away: team(null, null),
+      home: team(null, null),
+      ...extra,
+    });
+  const week = (n: number) => ({ season: "regular" as const, week: n });
+  const football = { away: { stats: null, players: [] }, home: { stats: null, players: [] } };
+  const down = {
+    down: 2,
+    yardsToFirst: 7,
+    yardline: 34,
+    yardlineTeam: "HRN",
+    possession: "away" as const,
+  };
+  state = [
+    batch("NFLGameHydrate", [], {
+      key: "61",
+      games: [nfl("61", { status: "IN_PROGRESS", football, footballSituation: down })],
+    }),
+    batch("NFLSchedule", [], {
+      games: [
+        nfl("62", { footballWeek: week(9), startsAt: "2026-11-01T21:00:00.000Z" }),
+        nfl("60", { footballWeek: week(8), startsAt: "2026-10-25T17:00:00.000Z" }),
+      ],
+    }),
+    batch("NFLSchedule", [], {
+      games: [nfl("61", { footballWeek: week(9), startsAt: "2026-11-01T17:00:00.000Z" })],
+    }),
+    batch("NFLLiveGame", [], { key: "61", games: [nfl("61", { footballSituation: null })] }),
+  ].reduce(mergeBatch, state);
+  expect([state.gameDays.get("nfl:62"), state.gameDays.get("nfl:60")]).toEqual([
+    ["nfl:61", "nfl:62"],
+    ["nfl:60"],
+  ]);
+  expect(state.games.get("nfl:61")).toMatchObject({ football, footballSituation: null });
+});
+
+it("keeps a game's newest state whichever of X's answers about it lands last", () => {
+  const batches = synth().mlb!.batches;
+  const [schedule, hydrate, live] = ["MLBSchedule", "MLBGameHydrate", "MLBLiveGame"].map((op) =>
+    batches.find((b) => b.op === op)!,
+  );
+  const mlb = (order: ReadonlyArray<EngineBatch>) =>
+    order.reduce(mergeBatch, emptyEngine).games.get(gameKey("900000500031", "mlb"));
+  const inOrder = mlb([schedule!, hydrate!, live!]);
+  expect(inOrder?.mlbSituation).toMatchObject({ half: "BOTTOM", bases: ["first", "third"] });
+  // X's page asks for both at once; the starting data can answer after the live update.
+  expect(mlb([schedule!, live!, hydrate!])).toEqual(inOrder);
+
+  // The same race with a game clock: a late answer from earlier in the quarter keeps nothing.
+  const team = { abbreviation: "TOR", name: null, points: 80, timeouts: 3, bonus: null };
+  const at = (clock: string, points: number, kind: string): EngineGame => ({
+    gameId: "41",
+    league: "nhl",
+    status: "IN_PROGRESS",
+    startsAt: null,
+    away: { ...team, points },
+    home: team,
+    period: 3,
+    periodType: "PERIOD",
+    clock,
+    halftime: null,
+    lastPlay: { kind, description: kind },
+    lineScore: null,
+    boxScore: null,
+    venue: null,
+    broadcasts: null,
+    watchUrl: null,
+    odds: null,
+  });
+  const older = batch("NHLGameHydrate", [], { key: "41", games: [at("04:20", 2, "SHOT")] });
+  const newer = batch("NHLLiveGame", [], { key: "41", games: [at("01:05", 3, "GOAL")] });
+  const nhl = (order: ReadonlyArray<EngineBatch>) =>
+    order.reduce(mergeBatch, emptyEngine).games.get(gameKey("41", "nhl"));
+  expect(nhl([newer, older])).toEqual(nhl([older, newer]));
+  expect(nhl([newer, older])).toMatchObject({ clock: "01:05", away: { points: 3 } });
+
+  // A soccer clock counts up.
+  const minute = (soccerClock: EngineSoccerClock, points: number) =>
+    batch("SoccerGame", [], {
+      key: "51",
+      games: [
+        { ...at("00:00", points, "GOAL"), gameId: "51", league: "epl", clock: null, soccerClock },
+      ],
+    });
+  const epl = (order: ReadonlyArray<EngineBatch>) =>
+    order.reduce(mergeBatch, emptyEngine).games.get(gameKey("51", "epl"));
+  const late = minute({ minute: 45, stoppage: 2 }, 1);
+  expect(epl([late, minute({ minute: 45, stoppage: null }, 0)])).toEqual(epl([late]));
+  // An answer without the minute cannot be placed against one with it.
+  const unclocked = minute({ minute: 0, stoppage: null }, 2).games!.map(
+    ({ soccerClock: _, ...g }) => ({ ...g, period: 2 }),
+  );
+  expect(epl([late, batch("SoccerMatchweeks", [], { games: unclocked })])?.away.points).toBe(2);
+});
+
+it("matches NBA pregame data to the teams and date even when the season fallback arrives first", () => {
+  const now = Date.parse("2026-11-01T12:00:00.000Z");
+  const fixtures = synth().sports!.batches;
+  const gameBatch = fixtures.find((b) => b.op === "NBAGameHydrate" && b.key === "900000500005")!;
+  const game = gameBatch.games![0]!;
+  const pregame = fixtures.find((b) => b.op === "NBAMatchup")!;
+  const matchup = pregame.nbaMatchup;
+  if (matchup?.kind !== "recent") throw new Error("Missing pregame fixture");
+  const fallback = batch("NBAMatchupSeason", [], {
+    key: pregame.key,
+    nbaMatchup: {
+      kind: "season",
+      year: 2025,
+      away: matchup.away.seasonStats,
+      home: matchup.home.seasonStats,
+    },
+  });
+  const withoutStats = {
+    ...matchup,
+    hasSeasonData: false,
+    away: { ...matchup.away, seasonStats: null },
+    home: { ...matchup.home, seasonStats: null },
+  };
+  let state = [fallback, { ...pregame, nbaMatchup: withoutStats }, gameBatch].reduce(
+    mergeBatch,
+    emptyEngine,
+  );
+  expect(nbaPregame(state, game, now)).toMatchObject({ away: matchup.away, home: matchup.home });
+  expect(nbaPregame(state, { ...game, startsAt: "2026-12-28T12:00:00.000Z" }, now)).toBeNull();
+  expect(nbaPregame(state, { ...game, away: game.home, home: game.away }, now)).toBeNull();
+
+  const latest = { ...withoutStats, hasSeasonData: true };
+  state = mergeBatch(state, { ...pregame, nbaMatchup: latest });
+  expect(nbaPregame(state, game, now)).toEqual(latest);
 });
 
 it("keeps X's bookmark folders in X's order as X's dialogs and rows change them, each folder's posts under it", () => {
@@ -1491,6 +1903,7 @@ it("keeps X's Radar: its list in X's order, a query's days as X finishes countin
     query: `q${id}`,
     createdAt: "2026-10-28T09:00:00.000Z",
     preview: [],
+    alerts: false,
   });
   const day = (d: string, count: number | null) => ({ at: `2026-11-0${d}T00:00:00.000Z`, count });
   const listed = mergeBatch(
@@ -1499,7 +1912,10 @@ it("keeps X's Radar: its list in X's order, a query's days as X finishes countin
   );
   // X still counted the oldest day; its next answer for those days fills it in.
   const counted = [
-    batch("insightsConfigQuery", [], { radarLimit: 3 }),
+    batch("insightsConfigQuery", [], {
+      radarLimit: 3,
+      radarConfig: { days: 30, hourly: true, alerts: true },
+    }),
     batch("usePostCountQuery", [], { key: "1", radarCounts: [day("1", null), day("2", 7)] }),
     batch("usePostCountQuery", [], { key: "1", radarCounts: [day("1", 9), day("2", null)] }),
   ].reduce(mergeBatch, listed);
@@ -1512,31 +1928,48 @@ it("keeps X's Radar: its list in X's order, a query's days as X finishes countin
     counted,
     batch("deleteInsightButtonMutation", [], { radarDeleted: "2" }),
   );
+  // A rename and an alerts toggle X took change the query in place; an alerts toggle keeps its title.
+  const changed = [
+    batch("insightProviderUpdateMutation", [], {
+      radarUpdated: { id: "1", title: "Crypto", alerts: false },
+    }),
+    batch("toggleAlertNotificationMutation", [], { radarUpdated: { id: "1", alerts: true } }),
+  ].reduce(mergeBatch, counted);
   expect([
+    changed.radar.queries.get("1"),
+    counted.radar.config,
     deleted.radar.list,
     counted.radar.list,
     counted.radar.limit,
     counted.radar.counts.get("1"),
     nextDay.radar.counts.get("1"),
-  ]).toEqual([["1"], ["2", "1"], 3, [day("1", 9), day("2", 7)], [day("2", 8), day("3", 2)]]);
+  ]).toEqual([
+    { ...query("1"), title: "Crypto", alerts: true },
+    { days: 30, hourly: true, alerts: true },
+    ["1"],
+    ["2", "1"],
+    3,
+    [day("1", 9), day("2", 7)],
+    [day("2", 8), day("3", 2)],
+  ]);
 
   // A new visit's first page is X's ranking now, not one behind a pill.
-  const surface = radarSurface("q1");
+  const surface = radarSurface("q1", "Top", "2026-10-27");
   const first = mergeBatch(
     emptyEngine,
-    batch("postListQuery", [post("5", "2026-11-01T00:00:00Z")], { key: "radar:Top:q1" }),
+    batch("postListQuery", [post("5", "2026-11-01T00:00:00Z")], { key: "radar:Top:2026-10-27:q1" }),
   );
   const again = mergeBatch(
     first,
     batch("postListQuery", [post("6", "2026-11-02T00:00:00Z"), post("5", "2026-11-01T00:00:00Z")], {
-      key: "radar:Top:q1",
+      key: "radar:Top:2026-10-27:q1",
     }),
   );
   const liked = { ...post("7", "2026-11-01T00:00:00Z"), liked: true };
   const home = mergeBatch(emptyEngine, batch("HomeTimeline", [liked]));
   const radar = mergeBatch(
     home,
-    batch("postListQuery", [post("7", "2026-11-01T00:00:00Z")], { key: "radar:Top:q1" }),
+    batch("postListQuery", [post("7", "2026-11-01T00:00:00Z")], { key: "radar:Top:2026-10-27:q1" }),
   );
   expect([
     at(first.lists, surface),
@@ -1668,4 +2101,68 @@ it("swaps a version in without a phantom pill, merges both threads, and puts a r
   state = mergeBatch(state, batch("CreateTweet", [reply("950", "701")]));
   expect(at(state.lists, postSurface("703"))).toEqual(["703", "950", "900", "600"]);
   expect(state.posts.get("703")?.metrics.replies).toBe(1);
+});
+
+it("lists X's broadcasts page by page as X's list scrolls, and keeps each range's hours", () => {
+  const row = (broadcastId: string) => ({
+    broadcastId,
+    title: broadcastId,
+    state: "Ended",
+    startedAt: null,
+    endedAt: null,
+    scheduledStart: null,
+    imageUrl: null,
+    views: 0,
+    viewers: 0,
+    minutesWatched: 0,
+  });
+  const page = (first: boolean, more: boolean, ...ids: ReadonlyArray<string>) => ({
+    ...batch("liveOverviewProviderQuery", []),
+    liveAnalytics: { kind: "list" as const, first, more, broadcasts: ids.map(row) },
+  });
+  let state = mergeBatch(emptyEngine, page(true, true, "1aaaaaaaaaaaa", "1bbbbbbbbbbbb"));
+  // X's next page may repeat a broadcast its first listed: X lists it once.
+  state = mergeBatch(state, page(false, false, "1bbbbbbbbbbbb", "1cccccccccccc"));
+  expect([state.broadcastList?.map((b) => b.broadcastId), state.broadcastMore]).toEqual([
+    ["1aaaaaaaaaaaa", "1bbbbbbbbbbbb", "1cccccccccccc"],
+    false,
+  ]);
+  state = mergeBatch(state, page(true, true, "1dddddddddddd"));
+  expect([state.broadcastList?.map((b) => b.broadcastId), state.broadcastMore]).toEqual([
+    ["1dddddddddddd"],
+    true,
+  ]);
+
+  const hours = (days: number, views: number) => ({
+    ...batch("liveDetailsTimeSeriesQuery", []),
+    key: `1aaaaaaaaaaaa:${days}`,
+    liveAnalytics: {
+      kind: "hours" as const,
+      broadcastId: "1aaaaaaaaaaaa",
+      from: "2026-11-24T06:00:00.000Z",
+      days,
+      hours: [{ at: "2026-11-24T06:00:00.000Z", views, minutesWatched: 0 }],
+    },
+  });
+  state = mergeBatch(state, hours(2, 40));
+  state = mergeBatch(state, hours(7, 90));
+  expect([...state.broadcastHours].map(([k, h]) => [k, h.days, h.hours[0]!.views])).toEqual([
+    ["1aaaaaaaaaaaa:2", 2, 40],
+    ["1aaaaaaaaaaaa:7", 7, 90],
+  ]);
+});
+
+it("holds X's rate limit apart from the lists, so they keep what X sent before it", () => {
+  const listed = mergeBatch(
+    emptyEngine,
+    batch("HomeTimeline", [post("1", "2026-10-29T00:00:00Z")]),
+  );
+  const limited = mergeBatch(
+    listed,
+    batch("HomeTimeline", [], { rateLimitedUntil: "2026-12-04T10:07:00.000Z" }),
+  );
+  expect([limited.rateLimitedUntil, limited.lists]).toEqual([
+    "2026-12-04T10:07:00.000Z",
+    listed.lists,
+  ]);
 });

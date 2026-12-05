@@ -67,8 +67,16 @@ it("prices Post now free through the session, but a slot fill at the API's price
 it("prices a clicked post free whatever its reply setting, as X's own composer sets it", () => {
   const thread = [{ text: "open" }, { text: "closed", replySettings: "following" as const }];
   expect(postCosts(rates, thread, [], null, true)).toEqual([0, 0]);
-  // Unattended, nothing but media goes through the session.
   expect(postCosts(rates, thread, [], null, false)).toEqual([rates.post, rates.post]);
+  // Unattended, the API uploads media at its own price: an image and its alt text, a video in parts.
+  const media = [
+    { blockIndex: 0, kind: "image" as const, alt: "our desk" },
+    { blockIndex: 1, kind: "video" as const, alt: "" },
+  ];
+  expect(postCosts(rates, thread, media, null, true)).toEqual([0, 0]);
+  const [image, video] = postCosts(rates, thread, media, null, false);
+  expect(image).toBeCloseTo(rates.post + rates.mediaUpload + rates.mediaAlt);
+  expect(video).toBeCloseTo(rates.post + 6 * rates.mediaUpload + rates.mediaStatus);
 });
 
 it("prices the editor's Post now through the session, and Queue and Schedule at the API's rate", async () => {

@@ -1,12 +1,20 @@
 import type {
+  EngineAbout,
   EngineAccountAnalytics,
+  EngineActiveFollowers,
+  EngineAudienceRow,
   EngineArticle,
   EngineArticleBlock,
   EngineXArticle,
   EngineRecord,
   EngineBatch,
+  EngineBirthday,
   EngineBookmarkFolder,
+  EngineBoxPlayer,
+  EngineBoxSide,
+  EngineBroadcastCounts,
   EngineBroadcastRow,
+  EngineBroadcastViews,
   EngineCard,
   EngineCommunity,
   EngineCommunityAdmin,
@@ -16,23 +24,38 @@ import type {
   EngineExploreTab,
   EngineFolderChange,
   EngineGame,
+  EngineGameOdds,
   EngineGameTeam,
   EngineGif,
   EngineHomeTab,
   EngineLink,
   EngineList,
   EngineMedia,
+  EngineMlbBoxSide,
+  EngineMlbDecision,
+  EngineMlbSituation,
   EngineModule,
+  EngineNbaMatchup,
+  EngineNbaMatchupSide,
   EngineNotification,
+  EngineOddsMarket,
+  EngineOddsSide,
   EnginePeopleSection,
   EnginePoll,
   EnginePost,
   EnginePrompt,
+  EngineReplyMore,
   EngineRadarCount,
   EngineRadarQuery,
   EngineReportCase,
+  EngineFootballPlayer,
+  EngineFootballSide,
+  EngineFootballTeamGroup,
+  EngineSoccerPlayer,
+  EngineSoccerSide,
   EngineSpace,
   EngineSpacePerson,
+  EngineStatLine,
   EngineTrend,
   EngineUser,
   EngineViewer,
@@ -601,6 +624,7 @@ function readUser(value: unknown): EngineUser | undefined {
   const pinned = arr(record(user.pinned_items).tweet_ids_str ?? legacy.pinned_tweet_ids_str);
   const privacy = record(user.privacy);
   const flag = (a: unknown, b: unknown) => (typeof a === "boolean" ? a : b === true);
+  const canMessage = record(user.dm_permissions).can_dm ?? legacy.can_dm;
   return {
     userId,
     handle: handle.toLowerCase(),
@@ -635,6 +659,27 @@ function readUser(value: unknown): EngineUser | undefined {
     ...(typeof user.super_follow_eligible === "boolean"
       ? { offersSubscriptions: user.super_follow_eligible }
       : {}),
+    ...(typeof user.super_following === "boolean" ? { subscribed: user.super_following } : {}),
+    ...(typeof canMessage === "boolean" ? { canMessage } : {}),
+  };
+}
+
+function readBirthday(value: unknown): EngineBirthday | null {
+  const birthdate = record(value);
+  const { day, month, year } = birthdate;
+  if (typeof month !== "number" || !Number.isInteger(month) || month < 1 || month > 12) return null;
+  const fullYear =
+    typeof year === "number" && Number.isInteger(year) && year >= 1000 && year <= 9999
+      ? year
+      : null;
+  const lastDay = new Date(Date.UTC(fullYear ?? 2000, month, 0)).getUTCDate();
+  if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > lastDay) return null;
+  return {
+    day,
+    month,
+    year: fullYear,
+    visibility: asString(birthdate.visibility) ?? null,
+    yearVisibility: asString(birthdate.year_visibility) ?? null,
   };
 }
 
@@ -658,7 +703,9 @@ function trendUrl(raw: string | undefined, name: string): string {
       : `https://x.com/search?q=${encodeURIComponent(q)}&src=trend_click`;
   }
   const trending = /^twitter:\/\/trending\/(\d{1,25})$/.exec(raw);
-  return trending === null ? fallback : `https://x.com/i/trending/${trending[1]}`;
+  if (trending !== null) return `https://x.com/i/trending/${trending[1]}`;
+  const event = /^twitter:\/\/events\/timeline\/(\d{1,25})$/.exec(raw);
+  return event === null ? fallback : `https://x.com/i/events/${event[1]}`;
 }
 
 function readTrend(item: Json, group: string | null): EngineTrend | undefined {
@@ -671,6 +718,20 @@ function readTrend(item: Json, group: string | null): EngineTrend | undefined {
     context: asString(meta.domain_context) ?? asString(social.text) ?? null,
     url: trendUrl(asString(record(item.trend_url).url) ?? asString(record(meta.url).url), name),
     images: arr(social.contextImageUrls).filter((u) => typeof u === "string"),
+    group,
+  };
+}
+
+/** X's event row (TimelineEventSummary): its title, and the event page its link opens. */
+function readExploreEvent(item: Json, group: string | null): EngineTrend | undefined {
+  const name = asString(item.title);
+  if (name === undefined) return undefined;
+  return {
+    kind: "event",
+    name,
+    context: asString(item.supporting_text) ?? asString(item.time_string) ?? null,
+    url: trendUrl(asString(record(item.url).url), name),
+    images: [],
     group,
   };
 }
@@ -985,6 +1046,13 @@ function readSection(entry: Json): EnginePeopleSection | undefined {
 
 const flag = (value: unknown) => (typeof value === "boolean" ? value : null);
 
+const sportsDate = (value: unknown) => {
+  const ms = asCount(value);
+  if (ms === null || ms === 0) return null;
+  const date = new Date(ms);
+  return Number.isFinite(date.getTime()) ? date : null;
+};
+
 /**
  * An NBA game in any of X's shapes for it: a card in a team's schedule, a game on the day's
  * scoreboard, or the game's own hydrate and live calls, whose re-polls carry only the score and
@@ -997,7 +1065,9 @@ function readGame(game: Json): EngineGame | undefined {
   const summary = record(game.summary);
   const side = (at: "away" | "home"): EngineGameTeam => {
     const team = record(summary[at]);
+    const teamId = asString(record(team.team).rest_id);
     return {
+      ...(teamId !== undefined && X_ID.test(teamId) ? { teamId } : {}),
       abbreviation: asString(team.abbreviation) ?? null,
       name: asString(team.name) ?? null,
       points: asCount(live[`${at}_points`]) ?? asCount(team.points),
@@ -1015,11 +1085,10 @@ function readGame(game: Json): EngineGame | undefined {
       undefined,
     );
   const description = asString(last?.description);
-  const ms = asString(summary.scheduled_ms);
   return {
     gameId,
     status: asString(live.status) ?? asString(summary.status) ?? null,
-    startsAt: ms !== undefined && /^\d+$/.test(ms) ? new Date(Number(ms)).toISOString() : null,
+    startsAt: sportsDate(summary.scheduled_ms)?.toISOString() ?? null,
     away: side("away"),
     home: side("home"),
     period: asCount(live.quarter) ?? asCount(summary.quarter),
@@ -1027,6 +1096,889 @@ function readGame(game: Json): EngineGame | undefined {
     clock: asString(live.clock) ?? asString(summary.clock) ?? null,
     halftime: flag(live.halftime),
     lastPlay: description === undefined ? null : { kind: asString(last?.kind) ?? "", description },
+    ...readGameDetail(game),
+    odds: null,
+  };
+}
+
+const NHL_GAME_CALLS = /^(NHLGameHydrate|NHLLiveGame|NHLGameOdds|NHLSchedule)$/;
+const MLB_GAME_CALLS = /^(MLBGameHydrate|MLBLiveGame|MLBGameOdds|MLBSchedule)$/;
+
+function readNhlGame(game: Json, gameId: string): EngineGame {
+  const summary = record(game.summary);
+  const live = record(game.live);
+  const line = record(game.line_score);
+  const box = record(game.boxscore);
+  const side = (at: "away" | "home"): EngineGameTeam => {
+    const team = record(summary[at]);
+    const shots =
+      asCount(record(line[at]).shots) ?? asCount(live[`${at}_shots`]) ?? asCount(team.shots);
+    return {
+      abbreviation: asString(team.abbreviation) ?? null,
+      name: asString(team.name) ?? null,
+      points: asCount(live[`${at}_goals`]) ?? asCount(team.goals),
+      ...(shots === null ? {} : { shots }),
+      timeouts: null,
+      bonus: null,
+    };
+  };
+  return {
+    ...unknownGame(gameId),
+    ...readGameInfo(game),
+    league: "nhl",
+    status: asString(live.status) ?? asString(summary.status) ?? null,
+    startsAt: sportsDate(summary.scheduled_ms)?.toISOString() ?? null,
+    away: side("away"),
+    home: side("home"),
+    period: asCount(live.period) ?? asCount(summary.period),
+    periodType: asString(live.period_type) ?? asString(summary.period_type) ?? null,
+    clock: asString(live.clock) ?? asString(summary.clock) ?? null,
+    lineScore: readGamePeriods(line.periods, "goals"),
+    boxScore:
+      isRecord(box.away) && isRecord(box.home)
+        ? { away: readBoxSide(box.away, "skaters"), home: readBoxSide(box.home, "skaters") }
+        : null,
+  };
+}
+
+function readNhlGames(op: string, variables: Json, data: Json): ReadonlyArray<EngineGame> {
+  if (op === "NHLSchedule")
+    return arr(record(data.nhl_schedule).games).flatMap((value) => {
+      const game = record(value);
+      const id = asString(game.rest_id);
+      return id !== undefined && X_ID.test(id) ? [readNhlGame(game, id)] : [];
+    });
+  const id = asString(variables.rest_id);
+  if (id === undefined || !X_ID.test(id)) return [];
+  const game = record(data.nhl_game);
+  if (game.rest_id != null && game.rest_id !== id) return [];
+  if (op === "NHLGameOdds") {
+    const odds = readOdds(game.betting_odds_v2);
+    return odds === null ? [] : [{ ...unknownGame(id), league: "nhl", odds }];
+  }
+  return [game.summary, game.live, game.line_score, game.boxscore].some(isRecord)
+    ? [readNhlGame(game, id)]
+    : [];
+}
+
+function readMlbSituation(live: Json): EngineMlbSituation | undefined {
+  const outs = asCount(live.outs);
+  const halfOver = live.half_over === true || (outs !== null && outs >= 3);
+  const lastPlay = record(live.last_play);
+  const lastInning = asCount(lastPlay.inning);
+  const useLast = halfOver && lastInning !== null && lastPlay.half != null;
+  const inning = useLast ? lastInning : asCount(live.inning);
+  const half = useLast ? lastPlay.half : live.half;
+  if (inning === null || inning < 1 || (half !== "TOP" && half !== "BOTTOM")) return;
+  const bases = (["first", "second", "third"] as const).filter(
+    (base) => !halfOver && live[`on_${base}`] != null,
+  );
+  return {
+    inning,
+    half,
+    halfOver,
+    balls: asCount(live.balls),
+    strikes: asCount(live.strikes),
+    outs,
+    bases,
+    batter: nonblank(record(live.batter).name),
+    pitcher: nonblank(record(live.pitcher).name),
+    pitchCount: asCount(record(live.pitcher).pitch_count),
+  };
+}
+
+function readMlbBoxSide(side: Json): EngineMlbBoxSide {
+  const player = (row: Json) => {
+    const playerId = asString(record(row.player).rest_id);
+    const name = nonblank(row.name);
+    return playerId !== undefined && X_ID.test(playerId) && name !== null
+      ? { playerId, name, position: nonblank(row.position), stats: statLine(row.stats) }
+      : undefined;
+  };
+  return {
+    batting: arr(side.batting)
+      .filter(isRecord)
+      .flatMap((row) => player(row) ?? []),
+    pitching: arr(side.pitching)
+      .filter(isRecord)
+      .flatMap((row) => {
+        const pitcher = player(row);
+        return pitcher === undefined ? [] : [{ ...pitcher, decision: nonblank(row.decision) }];
+      }),
+    teamBatting: statLine(side.team_batting),
+    leftOnBase: asCount(side.left_on_base),
+  };
+}
+
+function readMlbGame(game: Json, gameId: string): EngineGame {
+  const summary = record(game.summary);
+  const live = record(game.live);
+  const line = record(game.line_score);
+  const box = record(game.boxscore);
+  const side = (at: "away" | "home"): EngineGameTeam => {
+    const team = record(summary[at]);
+    const teamId = asString(record(team.team).rest_id);
+    const total = (stat: "runs" | "hits" | "errors") =>
+      asCount(live[`${at}_${stat}`]) ??
+      asCount(team[stat]) ??
+      asCount(record(line[at])[stat]) ??
+      asCount(record(box[at])[stat]);
+    const hits = total("hits");
+    const errors = total("errors");
+    return {
+      ...(teamId !== undefined && X_ID.test(teamId) ? { teamId } : {}),
+      abbreviation: nonblank(team.abbreviation),
+      name: nonblank(team.name),
+      points: total("runs"),
+      ...(hits === null ? {} : { hits }),
+      ...(errors === null ? {} : { errors }),
+      timeouts: null,
+      bonus: null,
+    };
+  };
+  const situation = readMlbSituation(live);
+  const decisions = record(game.decisions);
+  return {
+    ...unknownGame(gameId),
+    ...readGameInfo(game),
+    league: "mlb",
+    status: nonblank(live.status) ?? nonblank(summary.status),
+    startsAt:
+      summary.status === "TBD" ? null : (sportsDate(summary.scheduled_ms)?.toISOString() ?? null),
+    away: side("away"),
+    home: side("home"),
+    period: asCount(live.final_inning) ?? situation?.inning ?? asCount(live.inning),
+    lineScore: Array.isArray(line.innings)
+      ? line.innings.filter(isRecord).flatMap((row) => {
+          const period = asCount(row.inning);
+          return period === null || period < 1
+            ? []
+            : [
+                {
+                  period,
+                  periodType: "INNING",
+                  away: asCount(row.away_runs),
+                  home: asCount(row.home_runs),
+                },
+              ];
+        })
+      : null,
+    ...(isRecord(box.away) && isRecord(box.home)
+      ? { mlbBoxScore: { away: readMlbBoxSide(box.away), home: readMlbBoxSide(box.home) } }
+      : {}),
+    ...(situation === undefined ? {} : { mlbSituation: situation }),
+    ...(isRecord(game.decisions)
+      ? {
+          mlbDecisions: (["win", "loss", "save"] as const).flatMap(
+            (kind): ReadonlyArray<EngineMlbDecision> => {
+              const row = record(decisions[kind]);
+              const name = nonblank(row.name);
+              if (name === null) return [];
+              const era = typeof row.era === "number" && Number.isFinite(row.era) ? row.era : null;
+              return kind === "save"
+                ? [{ kind, name, era, saves: asCount(row.saves) }]
+                : [{ kind, name, era, wins: asCount(row.wins), losses: asCount(row.losses) }];
+            },
+          ),
+        }
+      : {}),
+  };
+}
+
+function readMlbGames(op: string, variables: Json, data: Json): ReadonlyArray<EngineGame> {
+  if (op === "MLBSchedule")
+    return arr(record(data.mlb_schedule).games)
+      .filter(isRecord)
+      .flatMap((game) => {
+        const id = asString(game.rest_id);
+        return id !== undefined && X_ID.test(id) ? [readMlbGame(game, id)] : [];
+      });
+  const id = asString(variables.rest_id);
+  if (id === undefined || !X_ID.test(id)) return [];
+  const game = record(data.mlb_game);
+  if (game.rest_id != null && game.rest_id !== id) return [];
+  if (op === "MLBGameOdds") {
+    const odds = readOdds(game.betting_odds_v2);
+    return odds === null ? [] : [{ ...unknownGame(id), league: "mlb", odds }];
+  }
+  return [game.summary, game.live, game.line_score, game.boxscore, game.decisions].some(isRecord)
+    ? [readMlbGame(game, id)]
+    : [];
+}
+
+const SOCCER_CALLS = /^(SoccerGame|SoccerGameOdds|SoccerMatchweeks|SoccerSchedule)$/;
+
+/** X's soccer statuses in the other leagues' words; X counts halftime as live. */
+const SOCCER_STATUS: Readonly<Record<string, string>> = {
+  abandoned: "CANCELLED",
+  halftime: "IN_PROGRESS",
+};
+
+/** X's soccer clock rule: "67:12" is the 68th minute, "00:00" no minute at all. */
+function soccerMinute(value: unknown): number | null {
+  const clock = /^(\d+):(\d+)$/.exec(asString(value) ?? "");
+  if (clock === null) return null;
+  const [minutes, seconds] = [Number(clock[1]), Number(clock[2])];
+  return minutes === 0 && seconds === 0 ? null : seconds > 0 ? minutes + 1 : minutes;
+}
+
+/** X turns "Vale, Ines" into "Ines Vale". */
+function soccerName(value: unknown): string | null {
+  const name = nonblank(value);
+  const parts = name?.split(", ");
+  return parts?.length === 2 ? `${parts[1]} ${parts[0]}` : name;
+}
+
+/** X's `{ key, value }` statistics, each rounded as X shows it. */
+const soccerStats = (value: unknown): EngineStatLine =>
+  Object.fromEntries(
+    arr(value)
+      .filter(isRecord)
+      .flatMap((s) =>
+        typeof s.key === "string" && typeof s.value === "number" && Number.isFinite(s.value)
+          ? [[s.key, Math.round(s.value)]]
+          : [],
+      ),
+  );
+
+function readSoccerSide(game: Json, at: "away" | "home"): EngineSoccerSide {
+  const lineup = record(record(game.lineups)[at]);
+  const listed = arr(lineup.players).filter(isRecord);
+  const idOf = (p: Json) => nonblank(record(p.player).rest_id) ?? nonblank(p.sportradar_id);
+  const order = new Map(listed.map((p, i) => [idOf(p), i]));
+  const team = arr(record(game.match_statistics).teams)
+    .filter(isRecord)
+    .find((t) => t.qualifier === at);
+  const players = arr(team?.players)
+    .filter(isRecord)
+    .flatMap((p): ReadonlyArray<EngineSoccerPlayer> => {
+      const playerId = idOf(p);
+      const name = soccerName(p.name);
+      if (playerId === null || name === null) return [];
+      const spot = listed[order.get(playerId) ?? -1];
+      const jersey = asCount(spot?.jersey_number);
+      return [
+        {
+          playerId,
+          name,
+          jersey: jersey === null ? null : String(jersey),
+          position: nonblank(spot?.type),
+          starter: p.starter === true,
+          stats: soccerStats(p.statistics),
+        },
+      ];
+    })
+    .toSorted(
+      (a, b) =>
+        (order.get(a.playerId) ?? Number.MAX_SAFE_INTEGER) -
+        (order.get(b.playerId) ?? Number.MAX_SAFE_INTEGER),
+    );
+  return {
+    stats: team === undefined ? null : soccerStats(team.statistics),
+    players,
+    manager: soccerName(lineup.manager_name),
+  };
+}
+
+/** An EPL match from X's soccer calls: the game's own, or one in its matchweeks or schedule. */
+function readSoccerGame(game: Json, gameId: string): EngineGame {
+  const summary = record(game.summary);
+  const live = record(game.live);
+  const raw = asString(live.status) ?? asString(summary.status);
+  const side = (at: "away" | "home"): EngineGameTeam => {
+    const team = record(summary[at]);
+    const club = record(team.team);
+    const info = record(club.team_information);
+    const teamId = asString(club.rest_id);
+    return {
+      ...(teamId !== undefined && X_ID.test(teamId) ? { teamId } : {}),
+      abbreviation:
+        nonblank(info.abbreviation) ??
+        nonblank(team.abbreviation) ??
+        nonblank(info.short_name) ??
+        nonblank(info.team_name),
+      name: nonblank(info.short_name) ?? nonblank(info.team_name) ?? nonblank(team.name),
+      points: asCount(live[`${at}_goals`]) ?? asCount(team.goals),
+      timeouts: null,
+      bonus: null,
+    };
+  };
+  const minute = soccerMinute(live.match_clock);
+  const venue = nonblank(summary.venue_name);
+  return {
+    ...unknownGame(gameId),
+    league: "epl",
+    status: raw === undefined ? null : (SOCCER_STATUS[raw] ?? raw.toUpperCase()),
+    halftime: raw === undefined ? null : raw === "halftime",
+    startsAt: sportsDate(summary.scheduled_ms)?.toISOString() ?? null,
+    away: side("away"),
+    home: side("home"),
+    period: asCount(live.period),
+    periodType: nonblank(live.period_type),
+    venue: venue === null ? null : { name: venue, city: null },
+    ...(typeof live.match_clock === "string"
+      ? {
+          soccerClock:
+            minute === null ? null : { minute, stoppage: soccerMinute(live.stoppage_time_played) },
+        }
+      : {}),
+    ...(isRecord(game.match_statistics) || isRecord(game.lineups)
+      ? { soccer: { away: readSoccerSide(game, "away"), home: readSoccerSide(game, "home") } }
+      : {}),
+  };
+}
+
+function readSoccerGames(op: string, variables: Json, data: Json): ReadonlyArray<EngineGame> {
+  const listed = (games: unknown, matchweek?: number) =>
+    arr(games)
+      .filter(isRecord)
+      .flatMap((game) => {
+        const id = asString(game.rest_id);
+        return id !== undefined && X_ID.test(id)
+          ? [{ ...readSoccerGame(game, id), ...(matchweek === undefined ? {} : { matchweek }) }]
+          : [];
+      });
+  if (op === "SoccerMatchweeks")
+    return arr(record(data.soccer_matchweeks).matchweeks)
+      .filter(isRecord)
+      .flatMap((week, i) => listed(week.games, asCount(week.index) ?? i));
+  if (op === "SoccerSchedule") return listed(record(data.soccer_games_schedule).games);
+  const id = asString(variables.rest_id);
+  if (id === undefined || !X_ID.test(id)) return [];
+  const game = record(data.soccer_game);
+  if (game.rest_id != null && game.rest_id !== id) return [];
+  if (op === "SoccerGameOdds") {
+    const odds = readOdds(game.betting_odds);
+    return odds === null ? [] : [{ ...unknownGame(id), league: "epl", odds }];
+  }
+  return [game.summary, game.live, game.match_statistics, game.lineups].some(isRecord)
+    ? [readSoccerGame(game, id)]
+    : [];
+}
+
+/** NFL and NCAAFB share X's football game page, each with its own calls in the same shape. */
+const FOOTBALL_CALLS = /^(NFL|NCAAFB)(GameHydrate|LiveGame|GameOdds|Schedule)$/;
+
+/** X's football statuses ("Inprogress", "Closed") in the other leagues' words. */
+function footballStatus(value: unknown): string | null {
+  const raw = asString(value)
+    ?.replace(/[^A-Za-z]/g, "")
+    .toLowerCase();
+  switch (raw) {
+    case undefined:
+    case "":
+      return null;
+    case "closed":
+    case "complete":
+    case "final":
+      return "COMPLETED";
+    case "inprogress":
+    case "live":
+    case "halftime":
+      return "IN_PROGRESS";
+    case "cancelled":
+    case "delayed":
+    case "postponed":
+    case "suspended":
+      return raw.toUpperCase();
+    default:
+      return "SCHEDULED";
+  }
+}
+
+/** X's football clock: "00:08:12" shows as "08:12", anything past a quarter as "15:00". */
+function footballClock(value: unknown): string | null {
+  const clock = nonblank(value);
+  const parts = clock?.split(":");
+  if (clock === null || parts?.length !== 3) return clock;
+  const [hours, minutes] = parts.map(Number);
+  return (hours ?? 0) > 0 || (minutes ?? 0) > 15 ? "15:00" : parts.slice(1).join(":");
+}
+
+/** X's start: milliseconds, or a date it can parse. */
+const footballDate = (value: unknown) => {
+  const ms = sportsDate(value);
+  if (ms !== null) return ms;
+  const parsed = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(parsed) ? new Date(parsed) : null;
+};
+
+const FOOTBALL_SEASON: Readonly<Record<string, "pre" | "regular" | "post">> = {
+  Preseason: "pre",
+  RegularSeason: "regular",
+  Postseason: "post",
+  pre: "pre",
+  regular: "regular",
+  post: "post",
+};
+
+const FOOTBALL_GROUPS = [
+  "passing",
+  "rushing",
+  "receiving",
+  "kick_returns",
+  "punt_returns",
+  "int_returns",
+  "defense",
+  "field_goals",
+  "extra_points",
+  "punts",
+] as const;
+
+function readFootballSide(side: Json): EngineFootballSide {
+  const stats = record(side.game_stats);
+  const groups = {
+    first_downs: statLine(stats.first_downs),
+    thirddown: statLine(record(stats.efficiency).thirddown),
+    fumbles: statLine(stats.fumbles),
+    passing: statLine(stats.passing),
+    penalties: statLine(stats.penalties),
+    rushing: statLine(stats.rushing),
+    summary: statLine(stats.summary),
+  };
+  const sent = Object.entries(groups).filter(
+    (kv): kv is [EngineFootballTeamGroup, EngineStatLine] => kv[1] !== null,
+  );
+  return {
+    stats: sent.length === 0 ? null : Object.fromEntries(sent),
+    players: arr(side.players)
+      .filter(isRecord)
+      .flatMap((row): ReadonlyArray<EngineFootballPlayer> => {
+        const player = record(row.player);
+        const info = record(player.player_information);
+        const meta = record(player.player_metadata);
+        const playerId = asString(player.rest_id);
+        // X names a player by full name, else short name.
+        const name = nonblank(info.name) ?? nonblank(info.short_name);
+        if (playerId === undefined || !X_ID.test(playerId) || name === null) return [];
+        const lines = FOOTBALL_GROUPS.flatMap((group) => {
+          const line = statLine(row[group]);
+          return line === null ? [] : [[group, line] as const];
+        });
+        return [
+          {
+            playerId,
+            name,
+            position: nonblank(meta.position),
+            jersey: nonblank(meta.jersey),
+            stats: Object.fromEntries(lines),
+          },
+        ];
+      }),
+  };
+}
+
+/**
+ * A football game from X's NFL or NCAAFB calls: the game's own, or one in the schedule. X names
+ * its sides by the score's summaries and finds each in `basic_data.teams`.
+ */
+function readFootballGame(
+  game: Json,
+  gameId: string,
+  league: "nfl" | "ncaafb",
+  scheduled = false,
+): EngineGame {
+  const basic = record(game.basic_data);
+  const score = record(game.score);
+  const summaries = record(score.team_score_summaries);
+  // X's teams: `basic_data`'s, plus any only the score's summaries name.
+  const scored = [summaries.away_team, summaries.home_team].map((t) => record(record(t).team));
+  const listed = arr(basic.teams).filter(isRecord);
+  const teams = [
+    ...listed,
+    ...scored.filter(
+      (t) =>
+        Object.keys(t).length > 0 &&
+        !listed.some((l) => t.rest_id != null && l.rest_id === t.rest_id),
+    ),
+  ];
+  const byId = (id: unknown) =>
+    id == null || id === "" ? undefined : teams.find((t) => t.rest_id === id);
+  const [awayFound, homeFound] = scored.map((t) => byId(t.rest_id));
+  const away = awayFound ?? teams.find((t) => t !== homeFound);
+  const home = homeFound ?? teams.find((t) => t !== away);
+  const side = (team: Json | undefined, at: "away_team" | "home_team"): EngineGameTeam => {
+    const info = record(team?.team_information);
+    const teamId = asString(team?.rest_id);
+    const summary = record(summaries[at]);
+    return {
+      ...(teamId !== undefined && X_ID.test(teamId) ? { teamId } : {}),
+      abbreviation: nonblank(info.abbreviation),
+      name: nonblank(info.short_name) ?? nonblank(info.team_name),
+      points: asCount(summary.points),
+      timeouts: asCount(summary.remaining_timeouts),
+      bonus: null,
+    };
+  };
+  const status = footballStatus(score.status);
+  const quarter = asCount(score.quarter);
+  const clock = footballClock(score.clock);
+  const periods = arr(score.period_score_summaries)
+    .filter(isRecord)
+    .toSorted((a, b) => (asCount(a.sequence) ?? 0) - (asCount(b.sequence) ?? 0));
+  const overtimes = periods.filter((p) => p.period_type === "Overtime");
+  const situation = record(score.situation);
+  const sideOf = (teamId: unknown) =>
+    teamId == null
+      ? null
+      : teamId === away?.rest_id
+        ? "away"
+        : teamId === home?.rest_id
+          ? "home"
+          : null;
+  const lastPlay = record(game.recent_play);
+  const description = nonblank(lastPlay.description);
+  const venue = nonblank(basic.venue);
+  const season = FOOTBALL_SEASON[asString(basic.season_type) ?? ""] ?? "regular";
+  const week = asCount(basic.season_week);
+  const stats = record(game.stats);
+  const tbd =
+    league === "ncaafb" && (score.status === "FlexSchedule" || score.status === "TimeTbd");
+  return {
+    ...unknownGame(gameId),
+    league,
+    status,
+    startsAt: tbd ? null : (footballDate(basic.start_time)?.toISOString() ?? null),
+    away: side(away, "away_team"),
+    home: side(home, "home_team"),
+    period: quarter,
+    periodType:
+      quarter === null ? null : quarter > 4 || overtimes.length > 0 ? "OVERTIME" : "QUARTER",
+    clock,
+    // X's halftime: its status, or the second quarter's clock run out.
+    halftime:
+      status === null
+        ? null
+        : score.status === "Halftime" || (quarter === 2 && clock !== null && /^[0:]+$/.test(clock)),
+    lastPlay:
+      description === null ? null : { kind: nonblank(lastPlay.play_type) ?? "", description },
+    lineScore: Array.isArray(score.period_score_summaries)
+      ? [
+          ...periods.flatMap((p) => {
+            const period = asCount(p.quarter_number);
+            return p.period_type !== "Quarter" || period === null
+              ? []
+              : [
+                  {
+                    period,
+                    periodType: "QUARTER",
+                    away: asCount(p.away_points),
+                    home: asCount(p.home_points),
+                  },
+                ];
+          }),
+          ...overtimes.map((p, i) => ({
+            period: 5 + i,
+            periodType: "OVERTIME",
+            away: asCount(p.away_points),
+            home: asCount(p.home_points),
+          })),
+        ]
+      : null,
+    venue: venue === null ? null : { name: venue, city: null },
+    // A schedule's score may leave the down out; only the game's own calls clear it.
+    ...(isRecord(game.score) && (!scheduled || isRecord(score.situation))
+      ? {
+          footballSituation: [situation.down, situation.yfd, situation.yardline].every(
+            (v) => v == null,
+          )
+            ? null
+            : {
+                down: asCount(situation.down),
+                yardsToFirst: asCount(situation.yfd),
+                yardline: asCount(situation.yardline),
+                yardlineTeam: nonblank(
+                  record(byId(record(situation.yardline_team).rest_id)?.team_information)
+                    .abbreviation,
+                ),
+                possession: sideOf(record(situation.possession_team).rest_id),
+              },
+        }
+      : {}),
+    ...(week === null || week < 1 ? {} : { footballWeek: { season, week } }),
+    ...(isRecord(game.stats)
+      ? {
+          football: {
+            away: readFootballSide(record(stats.away_team_stats)),
+            home: readFootballSide(record(stats.home_team_stats)),
+          },
+        }
+      : {}),
+  };
+}
+
+function readFootballGames(op: string, variables: Json, data: Json): ReadonlyArray<EngineGame> {
+  const league = op.startsWith("NCAAFB") ? "ncaafb" : "nfl";
+  if (op.endsWith("Schedule"))
+    return arr(record(data[`${league}_schedule`]).games)
+      .filter(isRecord)
+      .flatMap((game) => {
+        const id = asString(game.rest_id);
+        return id !== undefined && X_ID.test(id) ? [readFootballGame(game, id, league, true)] : [];
+      });
+  const id = asString(variables.rest_id);
+  if (id === undefined || !X_ID.test(id)) return [];
+  const game = record(data[`${league}_game`]);
+  if (game.rest_id != null && game.rest_id !== id) return [];
+  if (op.endsWith("GameOdds")) {
+    const odds = readOdds(game.betting_odds);
+    return odds === null ? [] : [{ ...unknownGame(id), league, odds }];
+  }
+  return [game.basic_data, game.score, game.stats, game.recent_play].some(isRecord)
+    ? [readFootballGame(game, id, league)]
+    : [];
+}
+
+/** The values of a stat line X sends, by X's own names; nothing else rides along. */
+const statLine = (value: unknown): EngineStatLine | null => {
+  if (!isRecord(value)) return null;
+  const line = Object.entries(value).filter(
+    (kv): kv is [string, number | string] =>
+      typeof kv[1] === "string" || (typeof kv[1] === "number" && Number.isFinite(kv[1])),
+  );
+  return line.length === 0 ? null : Object.fromEntries(line);
+};
+
+const readSeasonStats = (side: Json) => {
+  const season = record(side.season_stats);
+  const team = statLine(season.team_stats);
+  const opponent = statLine(season.opponent_stats);
+  return team === null && opponent === null ? null : { team, opponent };
+};
+
+const nonblank = (value: unknown) => asString(value)?.trim() || null;
+
+function readMatchupSide(side: Json, teamId: string): EngineNbaMatchupSide {
+  const seen = new Set<string>();
+  const injuries = arr(side.injuries).flatMap((item) => {
+    const row = record(item);
+    const player = record(row.player);
+    const playerId = asString(player.rest_id);
+    const name = nonblank(row.name);
+    if (playerId === undefined || !X_ID.test(playerId) || name === null || seen.has(playerId))
+      return [];
+    seen.add(playerId);
+    return [
+      {
+        playerId,
+        name,
+        position: nonblank(row.position),
+        injury: nonblank(row.body_part) ?? nonblank(row.comment),
+        status: nonblank(row.status),
+      },
+    ];
+  });
+  const recent = arr(record(side.schedule_v2).games)
+    .flatMap((item) => {
+      const game = record(item);
+      const gameId = asString(game.rest_id);
+      const summary = record(game.summary);
+      const date = sportsDate(summary.scheduled_ms);
+      if (
+        gameId === undefined ||
+        !X_ID.test(gameId) ||
+        date === null ||
+        summary.status !== "COMPLETED"
+      )
+        return [];
+      const away = record(summary.away);
+      const home = record(summary.home);
+      const atHome = record(home.team).rest_id === teamId;
+      if (!atHome && record(away.team).rest_id !== teamId) return [];
+      const [ours, theirs] = atHome ? [home, away] : [away, home];
+      const opponent = nonblank(theirs.name) ?? nonblank(theirs.abbreviation);
+      const points = asCount(ours.points);
+      const opponentPoints = asCount(theirs.points);
+      return opponent === null || points === null || opponentPoints === null
+        ? []
+        : [{ gameId, startsAt: date.toISOString(), opponent, points, opponentPoints }];
+    })
+    .sort((a, b) => Date.parse(b.startsAt) - Date.parse(a.startsAt))
+    .slice(0, 5);
+  return { seasonStats: readSeasonStats(side), injuries, recent };
+}
+
+function readNbaMatchup(op: string, variables: Json, body: unknown): EngineBatch {
+  const awayId = asString(variables.away_team_rest_id);
+  const homeId = asString(variables.home_team_rest_id);
+  const data = record(record(body).data);
+  const away = record(data.away_team);
+  const home = record(data.home_team);
+  let matchup: EngineNbaMatchup | undefined;
+  if (
+    awayId !== undefined &&
+    X_ID.test(awayId) &&
+    homeId !== undefined &&
+    X_ID.test(homeId) &&
+    (away.rest_id === awayId || home.rest_id === homeId) &&
+    (away.rest_id == null || away.rest_id === awayId) &&
+    (home.rest_id == null || home.rest_id === homeId)
+  ) {
+    const day = sportsDate(variables.recent_end_ms);
+    const year = asCount(variables.season_year);
+    if (op === "NBAMatchup" && day !== null) {
+      matchup = {
+        kind: "recent",
+        day: day.toLocaleDateString("en-CA"),
+        hasSeasonData: [away, home].some(
+          (side) =>
+            (asCount(record(record(side.season_stats).team_stats).games_played) ?? 0) > 0 ||
+            arr(record(side.leaders).categories).length > 0,
+        ),
+        away: readMatchupSide(away, awayId),
+        home: readMatchupSide(home, homeId),
+      };
+    } else if (op === "NBAMatchupSeason" && year !== null) {
+      matchup = { kind: "season", year, away: readSeasonStats(away), home: readSeasonStats(home) };
+    }
+  }
+  return {
+    op,
+    key: matchup === undefined ? null : `${awayId}:${homeId}`,
+    cursor: null,
+    top: null,
+    bottom: null,
+    posts: [],
+    users: [],
+    people: [],
+    sections: [],
+    order: [],
+    modules: [],
+    trends: [],
+    notifications: [],
+    lists: [],
+    communities: [],
+    homeTabs: null,
+    exploreTabs: null,
+    viewer: null,
+    ...(matchup === undefined ? {} : { nbaMatchup: matchup }),
+  };
+}
+
+const readBoxPlayers = (value: unknown): ReadonlyArray<EngineBoxPlayer> =>
+  arr(value).flatMap((p): ReadonlyArray<EngineBoxPlayer> => {
+    const player = record(p);
+    const playerId = asString(record(player.player).rest_id);
+    const name = asString(player.name);
+    if (playerId === undefined || name === undefined) return [];
+    return [
+      {
+        playerId,
+        name,
+        position: asString(player.position) || null,
+        jersey: asString(player.jersey_number) || null,
+        starter: player.starter === true,
+        played: player.played === true,
+        stats: statLine(player.stats),
+      },
+    ];
+  });
+
+function readBoxSide(side: Json, players: "players" | "skaters" = "players"): EngineBoxSide {
+  return {
+    players: readBoxPlayers(side[players]),
+    ...(players === "skaters" ? { goalies: readBoxPlayers(side.goalies) } : {}),
+    team: statLine(side.team_stats),
+  };
+}
+
+function readGameInfo(game: Json): Pick<EngineGame, "venue" | "broadcasts" | "watchUrl"> {
+  const venue = record(game.summary).venue;
+  return {
+    venue: isRecord(venue)
+      ? { name: asString(venue.name) || null, city: asString(venue.city) || null }
+      : null,
+    broadcasts: Array.isArray(game.broadcasts)
+      ? [...new Set(game.broadcasts.flatMap((b) => asString(record(b).network)?.trim() || []))]
+      : null,
+    watchUrl: httpsUrl(record(game.watch_link).game_page_url),
+  };
+}
+
+function readGamePeriods(value: unknown, score: "points" | "goals"): EngineGame["lineScore"] {
+  if (!Array.isArray(value)) return null;
+  return value.filter(isRecord).flatMap((p) => {
+    const period = asCount(p.period);
+    return period === null || (score === "goals" && period < 1)
+      ? []
+      : [
+          {
+            period,
+            periodType: asString(p.period_type) ?? null,
+            away: asCount(p[`away_${score}`]),
+            home: asCount(p[`home_${score}`]),
+          },
+        ];
+  });
+}
+
+function readGameDetail(
+  game: Json,
+): Pick<EngineGame, "lineScore" | "boxScore" | "venue" | "broadcasts" | "watchUrl"> {
+  const box = record(game.boxscore);
+  return {
+    ...readGameInfo(game),
+    lineScore: readGamePeriods(record(game.line_score).periods, "points"),
+    boxScore:
+      isRecord(box.away) && isRecord(box.home)
+        ? { away: readBoxSide(box.away), home: readBoxSide(box.home) }
+        : null,
+  };
+}
+
+/** A link X offers only over https, as X's page checks it. */
+const httpsUrl = (value: unknown) => {
+  const url = asString(value)?.trim();
+  return url !== undefined && /^https:\/\/[^\s]+$/.test(url) ? url : null;
+};
+
+const oddsMarket = (value: unknown): EngineOddsMarket | null => {
+  const title = asString(record(value).title) || null;
+  const subTitle = asString(record(value).sub_title) || null;
+  return title === null && subTitle === null ? null : { title, subTitle };
+};
+
+const oddsSide = (value: unknown): EngineOddsSide | null => {
+  const side = record(value);
+  const spread = oddsMarket(side.spread);
+  const total = oddsMarket(side.total);
+  const moneyLine = oddsMarket(side.money_line);
+  return spread === null && total === null && moneyLine === null
+    ? null
+    : { spread, total, moneyLine };
+};
+
+/** X's odds card (`betting_odds_v2`, soccer's `betting_odds`); null when X has no market. */
+function readOdds(value: unknown): EngineGameOdds | null {
+  const odds = record(value);
+  const away = oddsSide(odds.away_team_odds);
+  const home = oddsSide(odds.home_team_odds);
+  const draw = oddsSide(odds.draw_odds);
+  return away === null && home === null && draw === null
+    ? null
+    : { away, home, ...(draw === null ? {} : { draw }), url: httpsUrl(odds.url) };
+}
+
+/** A game this response says nothing of but its id: every field is left to the store. */
+function unknownGame(gameId: string): EngineGame {
+  const team = { abbreviation: null, name: null, points: null, timeouts: null, bonus: null };
+  return {
+    gameId,
+    status: null,
+    startsAt: null,
+    away: team,
+    home: team,
+    period: null,
+    periodType: null,
+    clock: null,
+    halftime: null,
+    lastPlay: null,
+    lineScore: null,
+    boxScore: null,
+    venue: null,
+    broadcasts: null,
+    watchUrl: null,
+    odds: null,
   };
 }
 
@@ -1177,7 +2129,7 @@ function inspirationKey(timelineId: string | undefined): string | null {
 }
 
 /** The search X's Radar page runs for a query's posts: the query, then its own range. */
-const RADAR_POSTS = /^([^]+) -is:retweet since:\d{4}-\d{2}-\d{2}(?: until:\d{4}-\d{2}-\d{2})?$/;
+const RADAR_POSTS = /^([^]+) -is:retweet since:(\d{4}-\d{2}-\d{2})(?: until:\d{4}-\d{2}-\d{2})?$/;
 
 const isoOf = (value: unknown) => {
   const date = typeof value === "number" || typeof value === "string" ? new Date(value) : null;
@@ -1221,19 +2173,42 @@ function radarRule(item: unknown) {
     query,
     createdAt,
     preview: radarCounts(record(rule.preview).counts),
+    alerts: core.notifications_enabled === true,
   };
   return [{ radar, updated: Date.parse(isoOf(core.updated_at) ?? createdAt) }];
 }
 
-/** X's Radar (Relay, Premium): its queries, how many it allows, and a query's daily counts. */
+/**
+ * X's Radar (Relay, Premium): its queries, what it allows, a query's daily counts, and what the
+ * user's click in X's page deleted or changed. X's update answers only the id, so a change is what
+ * the click sent.
+ */
 function readRadar(
   op: string,
+  variables: Record<string, unknown>,
   data: Json,
-): Pick<EngineBatch, "radarQueries" | "radarLimit" | "radarCounts" | "radarDeleted"> {
+): Pick<
+  EngineBatch,
+  "radarQueries" | "radarLimit" | "radarConfig" | "radarCounts" | "radarDeleted" | "radarUpdated"
+> {
   const deleted = record(data.delete_insight_rule_v2);
   const gone = asString(record(deleted.result).rest_id);
   if (op === "deleteInsightButtonMutation" && deleted.__typename === "InsightRuleMutationSuccess")
     return gone === undefined ? {} : { radarDeleted: gone };
+  const updated = record(data.update_insight_rule_v2);
+  const changed = asString(record(updated.result).rest_id);
+  if (updated.__typename === "InsightRuleMutationSuccess" && changed !== undefined) {
+    if (op === "insightProviderUpdateMutation" && typeof variables.title === "string")
+      return {
+        radarUpdated: {
+          id: changed,
+          title: variables.title,
+          alerts: variables.notifications_enabled === true,
+        },
+      };
+    if (op === "toggleAlertNotificationMutation")
+      return { radarUpdated: { id: changed, alerts: variables.notificationsEnabled === true } };
+  }
   const user = result(record(data.viewer_v2).user_results);
   const rules = record(user.insight_rules).items;
   if (op === "insightsListContextQuery" && Array.isArray(rules))
@@ -1248,7 +2223,20 @@ function readRadar(
     return rule === undefined ? {} : { radarQueries: [rule.radar] };
   }
   const limit = record(user.insights_config).saved_query_limit;
-  if (op === "insightsConfigQuery" && typeof limit === "number") return { radarLimit: limit };
+  if (op === "insightsConfigQuery" && typeof limit === "number") {
+    const config = record(user.insights_config);
+    const days = config.time_range_limit_days;
+    return {
+      radarLimit: limit,
+      ...(typeof days === "number" && {
+        radarConfig: {
+          days,
+          hourly: arr(config.allow_granularity).includes("Hour"),
+          alerts: config.allow_alert_notifications === true,
+        },
+      }),
+    };
+  }
   const counts = record(record(user.insight_rule_by_id).matched_post_counts);
   if (op === "usePostCountQuery" && Array.isArray(counts.counts)) {
     const complete = counts.oldest_complete_count;
@@ -1337,9 +2325,12 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
   const s = (k: string) => asString(variables[k]);
   // One list per query; X's picker opens on its empty query.
   if (op === "GifSearch") return `gifs:${s("query") ?? ""}`;
+  if (op === "AboutAccountQuery") return s("screenName")?.toLowerCase() ?? null;
   // X's Articles page lists Drafts and Published apart.
   if (op === "ArticleEntitiesSlice") return `articles:${s("lifecycle") ?? "Draft"}`;
   if (op === "HomeTimeline") return s("tag") === undefined ? null : `tag:${s("tag")}`;
+  // Following sorted Popular is its own list (X's sort menu); Recent is X's chronological one.
+  if (op === "HomeLatestTimeline") return variables.enableRanking === true ? "popular" : null;
   // A search inside a Community, one list per order and query; Top is X's default, by likes.
   if (op === "CommunityTweetSearchModuleQuery")
     return s("communityId") === undefined || s("query") === undefined
@@ -1376,10 +2367,13 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
         ? id
         : `${id}:${mode}`;
   }
+  if (op === "ModeratedTimeline") return s("rootTweetId") ?? null;
   if (op === "UserByScreenName") return s("screen_name")?.toLowerCase() ?? null;
   // A post's reposters and likers (X's Post activity).
   if (op === "Retweeters" || op === "Favoriters") return s("tweetId") ?? null;
   if (op === "TweetActivityQuery") return s("restId") ?? null;
+  // X's Edit History page (bundle.TweetEditHistory) asks by the post's latest version.
+  if (op === "TweetEditHistory") return s("tweetId") ?? null;
   if (op === "AudioSpaceById" || op === "spacesDetailsProviderQuery") return s("id") ?? null;
   // X's list of the user's Spaces, its first page; X's next pages as its own list scrolls.
   if (op === "spacesOverviewProviderQuery") return s("cursor") === undefined ? "spaces" : null;
@@ -1387,6 +2381,22 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
   if (op === "liveOverviewProviderQuery")
     return variables.cursor === null || variables.cursor === undefined ? "live" : null;
   if (op === "liveDetailsQuery") return s("broadcastId") ?? null;
+  // A broadcast's hours for X's range: its days from the broadcast's start.
+  if (op === "liveDetailsTimeSeriesQuery") {
+    const id = s("broadcastId");
+    const days = (Number(variables.endTime) - Number(variables.startTime)) / 86_400_000;
+    return id === undefined || !Number.isFinite(days) ? null : `${id}:${Math.round(days)}`;
+  }
+  if (op === "activeFollowersTileQuery") return s("window") ?? null;
+  // A video's own page on X's All time, which it opens on (no start); X's other ranges are not read.
+  if (op === "videoDetailsProviderQuery")
+    return (variables.start_time_ms ?? null) === null ? (s("id") ?? null) : null;
+  if (op === "videoDetailsProviderMediaPostsQuery") return s("id") ?? null;
+  if (op === "postDetailsProviderMetricsTotalQuery" || op === "postDetailsProviderAudienceQuery")
+    return s("rest_id") ?? null;
+  // X's realtime chart asks for the last hour by the minute and three by the hour: Xtend reads the minutes.
+  if (op === "postDetailsProviderRealtimeDataQuery")
+    return s("granularity") === "OneMinute" ? (s("restId") ?? null) : null;
   const accountAnalytics = accountAnalyticsKey(op, variables);
   if (accountAnalytics !== undefined) return accountAnalytics;
   // A news story's page asks for it by its trend id.
@@ -1409,20 +2419,37 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
         : null;
   }
   // A team's schedule and a game's own calls name it by id; a game's posts by its gameId.
-  if (op === "UserSportsProfile" || op === "NBAGameHydrate" || op === "NBALiveGame")
+  if (
+    op === "UserSportsProfile" ||
+    op === "NBAGameHydrate" ||
+    op === "NBALiveGame" ||
+    op === "NBAGameOdds" ||
+    (op !== "NHLSchedule" && NHL_GAME_CALLS.test(op)) ||
+    (op !== "MLBSchedule" && MLB_GAME_CALLS.test(op)) ||
+    op === "SoccerGame" ||
+    op === "SoccerGameOdds" ||
+    (FOOTBALL_CALLS.test(op) && !op.endsWith("Schedule"))
+  )
     return s("rest_id") ?? null;
   if (op === "SportsGameTopTimeline" || op === "SportsGameLatestTimeline")
     return s("gameId") ?? null;
   // A bookmark folder's posts, by the folder.
   if (op === "BookmarkFolderTimeline") return s("bookmark_collection_id") ?? null;
-  // X's Radar: its one list, a query's own page and counts by its id, and a query's posts per tab.
+  // X's Radar: its one list, a query's own page and counts by its id (its 1D's hours apart), and
+  // a query's posts per tab and range.
   if (op === "insightsListContextQuery") return "radar";
-  if (op === "insightProviderGetQuery" || op === "usePostCountQuery") return s("id") ?? null;
+  if (op === "insightProviderGetQuery") return s("id") ?? null;
+  if (op === "usePostCountQuery")
+    return s("id") === undefined
+      ? null
+      : s("granularity") === "Hour"
+        ? `${s("id")}:Hour`
+        : s("id")!;
   if (op === "postListQuery") {
-    const query = RADAR_POSTS.exec(s("query") ?? "")?.[1];
+    const [, query, since] = RADAR_POSTS.exec(s("query") ?? "") ?? [];
     return query === undefined || s("product") === undefined
       ? null
-      : `radar:${s("product")}:${query}`;
+      : `radar:${s("product")}:${since}:${query}`;
   }
   return s("userId") ?? null;
 }
@@ -1493,8 +2520,15 @@ function readSpace(op: string, data: Json): EngineSpace | undefined {
   };
 }
 
-/** X's Space analytics (bundle.AccountAnalytics): the user's Spaces, and one Space's numbers. */
-function readSpaceAnalytics(op: string, data: Json): Pick<EngineBatch, "spaceAnalytics"> {
+/**
+ * X's Space analytics (bundle.AccountAnalytics): a page of the user's Spaces, X's next ones asked
+ * with its `cursor` as its list scrolls, and one Space's numbers.
+ */
+function readSpaceAnalytics(
+  op: string,
+  variables: Json,
+  data: Json,
+): Pick<EngineBatch, "spaceAnalytics"> {
   const ms = (value: unknown) =>
     typeof value === "number" && value > 0 ? new Date(value).toISOString() : null;
   if (op === "spacesOverviewProviderQuery") {
@@ -1503,6 +2537,9 @@ function readSpaceAnalytics(op: string, data: Json): Pick<EngineBatch, "spaceAna
     return {
       spaceAnalytics: {
         kind: "list",
+        first: asString(variables.cursor) === undefined,
+        // X's page pages on while its answer carries a next cursor.
+        more: Boolean(asString(record(slice.slice_info).next_cursor)),
         spaces: slice.items.flatMap((item) => {
           const space = record(item);
           const meta = record(space.metadata);
@@ -1565,16 +2602,27 @@ function readSpaceAnalytics(op: string, data: Json): Pick<EngineBatch, "spaceAna
   };
 }
 
-/** One of X's broadcasts as its Live analytics answer it; X sends counts that may be strings. */
+/** One of X's broadcast counts, which X may send as a string; 0 for none, as X's page reads it. */
+const broadcastCount = (value: unknown) => {
+  const count = Number(value ?? 0);
+  return Number.isFinite(count) ? count : 0;
+};
+
+/** One of X's columns of a broadcast's counts (`total_counts`, `live_counts`, `replay_counts`). */
+const readBroadcastCounts = (value: unknown): EngineBroadcastCounts => {
+  const counts = record(value);
+  return {
+    views: broadcastCount(counts.views),
+    viewers: broadcastCount(counts.unique_viewers),
+    minutesWatched: broadcastCount(counts.minutes_watched),
+  };
+};
+
+/** One of X's broadcasts as its Live analytics answer it. */
 function readBroadcast(b: Json): EngineBroadcastRow | undefined {
   const broadcastId = asString(b.broadcast_id);
   // Broadcasts and Spaces share Periscope's ids.
   if (broadcastId === undefined || !SPACE_ID.test(broadcastId)) return undefined;
-  const totals = record(record(b.counts).total_counts);
-  const n = (value: unknown) => {
-    const count = Number(value ?? 0);
-    return Number.isFinite(count) ? count : 0;
-  };
   return {
     broadcastId,
     title: asString(b.status) ?? "",
@@ -1583,15 +2631,21 @@ function readBroadcast(b: Json): EngineBroadcastRow | undefined {
     endedAt: spaceTime(b.end_time),
     scheduledStart: spaceTime(b.scheduled_start_time),
     imageUrl: asString(b.image_url) ?? null,
-    views: n(totals.views),
-    viewers: n(totals.unique_viewers),
-    minutesWatched: n(totals.minutes_watched),
+    ...readBroadcastCounts(record(b.counts).total_counts),
   };
 }
 
+/** X's views by country or device: `{ key, value }` pairs, a pair without its key left out. */
+const readBroadcastViews = (value: unknown): Array<EngineBroadcastViews> =>
+  arr(value).flatMap((v) => {
+    const key = asString(record(v).key);
+    return key === undefined ? [] : [{ key, views: broadcastCount(record(v).value) }];
+  });
+
 /**
- * X's Live analytics (bundle.AccountAnalytics): the first page of the user's broadcasts and
- * whether X has more, one broadcast's numbers, or one X answered with none.
+ * X's Live analytics (bundle.AccountAnalytics): a page of the user's broadcasts (X's next ones
+ * asked with its `{ offset }` cursor as its list scrolls) and whether X has more, one broadcast's
+ * numbers, one X answered with none, or a broadcast's hours for X's range.
  */
 function readLiveAnalytics(
   op: string,
@@ -1600,8 +2654,8 @@ function readLiveAnalytics(
 ): Pick<EngineBatch, "liveAnalytics"> {
   if (op === "liveOverviewProviderQuery") {
     const user = result(record(data.viewer_v2).user_results);
-    // An error alone carries no user; Xtend reads X's first page only.
-    if (user.__typename !== "User" || (variables.cursor ?? null) !== null) return {};
+    // An error alone carries no user.
+    if (user.__typename !== "User") return {};
     // X's page reads the user's answer without its list as no broadcasts, and no more.
     const listed = record(user.broadcasts);
     const list = Array.isArray(listed.broadcasts) ? listed.broadcasts : null;
@@ -1609,8 +2663,32 @@ function readLiveAnalytics(
       liveAnalytics: {
         kind: "list",
         broadcasts: (list ?? []).flatMap((b) => readBroadcast(record(b)) ?? []),
+        first: (variables.cursor ?? null) === null,
         // X's empty offset is its end.
         more: list !== null && (asString(record(listed.cursor).offset) ?? "") !== "",
+      },
+    };
+  }
+  if (op === "liveDetailsTimeSeriesQuery") {
+    const broadcastId = asString(variables.broadcastId);
+    const from = spaceTime(variables.startTime);
+    const to = spaceTime(variables.endTime);
+    if (broadcastId === undefined || from === null || to === null) return {};
+    // X's page draws an answer without hours, or an error, as none.
+    const series = arr(record(data.broadcast_by_rest_id).counts_time_series);
+    return {
+      liveAnalytics: {
+        kind: "hours",
+        broadcastId,
+        from,
+        days: Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000),
+        hours: series.flatMap((h) => {
+          const at = spaceTime(record(h).timestamp);
+          const counts = readBroadcastCounts(record(h).total_counts);
+          return at === null
+            ? []
+            : [{ at, views: counts.views, minutesWatched: counts.minutesWatched }];
+        }),
       },
     };
   }
@@ -1621,6 +2699,7 @@ function readLiveAnalytics(
     return { liveAnalytics: { kind: "unavailable", broadcastId: asked } };
   const b = record(data.broadcast_by_rest_id);
   const broadcast = readBroadcast(b);
+  const demographics = record(record(b.demographic_counts).total_demographic_counts);
   return broadcast === undefined
     ? {}
     : {
@@ -1631,6 +2710,10 @@ function readLiveAnalytics(
             concurrent: arr(b.concurrent_viewers_time_series).flatMap((v) =>
               typeof v === "number" ? [v] : [],
             ),
+            live: readBroadcastCounts(record(b.counts).live_counts),
+            replay: readBroadcastCounts(record(b.counts).replay_counts),
+            countries: readBroadcastViews(demographics.views_by_country),
+            devices: readBroadcastViews(demographics.views_by_device),
           },
         },
       };
@@ -1691,6 +2774,8 @@ const PEOPLE_PAGES = /^(Followers|Following|FollowersYouKnow|BlueVerifiedFollowe
  * People, Who to follow, a profile's own header), not every post's author.
  */
 export function renderEngineBatch(op: string, variables: Json, body: unknown): EngineBatch {
+  // Recent results belong to this matchup's window, independently of the live game's store.
+  if (op === "NBAMatchup" || op === "NBAMatchupSeason") return readNbaMatchup(op, variables, body);
   const people: Array<string> = [];
   const sections: Array<EnginePeopleSection> = [];
   const order: Array<string> = [];
@@ -1702,7 +2787,17 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   const communities = new Map<string, EngineCommunity>();
   const communityAdmin = new Map<string, EngineCommunityAdmin>();
   const games = new Map<string, EngineGame>();
+  const data = record(record(body).data);
+  const nhl = NHL_GAME_CALLS.test(op);
+  if (nhl) for (const game of readNhlGames(op, variables, data)) games.set(game.gameId, game);
+  if (MLB_GAME_CALLS.test(op))
+    for (const game of readMlbGames(op, variables, data)) games.set(game.gameId, game);
+  if (FOOTBALL_CALLS.test(op))
+    for (const game of readFootballGames(op, variables, data)) games.set(game.gameId, game);
+  if (SOCCER_CALLS.test(op))
+    for (const game of readSoccerGames(op, variables, data)) games.set(game.gameId, game);
   let prompt: EnginePrompt | undefined;
+  const replyMore: Array<EngineReplyMore> = [];
   let top: string | null = null;
   let bottom: string | null = null;
   const explore = op === "ExplorePage" || op === "GenericTimelineById";
@@ -1767,6 +2862,9 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     } else if (type === "TimelineTrend") {
       const trend = readTrend(node, group);
       if (trend !== undefined) trends.push(trend);
+    } else if (explore && type === "TimelineEventSummary") {
+      const event = readExploreEvent(node, group);
+      if (event !== undefined) trends.push(event);
     } else if (type === "TimelineNotification") {
       const n = readNotification(node);
       if (n !== undefined) notifications.push(n);
@@ -1796,6 +2894,9 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
           ...admin,
         });
     } else if (
+      !nhl &&
+      !op.startsWith("MLB") &&
+      !op.startsWith("Soccer") &&
       isRecord(record(node.summary).away) &&
       isRecord(record(node.summary).home) &&
       typeof node.rest_id === "string" &&
@@ -1806,6 +2907,15 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
       if (game !== undefined) games.set(game.gameId, game);
     } else if (type === "TimelineMessagePrompt") {
       prompt ??= readPrompt(node);
+    } else if (
+      op === "TweetDetail" &&
+      (node.cursorType === "ShowMoreThreads" || node.cursorType === "ShowMoreThreadsPrompt")
+    ) {
+      // X's prompt draws its line beside a plain "Show": the line is what names the button.
+      const treatment = record(node.displayTreatment);
+      const label = asString(treatment.labelText) ?? asString(treatment.actionText);
+      const cursor = asString(node.value);
+      if (label !== undefined && cursor !== undefined) replyMore.push({ cursor, label });
     } else if (node.cursorType === "Top" || node.cursorType === "Bottom") {
       const value = asString(node.value) ?? null;
       if (node.cursorType === "Top") top ??= value;
@@ -1818,7 +2928,6 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     for (let i = values.length - 1; i >= 0; i--)
       stack.push({ node: values[i], group: header ?? group });
   }
-  const data = record(record(body).data);
   // A List's own page names it in its header.
   if (op === "ListByRestId") {
     const list = readList({ list: data.list }, null);
@@ -1843,13 +2952,22 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   if (gifSlice !== null) bottom = asString(record(gifSlice.slice_info).next_cursor) ?? null;
   const folders = readFolderChange(op, variables, data);
   const claims = readClaims(op, data);
+  const chatUnread = op === "ViewerBadgeCounts" ? readChatUnread(data) : undefined;
   const articles = walkTweets(body, readArticle);
   const space = readSpace(op, data);
   const asked = asString(variables.id);
+  const about = readAbout(op, data);
   const spaceUnavailable =
     op === "AudioSpaceById" && space === undefined && asked !== undefined && SPACE_ID.test(asked)
       ? asked
       : undefined;
+  // X's odds call names its game in the request, not always in the answer.
+  const oddsFor = op === "NBAGameOdds" ? asString(variables.rest_id) : undefined;
+  if (oddsFor !== undefined && X_ID.test(oddsFor))
+    games.set(oddsFor, {
+      ...(games.get(oddsFor) ?? unknownGame(oddsFor)),
+      odds: readOdds(record(data.nba_game).betting_odds_v2),
+    });
   return {
     op,
     // The user's Communities, once X answered with the list (empty, when they left the last one):
@@ -1893,7 +3011,11 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
             const conversation = conversations.get(p.postId);
             return conversation === undefined ? p : { ...p, conversation };
           }),
-    users: readUsers(body),
+    // X's About names its person without bio, counts or follow state; its rows go in `about`.
+    users:
+      op === "AboutAccountQuery"
+        ? []
+        : readUsers(body, op === "UserByScreenName" ? result(data.user) : undefined),
     people,
     sections,
     order,
@@ -1914,19 +3036,25 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
         : {}),
     ...(gifSlice === null ? {} : { gifs: arr(gifSlice.items).flatMap(readGif) }),
     ...(prompt === undefined ? {} : { prompt }),
+    ...(replyMore.length === 0 ? {} : { replyMore }),
     ...readAnalytics(op, data),
     ...readAccountAnalytics(op, variables, data),
     ...readStoryAndLeague(op, data),
     ...(folders === undefined ? {} : { bookmarkFolders: folders }),
     ...(claims === undefined ? {} : { claims }),
-    ...readRadar(op, data),
+    ...(chatUnread === undefined ? {} : { chatUnread }),
+    ...readRadar(op, variables, data),
     ...readXArticles(op, data),
     ...(listDeleted === undefined ? {} : { listDeleted }),
     ...(pinnedLists === undefined ? {} : { pinnedLists }),
     ...(space === undefined ? {} : { spaces: [space] }),
-    ...readSpaceAnalytics(op, data),
+    ...readSpaceAnalytics(op, variables, data),
     ...readLiveAnalytics(op, variables, data),
+    ...readActiveFollowers(op, variables, data),
+    ...readVideoAnalytics(op, variables, data),
+    ...readPostAnalytics(op, variables, data),
     ...(spaceUnavailable === undefined ? {} : { spaceUnavailable }),
+    ...(about === undefined ? {} : { about }),
     ...(communityAdmin.size === 0 ? {} : { communityAdmin: [...communityAdmin.values()] }),
     ...readCommunityCreate(op, data),
     ...readModeration(op, variables, data),
@@ -1934,6 +3062,13 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
 }
 
 const DAY_MS = 86_400_000;
+
+function readChatUnread(data: Json) {
+  const counts = record(result(record(data.viewer_v2).user_results).badge_counts);
+  const valid = (n: unknown): n is number =>
+    typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  return [counts.xchat_unread_count, counts.dm_unread_count].find(valid);
+}
 /** Milliseconds from a number, or from an ISO time or X's `{ iso8601_time }`; NaN for neither. */
 const msOf = (value: unknown) =>
   typeof value === "number"
@@ -1951,6 +3086,10 @@ const ACCOUNT_ANALYTICS: Readonly<
   Record<string, (v: Json) => { kind: EngineAccountAnalytics["kind"]; days: number | null }>
 > = {
   accountOverviewDailyQuery: (v) => ({
+    kind: "overview",
+    days: spanDays(v.current_from, v.current_to),
+  }),
+  accountOverviewHourlyQuery: (v) => ({
     kind: "overview",
     days: spanDays(v.current_from, v.current_to),
   }),
@@ -2036,6 +3175,62 @@ const followsOf = (counts: Readonly<Record<string, number>>) => ({
 });
 
 const MEDIA_KEY = /^(7|13)_(\d{1,20})$/;
+const HOUR_MS = 3_600_000;
+
+/** Adds each metric of `list` up. */
+const sumMetrics = (list: ReadonlyArray<Readonly<Record<string, number>>>) => {
+  const out: Record<string, number> = {};
+  for (const m of list) for (const [k, v] of Object.entries(m)) out[k] = (out[k] ?? 0) + v;
+  return out;
+};
+
+/** X's `{ active_count, is_approximate }`; null when X's answer carries none. */
+const activeOf = (value: unknown): EngineActiveFollowers | null => {
+  const active = record(value);
+  const count = asCount(active.active_count);
+  return count === null ? null : { count, approximate: active.is_approximate === true };
+};
+
+/** What X's overview answers say beside their series, whichever granularity X asked for. */
+const overviewTotals = (viewer: Json) => {
+  const previousFollows = [...followsByDay(viewer.legacy_previous_metrics).values()];
+  // X sends it as a string ("6").
+  const verified = Number(viewer.verified_follower_count ?? Number.NaN);
+  return {
+    previous: {
+      ...countRows(arr(viewer.previous_totals)),
+      Follows: previousFollows.reduce((n, d) => n + (d.Follows ?? 0), 0),
+      Unfollows: previousFollows.reduce((n, d) => n + (d.Unfollows ?? 0), 0),
+    },
+    followers: asNumber(record(viewer.relationship_counts).followers),
+    verifiedFollowers: Number.isFinite(verified) ? verified : null,
+    activeFollowers: activeOf(viewer.realtime_active_followers),
+  };
+};
+
+/** X's audience rows (its breakdown by age, gender, app and following, then by country). */
+const readAudienceRows = (rows: unknown, countries: unknown): Array<EngineAudienceRow> => {
+  const text = (value: unknown) => asString(value) ?? null;
+  return [...arr(rows), ...arr(countries)]
+    .map((value) => {
+      const r = record(value);
+      const network = text(r.is_in_network);
+      return {
+        type: asString(r.engagement_type) ?? "",
+        count: Number(r.count ?? 0),
+        age: text(r.age),
+        gender: text(r.gender),
+        app:
+          r.client_app_id === undefined || r.client_app_id === null
+            ? null
+            : String(r.client_app_id),
+        country: text(r.country),
+        // X's page counts "true" as followers and any other value it sends as not.
+        inNetwork: network === null || network === "" ? null : network === "true",
+      };
+    })
+    .filter((r) => r.type !== "");
+};
 
 /**
  * X's account analytics answers, read as X's page reads them.
@@ -2066,9 +3261,6 @@ function readAccountAnalytics(
         if (hours !== undefined) daily[i] = countRows(hours);
       }
       const follows = followsByDay(viewer.legacy_current_metrics);
-      const previousFollows = [...followsByDay(viewer.legacy_previous_metrics).values()];
-      // X sends it as a string ("6").
-      const verified = Number(viewer.verified_follower_count ?? Number.NaN);
       return {
         accountAnalytics: {
           kind: "overview",
@@ -2078,13 +3270,31 @@ function readAccountAnalytics(
             const day = follows.get(from + i * DAY_MS);
             return day === undefined ? counts : { ...counts, ...followsOf(day) };
           }),
-          previous: {
-            ...countRows(arr(viewer.previous_totals)),
-            Follows: previousFollows.reduce((n, d) => n + (d.Follows ?? 0), 0),
-            Unfollows: previousFollows.reduce((n, d) => n + (d.Unfollows ?? 0), 0),
-          },
-          followers: asNumber(record(viewer.relationship_counts).followers),
-          verifiedFollowers: Number.isFinite(verified) ? verified : null,
+          hours: null,
+          ...overviewTotals(viewer),
+        },
+      };
+    }
+    case "accountOverviewHourlyQuery": {
+      // X asks from the local midnight of its range's first day, by the hour.
+      const from = msOf(variables.current_from);
+      const byHour = rowsByDay(viewer.current_time_series);
+      const follows = followsByDay(viewer.legacy_current_metrics);
+      const hours = Array.from({ length: days * 24 }, (_, i) => {
+        const counts = countRows(byHour.get(from + i * HOUR_MS) ?? []);
+        const hour = follows.get(from + i * HOUR_MS);
+        return hour === undefined ? counts : { ...counts, ...followsOf(hour) };
+      });
+      return {
+        accountAnalytics: {
+          kind: "overview",
+          days,
+          from: new Date(from).toISOString(),
+          daily: Array.from({ length: days }, (_, d) =>
+            sumMetrics(hours.slice(d * 24, d * 24 + 24)),
+          ),
+          hours,
+          ...overviewTotals(viewer),
         },
       };
     }
@@ -2116,12 +3326,24 @@ function readAccountAnalytics(
     case "mediaMetricsQuery": {
       // X counts the range only, from its first day; the rows before are the range before it.
       const start = msOf(variables.to_timestamp) + 1 - days * DAY_MS;
-      const totals: Record<string, number> = {};
-      for (const point of arr(record(viewer.media_metrics_time_series_for_publisher).metric_values))
-        if (msOf(record(point).timestamp) >= start)
+      const daily: Array<Record<string, number>> = Array.from({ length: days }, () => ({}));
+      for (const point of arr(
+        record(viewer.media_metrics_time_series_for_publisher).metric_values,
+      )) {
+        const day = daily[Math.floor((msOf(record(point).timestamp) - start) / DAY_MS)];
+        if (day !== undefined)
           for (const [metric, value] of Object.entries(metricValues(record(point).metric_values)))
-            totals[metric] = (totals[metric] ?? 0) + value;
-      return { accountAnalytics: { kind: "video", days, totals } };
+            day[metric] = (day[metric] ?? 0) + value;
+      }
+      return {
+        accountAnalytics: {
+          kind: "video",
+          days,
+          totals: sumMetrics(daily),
+          from: new Date(start).toISOString(),
+          daily,
+        },
+      };
     }
     case "videoListProviderQuery": {
       const seen = new Set<string>();
@@ -2133,11 +3355,6 @@ function readAccountAnalytics(
         seen.add(mediaKey);
         const info = record(media.media_info);
         const views = record(media.video_view_count).total;
-        // shortcut: the first post X lists carries the video; X picks its earliest, which needs
-        // the post's date X's Relay resolver reads. Upgrade if a video lists several posts.
-        const postId = arr(media.get_media_posts_results)
-          .map((p) => asString(record(p).rest_id))
-          .find((p) => p !== undefined && X_ID.test(p));
         return [
           {
             mediaKey,
@@ -2145,7 +3362,6 @@ function readAccountAnalytics(
             views: typeof views === "number" ? views : asNumber(media.public_video_view_count),
             durationMs: asNumber(info.duration_millis),
             previewUrl: asString(record(info.preview_image).original_img_url) ?? null,
-            postId: postId ?? null,
             // A media id is a snowflake: its time is in its upper bits, as X's page reads it.
             createdAt: new Date(Number((BigInt(id) >> 22n) + 1_288_834_974_657n)).toISOString(),
           },
@@ -2159,33 +3375,14 @@ function readAccountAnalytics(
       };
     }
     case "audienceOverviewDataQuery": {
-      const text = (value: unknown) => asString(value) ?? null;
-      const row = (r: Json) => {
-        const network = text(r.is_in_network);
-        return {
-          type: asString(r.engagement_type) ?? "",
-          count: Number(r.count ?? 0),
-          age: text(r.age),
-          gender: text(r.gender),
-          app:
-            r.client_app_id === undefined || r.client_app_id === null
-              ? null
-              : String(r.client_app_id),
-          country: text(r.country),
-          // X's page counts "true" as followers and any other value it sends as not.
-          inNetwork: network === null || network === "" ? null : network === "true",
-        };
-      };
       return {
         accountAnalytics: {
           kind: "audience",
           days,
-          rows: [
-            ...arr(viewer.uec_metrics_daily_time_series_count),
-            ...arr(viewer.uec_country_metrics_daily_time_series_count),
-          ]
-            .map((r) => row(record(r)))
-            .filter((r) => r.type !== ""),
+          rows: readAudienceRows(
+            viewer.uec_metrics_daily_time_series_count,
+            viewer.uec_country_metrics_daily_time_series_count,
+          ),
           activeMetric: asString(arr(variables.requested_metrics)[0]) ?? null,
           // X's heatmap sums each hour's values.
           active: arr(viewer.organic_metrics_time_series).flatMap((point) => {
@@ -2195,6 +3392,170 @@ function readAccountAnalytics(
               ? [{ at: new Date(at).toISOString(), count: values.reduce((a, b) => a + b, 0) }]
               : [];
           }),
+        },
+      };
+    }
+    default:
+      return {};
+  }
+}
+
+/** X's Active followers tile for the window it asked about (activeFollowersTileQuery). */
+function readActiveFollowers(
+  op: string,
+  variables: Json,
+  data: Json,
+): Pick<EngineBatch, "activeFollowers"> {
+  const window = asString(variables.window);
+  if (op !== "activeFollowersTileQuery" || window === undefined) return {};
+  const active = activeOf(result(record(data.viewer_v2).user_results).realtime_active_followers);
+  return active === null ? {} : { activeFollowers: { window, ...active } };
+}
+
+/** X's `[{ name, value }]` shares, in percent. */
+const sharesOf = (value: unknown) =>
+  arr(value).flatMap((d) => {
+    const name = asString(record(d).name);
+    const share = Number(record(d).value);
+    return name === undefined || !Number.isFinite(share) ? [] : [{ name, share }];
+  });
+
+/**
+ * A video's own page of X's analytics (bundle.AccountAnalytics): its numbers for all time
+ * (videoDetailsProviderQuery) and the posts that carry it (videoDetailsProviderMediaPostsQuery).
+ */
+function readVideoAnalytics(
+  op: string,
+  variables: Json,
+  data: Json,
+): Pick<EngineBatch, "videoAnalytics"> {
+  const media = record(data.api_media_v2);
+  const mediaKey = asString(media.media_key);
+  if (mediaKey === undefined || !MEDIA_KEY.test(mediaKey)) return {};
+  // X counts views and watch time as digit strings.
+  const n = (value: unknown) => asCount(value) ?? 0;
+  if (op === "videoDetailsProviderMediaPostsQuery")
+    return {
+      videoAnalytics: {
+        kind: "posts",
+        mediaKey,
+        posts: arr(media.get_media_posts_results).flatMap((entry) => {
+          const tweet = result(entry);
+          const postId = asString(tweet.rest_id);
+          const details = record(tweet.details);
+          if (postId === undefined || !X_ID.test(postId)) return [];
+          const range = arr(details.display_text_range);
+          const text = [...(asString(details.full_text) ?? "")];
+          const counts = record(tweet.counts);
+          return [
+            {
+              postId,
+              text: text.slice(asNumber(range[0]), asNumber(range[1]) || undefined).join(""),
+              createdAt: new Date(asNumber(details.created_at_ms)).toISOString(),
+              reply: false,
+              community: false,
+              metrics: {
+                Impressions: n(record(tweet.views).count),
+                Likes: n(counts.favorite_count),
+                Replies: n(counts.reply_count),
+                Retweets: n(counts.retweet_count),
+              },
+            },
+          ];
+        }),
+      },
+    };
+  if (op !== "videoDetailsProviderQuery" || (variables.start_time_ms ?? null) !== null) return {};
+  const counts = (c: unknown) => ({
+    views: n(record(c).video_views),
+    watchMs: n(record(c).watch_time_ms),
+  });
+  const info = record(media.media_info);
+  return {
+    videoAnalytics: {
+      kind: "video",
+      video: {
+        mediaKey,
+        name: asString(media.video_media_name) ?? "",
+        previewUrl: asString(record(info.preview_image).original_img_url) ?? null,
+        views: n(record(media.total_views).total),
+        completionRate: Number(record(media.video_completion_rate).total ?? 0) || 0,
+        averageWatchMs: Number(media.average_watch_time_for_video ?? 0) || 0,
+        quartiles: arr(media.video_quartile_views).map((q) => ({
+          stage: asString(record(q).stage) ?? "",
+          views: n(record(q).total),
+        })),
+        series: arr(record(media.video_detail_time_series).timeseries).flatMap((point) => {
+          const at = Number(record(point).timestamp_ms);
+          const organic = counts(record(point).organic_media_counts);
+          const promoted = counts(record(point).promoted_media_counts);
+          return Number.isFinite(at)
+            ? [
+                {
+                  at: new Date(at).toISOString(),
+                  views: organic.views + promoted.views,
+                  watchMs: organic.watchMs + promoted.watchMs,
+                },
+              ]
+            : [];
+        }),
+        countries: sharesOf(media.get_country_distribution_for_video),
+        devices: sharesOf(media.get_client_distribution_for_video),
+      },
+    },
+  };
+}
+
+/**
+ * A post's page of X's account analytics (x.com/i/account_analytics/content/<id>): X's totals for
+ * it, who engaged with it, and its engagements by the minute, which X's page asks for again every
+ * ten seconds while it shows.
+ */
+function readPostAnalytics(
+  op: string,
+  variables: Json,
+  data: Json,
+): Pick<EngineBatch, "postAnalytics"> {
+  const tweet = result(data.tweet_result_by_rest_id);
+  const postId = asString(tweet.rest_id);
+  if (tweet.__typename !== "Tweet" || postId === undefined || !X_ID.test(postId)) return {};
+  switch (op) {
+    case "postDetailsProviderMetricsTotalQuery":
+      return {
+        postAnalytics: {
+          kind: "totals",
+          postId,
+          metrics: metricValues(tweet.organic_metrics_total),
+        },
+      };
+    case "postDetailsProviderAudienceQuery":
+      return {
+        postAnalytics: {
+          kind: "audience",
+          postId,
+          rows: readAudienceRows(
+            tweet.uec_metrics_daily_time_series_count,
+            tweet.uec_country_metrics_daily_time_series_count,
+          ),
+        },
+      };
+    case "postDetailsProviderRealtimeDataQuery": {
+      const to = Number(variables.toTimestamp);
+      if (variables.granularity !== "OneMinute" || !Number.isFinite(to)) return {};
+      return {
+        postAnalytics: {
+          kind: "realtime",
+          postId,
+          realtime: {
+            to: new Date(to).toISOString(),
+            minutes: arr(record(tweet.uec_instant_refresh).items).flatMap((item) => {
+              const at = Number(record(item).timestamp);
+              const type = asString(record(item).engagement_type);
+              return Number.isFinite(at) && type !== undefined
+                ? [{ at: new Date(at).toISOString(), type, count: Number(record(item).count ?? 0) }]
+                : [];
+            }),
+          },
         },
       };
     }
@@ -2405,7 +3766,7 @@ function readClaims(op: string, data: Json): ReadonlyArray<string> | undefined {
 }
 
 /** Everyone a response names, in either user shape, first sighting per id. */
-function readUsers(body: unknown): ReadonlyArray<EngineUser> {
+function readUsers(body: unknown, profile?: Json): ReadonlyArray<EngineUser> {
   const found = new Map<string, EngineUser>();
   const stack: Array<unknown> = [body];
   while (stack.length > 0) {
@@ -2421,7 +3782,20 @@ function readUsers(body: unknown): ReadonlyArray<EngineUser> {
       !found.has(node.rest_id)
     ) {
       const user = readUser(node);
-      if (user !== undefined) found.set(user.userId, user);
+      if (user === undefined) continue;
+      found.set(
+        user.userId,
+        node === profile
+          ? {
+              ...user,
+              profileDetails: {
+                category:
+                  asString(record(arr(record(node.professional).category)[0]).name)?.trim() || null,
+                birthday: readBirthday(record(node.legacy_extended_profile).birthdate),
+              },
+            }
+          : user,
+      );
     }
     const values = Object.values(node);
     for (let i = values.length - 1; i >= 0; i--) stack.push(values[i]);
@@ -2437,6 +3811,49 @@ function readViewer(value: unknown): EngineViewer | null {
 }
 
 /** X's REST call, on each profile load, for the people the viewer follows who follow that profile. */
+/** X's milliseconds, which it sends as a string of digits, as ISO. */
+const msecIso = (value: unknown) =>
+  isoOf(typeof value === "string" && /^\d{1,15}$/.test(value) ? Number(value) : value) ?? null;
+
+/**
+ * X's About this account (AboutAccountQuery), in the fields X's own About page reads: undefined
+ * for an answer that is not one (an error), null when X answered with no account.
+ */
+function readAbout(op: string, data: Json): EngineAbout | null | undefined {
+  if (op !== "AboutAccountQuery" || !isRecord(data.user_result_by_screen_name)) return undefined;
+  const value = result(data.user_result_by_screen_name);
+  const user = readUser(value);
+  if (user === undefined) return null;
+  const about = record(value.about_profile);
+  const changes = record(about.username_changes);
+  const count = Number.parseInt(asString(changes.count) ?? "", 10);
+  const lastAt = msecIso(changes.last_changed_at_msec);
+  const affiliate = asString(about.affiliate_username);
+  const label = record(record(value.identity_profile_labels_highlighted_label).label);
+  return {
+    userId: user.userId,
+    handle: user.handle,
+    name: user.name,
+    avatarUrl: user.avatarUrl,
+    avatarShape: user.avatarShape,
+    verified: user.verified || record(value.verification).is_blue_verified === true,
+    verifiedType: user.verifiedType,
+    joinedAt: msecIso(record(value.core).created_at_ms) ?? user.joinedAt,
+    joinedIn: asString(about.created_country) ?? null,
+    joinedInAccurate: about.created_country_accurate !== false,
+    basedIn: asString(about.account_based_in) ?? null,
+    basedInAccurate: about.location_accurate !== false,
+    verifiedSince: msecIso(record(record(value.verification_info).reason).verified_since_msec),
+    idVerified: record(value.verification_info).is_identity_verified === true,
+    affiliate:
+      affiliate === undefined || !X_HANDLE.test(affiliate)
+        ? null
+        : { handle: affiliate, badgeUrl: asString(record(label.badge).url) ?? null },
+    usernameChanges: count > 0 && lastAt !== null ? { count, lastAt } : null,
+    connectedVia: asString(about.source) ?? null,
+  };
+}
+
 export const isKnownFollowersUrl = (url: string) =>
   url.includes("/i/api/1.1/friends/following/list.json");
 
@@ -2446,13 +3863,20 @@ export const isKnownFollowersUrl = (url: string) =>
  */
 export function renderKnownFollowers(url: string, body: unknown): EngineBatch | null {
   const userId = URL.canParse(url) ? new URL(url).searchParams.get("user_id") : null;
-  const count = record(body).total_count;
+  const response = record(body);
+  const count = response.total_count;
   if (userId === null || !X_ID.test(userId) || !Number.isSafeInteger(count) || Number(count) < 0)
     return null;
   return {
     ...renderEngineBatch("FriendsFollowingList", {}, {}),
     key: userId,
     knownFollowers: Number(count),
+    knownFollowerPreview: arr(response.users)
+      .slice(0, 3)
+      .flatMap((value) => {
+        const legacy = record(value);
+        return miniUser({ rest_id: legacy.id_str, legacy });
+      }),
   };
 }
 
@@ -2486,9 +3910,9 @@ export function renderProfileSave(url: string, body: unknown): EngineBatch | nul
   };
 }
 
-/** A batch that only names the signed-in account, as X's nav shows it. */
-export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
-  op: "ViewerFromNav",
+/** A batch for X's call `op` that carries nothing a list draws. */
+const bare = (op: string): EngineBatch => ({
+  op,
   key: null,
   cursor: null,
   top: null,
@@ -2505,8 +3929,27 @@ export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
   communities: [],
   homeTabs: null,
   exploreTabs: null,
+  viewer: null,
+});
+
+/** A batch that only names the signed-in account, as X's nav shows it. */
+export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
+  ...bare("ViewerFromNav"),
   viewer,
 });
+
+/** X answered `op` with 429: its `x-rate-limit-reset` (epoch seconds), else X's 15-minute window. */
+export const rateLimitBatch = (
+  op: string,
+  headers: Readonly<Record<string, unknown>>,
+  now = Date.now(),
+): EngineBatch => {
+  const reset = Number(
+    Object.entries(headers).find(([name]) => name.toLowerCase() === "x-rate-limit-reset")?.[1],
+  );
+  const until = reset * 1000 > now ? reset * 1000 : now + 15 * 60_000;
+  return { ...bare(op), rateLimitedUntil: new Date(until).toISOString() };
+};
 
 /** Whether a batch carries anything a screen draws; X's many housekeeping calls carry nothing. */
 export const hasEngineContent = (b: EngineBatch) =>
@@ -2527,16 +3970,22 @@ export const hasEngineContent = (b: EngineBatch) =>
   b.viewer !== null ||
   (b.games?.length ?? 0) > 0 ||
   (b.op === "NBASchedule" && b.games !== undefined) ||
+  b.nbaMatchup !== undefined ||
   b.gifs !== undefined ||
   b.prompt !== undefined ||
   b.analytics !== undefined ||
   b.knownFollowers !== undefined ||
+  b.about !== undefined ||
   b.accountAnalytics !== undefined ||
+  b.activeFollowers !== undefined ||
+  b.videoAnalytics !== undefined ||
+  b.postAnalytics !== undefined ||
   b.story !== undefined ||
   b.standings !== undefined ||
   b.leaders !== undefined ||
   b.bookmarkFolders !== undefined ||
   b.claims !== undefined ||
+  b.chatUnread !== undefined ||
   // A folder, or Bookmarks, X answered with no posts: the screen says it is empty.
   (b.key !== null && (b.op === "BookmarkFolderTimeline" || b.op === "Bookmarks")) ||
   // X's Radar: an empty list or a query X found no posts for still reaches its screen.
@@ -2544,6 +3993,7 @@ export const hasEngineContent = (b: EngineBatch) =>
   b.radarLimit !== undefined ||
   b.radarCounts !== undefined ||
   b.radarDeleted !== undefined ||
+  b.radarUpdated !== undefined ||
   b.listDeleted !== undefined ||
   b.spaces !== undefined ||
   b.spaceCaptions !== undefined ||

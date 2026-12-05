@@ -1,9 +1,8 @@
 import type { EngineArticleBlock } from "@xtend/contracts";
-import { useNavigate } from "@tanstack/react-router";
 import { Fragment, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
-import { xtendRoute } from "./RichText";
+import { useOpenLink } from "./RichText";
 
 /** X's inline styles as HTML's own; one X adds later draws plain. A Map: X's names are data. */
 const TAGS = new Map<string, "strong" | "em" | "u" | "s">([
@@ -102,7 +101,7 @@ function Markdown({ markdown }: { readonly markdown: string }) {
 
 /** A block's text with its styles and links; a link opens where RichText's would. */
 function Text({ block }: { readonly block: EngineArticleBlock }) {
-  const navigate = useNavigate();
+  const openLink = useOpenLink();
   return pieces(block).map((p) => {
     const styled = p.styles.reduce<ReactNode>((node, style) => {
       const Tag = TAGS.get(style);
@@ -117,9 +116,7 @@ function Text({ block }: { readonly block: EngineArticleBlock }) {
         className="text-[#1d9bf0] hover:underline"
         onClick={(e) => {
           e.preventDefault();
-          const inside = xtendRoute(href);
-          if (inside !== null) void navigate({ href: inside });
-          else window.desktopBridge?.openExternal(href);
+          openLink(href);
         }}
       >
         {styled}

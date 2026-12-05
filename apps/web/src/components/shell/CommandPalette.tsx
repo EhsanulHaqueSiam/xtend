@@ -58,6 +58,7 @@ const X_PAGES: ReadonlyArray<{
   { label: "Chat", path: "/i/chat", native: "/chat" },
   { label: "Bookmarks", path: "/i/bookmarks" },
   { label: "Grok", path: "/i/grok", native: "/grok" },
+  { label: "Imagine", path: "/i/imagine", native: "/imagine" },
   { label: "Explore", path: "/explore" },
   { label: "Follow", path: "/i/connect_people" },
   { label: "Communities", path: "/i/communities", native: "/communities" },

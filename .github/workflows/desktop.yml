@@ -58,6 +58,10 @@ jobs:
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          # notarytool's login; left empty, electron-builder skips notarizing.
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TARGET: ${{ inputs.os == 'mac' && 'dist dmg zip' || inputs.os == 'linux' && 'dist:linux' || 'dist:win' }}
           ARCH: ${{ inputs.arch }}
         # TARGET is a script name and its targets.

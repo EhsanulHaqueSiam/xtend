@@ -122,6 +122,37 @@ it("waits for the guest before a page asked for early, so the step after it has 
   expect(same.calls).toEqual([]);
 });
 
+it("loads only the newest page a still-open screen asked for before the guest was ready", async () => {
+  const boot = async (asks: (cold: XWebview) => Array<Promise<unknown>>) => {
+    const cold = fakeWebview("https://x.com/");
+    registerXWebview(cold.el);
+    const waited = asks(cold.el);
+    markXReady();
+    return [await Promise.all(waited), cold.calls] as const;
+  };
+  const left = () => AbortSignal.abort();
+  const open = () => new AbortController().signal;
+  // A left screen's ask is dropped, and the still-open screen's older ask loads.
+  expect(
+    await boot(() => [xGo("https://x.com/home", open()), xGo("https://x.com/explore", left())]),
+  ).toEqual([[true, false], ["load https://x.com/home"]]);
+  // Every screen that asked was left: nothing loads, and each caller still settles.
+  expect(
+    await boot(() => [
+      xNavigate("https://x.com/home", left()),
+      xGo("https://x.com/i/bookmarks", left()),
+    ]),
+  ).toEqual([[undefined, false], []]);
+  // The same page asked twice, once by a left screen: it loads once.
+  expect(
+    await boot(() => [xGo("https://x.com/home", open()), xGo("https://x.com/home", left())]),
+  ).toEqual([[true, false], ["load https://x.com/home"]]);
+  // Callers without a signal: the newest wins, even over a still-open screen's older ask.
+  expect(
+    await boot(() => [xGo("https://x.com/home", open()), xNavigate("https://x.com/i/bookmarks")]),
+  ).toEqual([[true, undefined], ["load https://x.com/i/bookmarks"]]);
+});
+
 it("goes Back only from a post page it opened itself", async () => {
   // Already on the post: X's button is pressed on the second look, and the engine stays.
   const there = fakeWebview("https://x.com/theo/status/42", [null, true]);

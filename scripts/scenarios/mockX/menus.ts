@@ -26,6 +26,8 @@ interface Step {
   readonly replace?: string;
   readonly toast?: { readonly text: string; readonly undo?: Step };
   readonly dialog?: Dialog;
+  /** Sorts Home's Following ("popular", or "" for Recent), as X's arrow menu does: X fetches it anew. */
+  readonly followingSort?: string;
 }
 
 export interface Dialog {
@@ -354,6 +356,11 @@ export function menuRows(state: MockState, spec: string): ReadonlyArray<Row> {
       { label: `Report @${h}`, go: `/i/safety/report_story_start?reported_user_id=${u.userId}` },
     ];
   }
+  if (kind === "following")
+    return [
+      { label: "Popular", followingSort: "popular" },
+      { label: "Recent", followingSort: "" },
+    ];
   if (kind === "sort") {
     const p = state.post(arg);
     if (p === undefined) return [];
