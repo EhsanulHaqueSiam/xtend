@@ -573,6 +573,13 @@ export function XPostView({
       params: { id: post.postId },
       search: { h: post.author.handle },
     });
+  /** X's Edit History page, by the post's latest version as X's own "Last edited" link names it. */
+  const openHistory = () =>
+    void navigate({
+      to: "/post/$id/history",
+      params: { id: post.edits.at(-1) ?? post.postId },
+      search: { h: post.author.handle },
+    });
   /**
    * X's moderators' row on a Community's post, "Search @x’s posts in this Community", as Xtend's
    * own search inside the Community open now. False for any other row.
@@ -881,8 +888,13 @@ export function XPostView({
           {post.aiGenerated ? <p className={cn("text-[13px]", X_GRAY)}>Made with AI</p> : null}
         </div>
         <p className={cn("mt-4 pb-4 text-[15px]", X_GRAY)}>
-          {post.edits.length > 1 ? "Last edited " : ""}
-          {xStamp(post.createdAt)}
+          {post.edits.length > 1 ? (
+            <button type="button" className="cursor-pointer hover:underline" onClick={openHistory}>
+              Last edited {xStamp(post.createdAt)}
+            </button>
+          ) : (
+            xStamp(post.createdAt)
+          )}
           {views === null ? null : (
             <>
               {" · "}
@@ -997,7 +1009,16 @@ export function XPostView({
         <Extras post={post} onVote={own ? undefined : vote} />
         {post.aiGenerated ? <p className={cn("text-[13px]", X_GRAY)}>Made with AI</p> : null}
         {post.edits.length > 1 ? (
-          <p className={cn("text-[13px]", X_GRAY)}>Last edited {xStamp(post.createdAt)}</p>
+          <button
+            type="button"
+            className={cn("w-fit cursor-pointer text-left text-[13px] hover:underline", X_GRAY)}
+            onClick={(e) => {
+              e.stopPropagation();
+              openHistory();
+            }}
+          >
+            Last edited {xStamp(post.createdAt)}
+          </button>
         ) : null}
         {actions}
         <XtendLine post={post} />

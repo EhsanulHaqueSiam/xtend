@@ -18,6 +18,8 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
   ["/home", "following"],
   ["/home", "forYou"],
   ["/noor_lind/status/700000000016"],
+  ["/noor_lind/status/700000000996"],
+  ["/noor_lind/status/700000000996/history"],
   ["/theo_varga/article/700000000980"],
   ["/mira_brandt"],
   ["/mira_brandt/about"],

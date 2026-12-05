@@ -310,7 +310,11 @@ export function createMockState(options: MockOptions = {}) {
     avatarShape: "Circle",
   });
   const liveUsers = () => new Map(people.map((u) => [u.userId, liveUser(u)]));
-  const allPosts = () => [...basePosts.values()].map(livePost);
+  // X lists only an edited post's latest version; the older ones show only on its Edit History.
+  const allPosts = () =>
+    [...basePosts.values()]
+      .filter((p) => p.edits.length === 0 || p.edits.at(-1) === p.postId)
+      .map(livePost);
 
   /** A batch the fixtures hold, with what the user changed since. */
   const live = (b: EngineBatch): EngineBatch => ({
@@ -990,6 +994,20 @@ export function createMockState(options: MockOptions = {}) {
         const id = s(variables, "tweetId") ?? "";
         if (post(id) === undefined) return null;
         return ofPeople(op, id, listPeople(id, op === "Retweeters" ? 1 : 4));
+      }
+      case "TweetEditHistory": {
+        // X's Edit History page: the fixtures' own, else every version of the post, latest first.
+        const id = s(variables, "tweetId") ?? "";
+        const held = fixture(op, id);
+        if (held !== undefined) return live(held);
+        const p = post(id);
+        if (p === undefined) return null;
+        const chain = p.edits.length > 0 ? p.edits : [id];
+        return page(
+          op,
+          id,
+          chain.toReversed().flatMap((v) => basePosts.get(v) ?? []),
+        );
       }
       case "CarouselQuery":
         return live(fixture(op, "communities:mine")!);

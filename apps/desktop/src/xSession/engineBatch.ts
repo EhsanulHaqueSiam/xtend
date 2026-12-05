@@ -1425,6 +1425,8 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
   // A post's reposters and likers (X's Post activity).
   if (op === "Retweeters" || op === "Favoriters") return s("tweetId") ?? null;
   if (op === "TweetActivityQuery") return s("restId") ?? null;
+  // X's Edit History page (bundle.TweetEditHistory) asks by the post's latest version.
+  if (op === "TweetEditHistory") return s("tweetId") ?? null;
   if (op === "AudioSpaceById" || op === "spacesDetailsProviderQuery") return s("id") ?? null;
   // X's list of the user's Spaces, its first page; X's next pages as its own list scrolls.
   if (op === "spacesOverviewProviderQuery") return s("cursor") === undefined ? "spaces" : null;

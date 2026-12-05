@@ -2367,6 +2367,41 @@ describe("renderEngineBatch for live text, edits, threads and people", () => {
       undefined,
     );
   });
+
+  it("reads every version X's Edit History page answers with, under the post it asked for", () => {
+    const chain = { edit_control_initial: { edit_tweet_ids: ["1", "2"], edits_remaining: "4" } };
+    const version = (id: string, text: string) =>
+      item(tweet(id, { full_text: text }, { edit_control: chain }));
+    // bundle.TweetEditHistory: the timeline sits in the post's result.
+    const body = {
+      data: {
+        tweet_result_by_rest_id: {
+          result: {
+            edit_history_timeline: {
+              timeline: {
+                instructions: [
+                  {
+                    type: "TimelineAddEntries",
+                    entries: [version("2", "Second take."), version("1", "First take.")],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    };
+    const batch = renderEngineBatch(
+      "TweetEditHistory",
+      { tweetId: "2", withQuickPromoteEligibilityTweetFields: true },
+      body,
+    );
+    expect(batch.key).toBe("2");
+    expect(batch.posts.map((p) => [p.postId, p.text, p.edits])).toEqual([
+      ["2", "Second take.", ["1", "2"]],
+      ["1", "First take.", ["1", "2"]],
+    ]);
+  });
 });
 
 describe("renderEngineBatch media and the viewer", () => {
