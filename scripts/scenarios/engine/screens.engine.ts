@@ -1268,6 +1268,165 @@ test("A game's Stats and Odds are X's own numbers from the calls its page made, 
   expect(e.mock.reads.slice(reads)).toEqual([]);
 });
 
+test("The NBA Game tab draws X's pregame matchup without a press or extra request", async () => {
+  const id = "900000500005";
+  await go(`/nba/game/${id}`);
+  await expect.poll(enginePath).toBe(`/i/nba/game/${id}`);
+  await expect.poll(() => e.mock.reads.some((r) => r.op === "NBAMatchup")).toBe(true);
+  const reads = e.mock.reads.length;
+  await e.app.getByRole("tab", { name: "Game", exact: true }).click();
+  const season = e.app.locator('main [data-x="season-stats"]');
+  await season.getByText("Points per game", { exact: true }).waitFor();
+  expect(await season.getByText("115.9", { exact: true }).count()).toBe(1);
+  await shot(e.app, "nba-pregame-stats");
+  const injuries = e.app.locator('main [data-x="injury-report"]');
+  await injuries.getByText("Ada Quinn", { exact: true }).waitFor();
+  const recent = e.app.getByRole("region", { name: "Recent games" });
+  await recent.getByText("117-111", { exact: false }).waitFor();
+  await recent.scrollIntoViewIfNeeded();
+  await shot(e.app, "nba-pregame-injuries-recent");
+  await injuries.getByRole("button", { name: "Hawks", exact: true }).click();
+  await injuries.getByText("No injuries reported", { exact: true }).waitFor();
+  expect(
+    await e.engine(
+      `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim()`,
+    ),
+  ).toBe("Top");
+  expect(e.mock.reads.slice(reads)).toEqual([]);
+});
+
+test("NHL Stats and Odds use the game's passive responses and leave X on Top", async () => {
+  const id = "900000500021";
+  await go(`/nhl/game/${id}`);
+  await expect.poll(enginePath).toBe(`/i/nhl/game/${id}`);
+  await e.app.getByText("The Foxes take the lead on the power play.", { exact: true }).waitFor();
+  await e.app.getByRole("tab", { name: "Odds", exact: true }).waitFor();
+  await e.app.getByText("P2 04:19", { exact: true }).waitFor();
+  const reads = e.mock.reads.length;
+  const earlier = presses().length;
+  await e.app.getByRole("tab", { name: "Stats", exact: true }).click();
+  const line = e.app.locator('main [data-x="line-score"]');
+  await line.getByRole("columnheader", { name: "SOG", exact: true }).waitFor();
+  expect(await line.getByRole("columnheader").allTextContents()).toEqual([
+    "Team",
+    "1",
+    "2",
+    "3",
+    "T",
+    "SOG",
+  ]);
+  expect(await line.locator("tbody tr").first().textContent()).toBe("Harbor Foxes11-219");
+  await shot(e.app, "nhl-stats");
+  const skaters = e.app.getByRole("table", { name: "Skaters" });
+  await skaters.getByRole("row", { name: /Nika Vale/ }).waitFor();
+  await skaters.getByRole("row", { name: /Tess Morrow/ }).waitFor();
+  await e.app.getByRole("table", { name: "Goalies" }).getByText(".923", { exact: true }).waitFor();
+  const box = e.app.locator('main [data-x="box-score"]');
+  await box.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await shot(e.app, "nhl-box-score");
+  await box.getByRole("button", { name: "PNO", exact: true }).click();
+  await e.app
+    .getByRole("table", { name: "Goalies" })
+    .getByText("Oona Bell", { exact: false })
+    .waitFor();
+  await e.app.getByRole("tab", { name: "Odds", exact: true }).click();
+  await e.app.getByText("+1.5", { exact: true }).waitFor();
+  await shot(e.app, "nhl-odds");
+  expect(
+    await e.engine(
+      `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim()`,
+    ),
+  ).toBe("Top");
+  expect(presses().slice(earlier)).toEqual([]);
+  expect(e.mock.reads.slice(reads)).toEqual([]);
+  await e.app.getByRole("link", { name: "Open on X", exact: true }).click();
+  try {
+    await expect.poll(pane).toBe("panel");
+    await shot(e.app, "nhl-on-x");
+  } finally {
+    await e.app.getByRole("button", { name: "Close X panel", exact: true }).click();
+    await expect.poll(pane).toBe("hidden");
+  }
+});
+
+test("MLB keeps its innings and box scores through a live poll, and Stats, Odds and teams read nothing new", async () => {
+  const id = "900000500031";
+  await go(`/mlb/game/${id}`);
+  await expect.poll(enginePath).toBe(`/i/mlb/game/${id}`);
+  await e.app.getByText("The Herons put two more on the board.", { exact: true }).waitFor();
+  await e.app.getByRole("tab", { name: "Odds", exact: true }).waitFor();
+  const situation = e.app.getByRole("region", { name: "Game situation" });
+  await situation.getByRole("img", { name: "Runners on first, third" }).waitFor();
+  await situation.getByText("1 out · 2-1", { exact: true }).waitFor();
+  await e.app.locator('main [data-x="game"]').getByText("Bot 7", { exact: true }).waitFor();
+  const reads = e.mock.reads.length;
+  const earlier = presses().length;
+
+  await e.app.getByRole("tab", { name: "Stats", exact: true }).click();
+  const inning = e.app.getByRole("region", { name: "Inning scores" });
+  expect(await inning.getByRole("columnheader").allTextContents()).toEqual([
+    "Team",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "R",
+    "H",
+    "E",
+  ]);
+  expect(await inning.locator("tbody tr").first().getByRole("cell").allTextContents()).toEqual([
+    "Harbor Herons",
+    "1",
+    "0",
+    "2",
+    "0",
+    "0",
+    "2",
+    "-",
+    "-",
+    "-",
+    "5",
+    "8",
+    "0",
+  ]);
+  await shot(e.app, "mlb-innings");
+  const batting = e.app.getByRole("table", { name: "Batting" });
+  const pitching = e.app.getByRole("table", { name: "Pitching" });
+  const batter = batting.getByRole("row", { name: /Jo Arden/ });
+  await batter.getByText("3/4", { exact: true }).waitFor();
+  await pitching.getByText("92-61", { exact: true }).waitFor();
+  const box = e.app.locator('main [data-x="box-score"]');
+  await box.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await shot(e.app, "mlb-box-score");
+  await box.getByRole("button", { name: "CYN", exact: true }).click();
+  await batting.getByRole("row", { name: /Tala Reyes/ }).waitFor();
+  await pitching.getByText("79-52", { exact: true }).waitFor();
+  await e.app.getByRole("tab", { name: "Odds", exact: true }).click();
+  await e.app.getByText("+135", { exact: true }).waitFor();
+  await shot(e.app, "mlb-odds");
+  expect(e.mock.reads.slice(reads)).toEqual([]);
+  expect(presses().slice(earlier)).toEqual([]);
+
+  const finalId = "900000500032";
+  await e.app
+    .getByRole("navigation", { name: "Today's games" })
+    .getByRole("link", { name: /Final\/10/ })
+    .click();
+  await expect.poll(enginePath).toBe(`/i/mlb/game/${finalId}`);
+  await e.app.getByRole("tab", { name: "Stats", exact: true }).click();
+  await inning.getByRole("columnheader", { name: "10", exact: true }).waitFor();
+  await e.app.getByRole("heading", { name: "Pitching decisions" }).waitFor();
+  await e.app.getByText("3-1 · 2.71 ERA", { exact: true }).waitFor();
+  await shot(e.app, "mlb-final");
+  expect(await e.app.getByRole("tab", { name: "Odds", exact: true }).count()).toBe(0);
+  expect(await situation.count()).toBe(0);
+});
+
 test("Library's Radar is X's: its intro without Premium, then X's queries, a query's days and posts, its range, tab, alerts and title through X's own controls, and a new query and a delete through X's own form and dialog", async () => {
   const radar = e.mock.state.radar;
   const earlier = presses().length;

@@ -4,7 +4,7 @@ import type { EngineGame, EngineGameTeam } from "@xtend/contracts";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useRef } from "react";
 
-import { engineAtom } from "../../state/engine";
+import { engineAtom, gameKey } from "../../state/engine";
 
 /**
  * X's NBA pages as Xtend draws them from what X sent: a team's schedule on its profile, the day's
@@ -14,22 +14,58 @@ import { engineAtom } from "../../state/engine";
 const DAY = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
 const TIME = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" });
 
+const mlbInning = (game: EngineGame) => {
+  const situation = game.mlbSituation;
+  if (situation === undefined) return "";
+  const { inning, half, halfOver } = situation;
+  const label = half === "TOP" ? (halfOver ? "Mid" : "Top") : halfOver ? "End" : "Bot";
+  return `${label} ${inning}`;
+};
+
 /** Where a game is, as X's cards and pages tell it apart. */
-export const phase = (g: EngineGame) =>
-  g.status === "COMPLETED" ? "final" : g.status === "IN_PROGRESS" ? "live" : "upcoming";
+export function phase(g: EngineGame) {
+  if (g.status === "COMPLETED" || (g.league === "mlb" && g.status === "CANCELLED")) return "final";
+  if (
+    g.status === "IN_PROGRESS" ||
+    (g.league !== undefined && g.status === "DELAYED") ||
+    (g.league === "mlb" && g.status === "SUSPENDED")
+  )
+    return "live";
+  return "upcoming";
+}
 
 /** "Q3", "OT", or "Half" at halftime; "" before X names a period. */
 const periodOf = (g: EngineGame) =>
-  g.halftime === true
-    ? "Half"
-    : g.period === null
-      ? ""
-      : /OVERTIME/.test(g.periodType ?? "")
-        ? "OT"
-        : `Q${g.period}`;
+  g.league === "mlb"
+    ? mlbInning(g)
+    : g.halftime === true
+      ? "Half"
+      : g.period === null
+        ? ""
+        : g.periodType === "SHOOTOUT"
+          ? "SO"
+          : /OVERTIME/.test(g.periodType ?? "")
+            ? "OT"
+            : `${g.league === "nhl" ? "P" : "Q"}${g.period}`;
 
 /** X's two lines above a game's teams: "Final", "LIVE / Q3 00:00", "Nov 3 / 9:00 AM". */
 const statusLines = (g: EngineGame): readonly [string, string] => {
+  if (g.league === "mlb") {
+    switch (g.status) {
+      case "COMPLETED":
+        return [g.period !== null && g.period > 9 ? `Final/${g.period}` : "Final", ""];
+      case "CANCELLED":
+        return ["Cancelled", ""];
+      case "POSTPONED":
+        return ["Postponed", ""];
+      case "DELAYED":
+        return ["Delayed", mlbInning(g)];
+      case "SUSPENDED":
+        return ["Suspended", mlbInning(g)];
+      case "TBD":
+        return ["Time TBD", ""];
+    }
+  }
   const when = phase(g);
   if (when === "final") return ["Final", ""];
   if (when === "live")
@@ -127,21 +163,38 @@ export function TeamSchedule({ userId }: { readonly userId: string }) {
 /** One strip entry as X words it: "BOS Final 108-97 ORL", "LAC Q4 GSW", "MIA 9:00 AM LAL". */
 const stripText = (g: EngineGame) => {
   const when = phase(g);
+  const [status, detail] = statusLines(g);
   const middle =
-    when === "final"
-      ? `Final ${g.away.points ?? ""}-${g.home.points ?? ""}`
-      : when === "live"
-        ? periodOf(g) || "LIVE"
-        : g.startsAt === null
-          ? ""
-          : TIME.format(new Date(g.startsAt));
+    g.league === "mlb"
+      ? g.status === "COMPLETED"
+        ? `${status} ${g.away.points ?? "-"}-${g.home.points ?? "-"}`
+        : g.status === "IN_PROGRESS"
+          ? detail || status
+          : detail && when === "upcoming"
+            ? detail
+            : status
+      : when === "final"
+        ? `Final ${g.away.points ?? ""}-${g.home.points ?? ""}`
+        : when === "live"
+          ? periodOf(g) || "LIVE"
+          : g.startsAt === null
+            ? ""
+            : TIME.format(new Date(g.startsAt));
   return [abbr(g.away), middle, abbr(g.home)].filter((part) => part !== "").join(" ");
 };
 
 /** X's score strip atop a game: the day's games, this one marked, each opening its own page. */
-export function ScoreStrip({ gameId }: { readonly gameId: string }) {
+export function ScoreStrip({
+  gameId,
+  league,
+}: {
+  readonly gameId: string;
+  readonly league?: EngineGame["league"];
+}) {
   const engine = useAtomValue(engineAtom);
-  const day = (engine.gameDays.get(gameId) ?? []).flatMap((id) => engine.games.get(id) ?? []);
+  const day = (engine.gameDays.get(gameKey(gameId, league)) ?? []).flatMap(
+    (id) => engine.games.get(id) ?? [],
+  );
   if (day.length === 0) return null;
   return (
     <nav
@@ -151,7 +204,7 @@ export function ScoreStrip({ gameId }: { readonly gameId: string }) {
       {day.map((g) => (
         <Link
           key={g.gameId}
-          to="/nba/game/$id"
+          to={league === undefined ? "/nba/game/$id" : `/${league}/game/$id`}
           params={{ id: g.gameId }}
           aria-current={g.gameId === gameId ? "page" : undefined}
           className="shrink-0 px-4 py-2.5 text-[13px] whitespace-nowrap text-[#71767b] transition-colors duration-150 hover:bg-white/[0.03] aria-[current=page]:font-bold aria-[current=page]:text-foreground"
@@ -182,6 +235,7 @@ function Side({ team, end }: { readonly team: EngineGameTeam; readonly end?: boo
 /** "3 of 7 timeouts remaining", and "Bonus" when the side is in it. */
 const sideNotes = (t: EngineGameTeam) =>
   [
+    t.shots === undefined ? null : `${t.shots} SOG`,
     t.timeouts === null ? null : `${t.timeouts} of 7 timeouts remaining`,
     t.bonus === true ? "Bonus" : null,
   ]
@@ -205,7 +259,7 @@ export function GameHeader({ game }: { readonly game: EngineGame }) {
         </div>
         <Side team={game.home} end />
       </div>
-      {live ? (
+      {live && (sideNotes(game.away) !== "" || sideNotes(game.home) !== "") ? (
         <div className="mt-2 grid grid-cols-2 gap-4 text-[13px] text-[#71767b]">
           <p>{sideNotes(game.away)}</p>
           <p className="text-right">{sideNotes(game.home)}</p>

@@ -24,6 +24,7 @@ import type {
   EngineLeaders,
   EngineList,
   EngineModule,
+  EngineNbaMatchup,
   EngineNotification,
   EnginePeopleSection,
   EnginePost,
@@ -213,6 +214,8 @@ export const profileSurface = (tab: ProfileTab, userId: string) =>
 /** A game page's post tabs: X switches them in place, each its own call. */
 export type GameTab = "Top" | "Latest";
 export const gameSurface = (gameId: string, tab: GameTab) => `sportsGame:${tab}:${gameId}` as const;
+export const gameKey = (gameId: string, league?: EngineGame["league"]) =>
+  league === undefined ? gameId : `${league}:${gameId}`;
 /** X's Inspiration filters, as its timelineId names them: Likes, Daily, en. */
 export interface Inspiration {
   readonly engagement: string;
@@ -493,6 +496,7 @@ export interface EngineState {
   readonly discounted: ReadonlyMap<string, ReadonlySet<string>>;
   /** NBA games by id, each the sum of what X's responses said of it (see `EngineGame`). */
   readonly games: ReadonlyMap<string, EngineGame>;
+  readonly nbaMatchups: ReadonlyMap<string, EngineNbaMatchup>;
   /** A team's schedule by the team's user id, in X's order: its profile's carousel. */
   readonly schedules: ReadonlyMap<string, ReadonlyArray<string>>;
   /** Per game, the games of its day in X's order: the score strip atop its page. */
@@ -746,6 +750,7 @@ export const emptyEngine: EngineState = {
   standings: [],
   leaders: [],
   nbaDay: null,
+  nbaMatchups: new Map(),
   formatting: null,
   radar: { list: null, queries: new Map(), limit: null, config: null, counts: new Map() },
   xArticles: { byId: new Map(), Draft: null, Published: null },
@@ -1598,20 +1603,92 @@ function mergeXArticles(known: XArticles, batch: EngineBatch): XArticles {
   };
 }
 
-const keepTeam = (known: EngineGameTeam, fresh: EngineGameTeam): EngineGameTeam => ({
-  abbreviation: fresh.abbreviation ?? known.abbreviation,
-  name: fresh.name ?? known.name,
-  points: fresh.points ?? known.points,
-  timeouts: fresh.timeouts ?? known.timeouts,
-  bonus: fresh.bonus ?? known.bonus,
+const keepTeam = (older: EngineGameTeam, newer: EngineGameTeam): EngineGameTeam => ({
+  ...older,
+  ...newer,
+  ...(newer.teamId !== undefined
+    ? { teamId: newer.teamId }
+    : older.teamId !== undefined
+      ? { teamId: older.teamId }
+      : {}),
+  abbreviation: newer.abbreviation ?? older.abbreviation,
+  name: newer.name ?? older.name,
+  points: newer.points ?? older.points,
+  timeouts: newer.timeouts ?? older.timeouts,
+  bonus: newer.bonus ?? older.bonus,
 });
 
+const STATUS_ORDER: Readonly<Record<string, number>> = {
+  SCHEDULED: 0,
+  IN_PROGRESS: 1,
+  COMPLETED: 2,
+};
+
+/** Seconds into a period on a clock X counts down ("04:20" left), so later is larger. */
+const countdown = (clock: string | null) => {
+  const parts = /^(\d+):(\d+(?:\.\d+)?)$/.exec(clock ?? "");
+  return parts === null ? null : -(Number(parts[1]) * 60 + Number(parts[2]));
+};
+
 /**
- * A response's games into the store, each field X left out (null) keeping what an earlier one
- * said: a live re-poll names only the score. A team's profile lists its schedule; X's scoreboard
- * names each of its games' day.
+ * Where a game stands as one answer tells it, most significant first: its period, then the
+ * half-inning and outs, or the clock. Null where the answer says nothing.
+ */
+function gameProgress(g: EngineGame): ReadonlyArray<number | null> {
+  const mlb = g.mlbSituation;
+  if (mlb !== undefined) return [g.period, mlb.half === "TOP" ? 0 : 1, mlb.halfOver ? 3 : mlb.outs];
+  return [g.period, countdown(g.clock)];
+}
+
+/**
+ * Whether X's answer `fresh` tells of an earlier moment than what the store holds. The first
+ * part either side leaves out ends the comparison: an answer that cannot be placed counts as new.
+ */
+function isBehind(fresh: EngineGame, known: EngineGame) {
+  const rank = (status: string | null) => (status === null ? undefined : STATUS_ORDER[status]);
+  const [freshRank, knownRank] = [rank(fresh.status), rank(known.status)];
+  if (freshRank !== undefined && knownRank !== undefined && freshRank !== knownRank)
+    return freshRank < knownRank;
+  const [a, b] = [gameProgress(fresh), gameProgress(known)];
+  if (a.length !== b.length) return false;
+  for (const [i, x] of a.entries()) {
+    const y = b[i];
+    if (x == null || y == null) return false;
+    if (x !== y) return x < y;
+  }
+  return false;
+}
+
+export function nbaPregame(state: EngineState, game: EngineGame, now = Date.now()) {
+  if (game.away.teamId === undefined || game.home.teamId === undefined) return null;
+  const teams = `${game.away.teamId}:${game.home.teamId}`;
+  const day = new Date(game.startsAt ?? now).toLocaleDateString("en-CA");
+  const recent = state.nbaMatchups.get(`${teams}:${day}`);
+  if (recent?.kind !== "recent") return null;
+  if (recent.hasSeasonData) return recent;
+  const season = state.nbaMatchups.get(`${teams}:${new Date(now).getFullYear() - 1}`);
+  if (season?.kind !== "season") return recent;
+  return {
+    ...recent,
+    away: { ...recent.away, seasonStats: season.away ?? recent.away.seasonStats },
+    home: { ...recent.home, seasonStats: season.home ?? recent.home.seasonStats },
+  };
+}
+
+/**
+ * A response's games into the store, each field X left out (null) keeping what another answer
+ * said: a live re-poll names only the score. An answer from earlier in the game only fills gaps.
+ * A team's profile lists its schedule; X's scoreboard names each of its games' day.
  */
 function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
+  const matchup = batch.nbaMatchup;
+  if (matchup !== undefined && batch.key !== null) {
+    const window = matchup.kind === "recent" ? matchup.day : matchup.year;
+    return {
+      ...state,
+      nbaMatchups: new Map(state.nbaMatchups).set(`${batch.key}:${window}`, matchup),
+    };
+  }
   const fresh = batch.games ?? [];
   // X's schedule for a day without games: the day X shows is empty.
   if (fresh.length === 0)
@@ -1620,32 +1697,37 @@ function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
       : state;
   const games = new Map(state.games);
   for (const g of fresh) {
-    const known = games.get(g.gameId);
-    games.set(
-      g.gameId,
-      known === undefined
-        ? g
-        : {
-            gameId: g.gameId,
-            status: g.status ?? known.status,
-            startsAt: g.startsAt ?? known.startsAt,
-            away: keepTeam(known.away, g.away),
-            home: keepTeam(known.home, g.home),
-            period: g.period ?? known.period,
-            periodType: g.periodType ?? known.periodType,
-            clock: g.clock ?? known.clock,
-            halftime: g.halftime ?? known.halftime,
-            lastPlay: g.lastPlay ?? known.lastPlay,
-            lineScore: g.lineScore ?? known.lineScore,
-            boxScore: g.boxScore ?? known.boxScore,
-            venue: g.venue ?? known.venue,
-            broadcasts: g.broadcasts ?? known.broadcasts,
-            watchUrl: g.watchUrl ?? known.watchUrl,
-            odds: g.odds ?? known.odds,
-          },
-    );
+    const key = gameKey(g.gameId, g.league);
+    const known = games.get(key);
+    if (known === undefined) {
+      games.set(key, g);
+      continue;
+    }
+    // X asks for a game's starting data and its live update at once; either can land last.
+    const [older, newer] = isBehind(g, known) ? [g, known] : [known, g];
+    games.set(key, {
+      ...older,
+      status: newer.status ?? older.status,
+      startsAt: newer.startsAt ?? older.startsAt,
+      away: keepTeam(older.away, newer.away),
+      home: keepTeam(older.home, newer.home),
+      period: newer.period ?? older.period,
+      periodType: newer.periodType ?? older.periodType,
+      clock: newer.clock ?? older.clock,
+      halftime: newer.halftime ?? older.halftime,
+      lastPlay: newer.lastPlay ?? older.lastPlay,
+      lineScore: newer.lineScore ?? older.lineScore,
+      boxScore: newer.boxScore ?? older.boxScore,
+      ...(newer.mlbBoxScore === undefined ? {} : { mlbBoxScore: newer.mlbBoxScore }),
+      ...(newer.mlbSituation === undefined ? {} : { mlbSituation: newer.mlbSituation }),
+      ...(newer.mlbDecisions === undefined ? {} : { mlbDecisions: newer.mlbDecisions }),
+      venue: newer.venue ?? older.venue,
+      broadcasts: newer.broadcasts ?? older.broadcasts,
+      watchUrl: newer.watchUrl ?? older.watchUrl,
+      odds: newer.odds ?? older.odds,
+    });
   }
-  const ids = fresh.map((g) => g.gameId);
+  const ids = fresh.map((g) => gameKey(g.gameId, g.league));
   return {
     ...state,
     games,
@@ -1654,7 +1736,7 @@ function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
         ? new Map(state.schedules).set(batch.key, ids)
         : state.schedules,
     gameDays:
-      batch.op === "NBASchedule"
+      batch.op === "NBASchedule" || batch.op === "NHLSchedule" || batch.op === "MLBSchedule"
         ? new Map([...state.gameDays, ...ids.map((id) => [id, ids] as const)])
         : state.gameDays,
     nbaDay: batch.op === "NBASchedule" ? ids : state.nbaDay,

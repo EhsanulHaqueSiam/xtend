@@ -695,9 +695,13 @@ export interface EngineModule {
 
 /** One side of a game as X's scoreboard draws it; null where this response did not say. */
 export interface EngineGameTeam {
+  readonly teamId?: string;
   readonly abbreviation: string | null;
   readonly name: string | null;
   readonly points: number | null;
+  readonly shots?: number;
+  readonly hits?: number;
+  readonly errors?: number;
   /** X's "N of 7 timeouts remaining". */
   readonly timeouts: number | null;
   /** X's "Bonus". */
@@ -716,6 +720,45 @@ export interface EngineGamePeriod {
 /** A stat line as X sends it, by X's own names: `points`, `field_goals_made`, `minutes`. */
 export type EngineStatLine = Readonly<Record<string, number | string>>;
 
+export interface EngineNbaSeasonStats {
+  readonly team: EngineStatLine | null;
+  readonly opponent: EngineStatLine | null;
+}
+
+export interface EngineNbaMatchupSide {
+  readonly seasonStats: EngineNbaSeasonStats | null;
+  readonly injuries: ReadonlyArray<{
+    readonly playerId: string;
+    readonly name: string;
+    readonly position: string | null;
+    readonly injury: string | null;
+    readonly status: string | null;
+  }>;
+  readonly recent: ReadonlyArray<{
+    readonly gameId: string;
+    readonly startsAt: string;
+    readonly opponent: string;
+    readonly points: number;
+    readonly opponentPoints: number;
+  }>;
+}
+
+/** X keys pregame reads by the two team ids and the day, or by season for its fallback. */
+export type EngineNbaMatchup =
+  | {
+      readonly kind: "recent";
+      readonly day: string;
+      readonly hasSeasonData: boolean;
+      readonly away: EngineNbaMatchupSide;
+      readonly home: EngineNbaMatchupSide;
+    }
+  | {
+      readonly kind: "season";
+      readonly year: number;
+      readonly away: EngineNbaSeasonStats | null;
+      readonly home: EngineNbaSeasonStats | null;
+    };
+
 /** A player's line in X's box score. */
 export interface EngineBoxPlayer {
   readonly playerId: string;
@@ -731,8 +774,39 @@ export interface EngineBoxPlayer {
 /** One side of X's box score: its players in X's order, and the team's totals. */
 export interface EngineBoxSide {
   readonly players: ReadonlyArray<EngineBoxPlayer>;
+  readonly goalies?: ReadonlyArray<EngineBoxPlayer>;
   readonly team: EngineStatLine | null;
 }
+
+export type EngineMlbBoxPlayer = Pick<EngineBoxPlayer, "playerId" | "name" | "position" | "stats">;
+
+export interface EngineMlbBoxSide {
+  readonly batting: ReadonlyArray<EngineMlbBoxPlayer>;
+  readonly pitching: ReadonlyArray<EngineMlbBoxPlayer & { readonly decision: string | null }>;
+  readonly teamBatting: EngineStatLine | null;
+  readonly leftOnBase: number | null;
+}
+
+export interface EngineMlbSituation {
+  readonly inning: number;
+  readonly half: "TOP" | "BOTTOM";
+  readonly halfOver: boolean;
+  readonly balls: number | null;
+  readonly strikes: number | null;
+  readonly outs: number | null;
+  readonly bases: ReadonlyArray<"first" | "second" | "third">;
+  readonly batter: string | null;
+  readonly pitcher: string | null;
+  readonly pitchCount: number | null;
+}
+
+export type EngineMlbDecision = {
+  readonly name: string;
+  readonly era: number | null;
+} & (
+  | { readonly kind: "win" | "loss"; readonly wins: number | null; readonly losses: number | null }
+  | { readonly kind: "save"; readonly saves: number | null }
+);
 
 /** One market in X's odds card: the line and its price as X words them ("-5.5", "-110"). */
 export interface EngineOddsMarket {
@@ -755,13 +829,15 @@ export interface EngineGameOdds {
 }
 
 /**
- * An NBA game as X's schedule carousel, score strip and game page draw it. X sends a game in
+ * A game as X's schedule carousel, score strip and game page draw it. X sends a game in
  * pieces (a team's schedule names teams and score, the game's own calls its clock, timeouts,
  * plays, line score and box score, its odds call the odds), so a field this response left out is
  * null and the store keeps what an earlier one said.
  */
 export interface EngineGame {
   readonly gameId: string;
+  /** Earlier batches and NBA batches omit this. */
+  readonly league?: "nhl" | "mlb";
   /** X's status: "COMPLETED", "IN_PROGRESS", or one before tip-off. */
   readonly status: string | null;
   readonly startsAt: string | null;
@@ -778,6 +854,9 @@ export interface EngineGame {
   /** X's line score, a column per period played, in X's order. */
   readonly lineScore: ReadonlyArray<EngineGamePeriod> | null;
   readonly boxScore: { readonly away: EngineBoxSide; readonly home: EngineBoxSide } | null;
+  readonly mlbBoxScore?: Readonly<Record<"away" | "home", EngineMlbBoxSide>>;
+  readonly mlbSituation?: EngineMlbSituation;
+  readonly mlbDecisions?: ReadonlyArray<EngineMlbDecision>;
   /** Where X says it is played: the arena, then its city. */
   readonly venue: { readonly name: string | null; readonly city: string | null } | null;
   /** The networks X lists under Watch, in X's order. */
@@ -921,6 +1000,7 @@ export interface EngineBatch {
   readonly rateLimitedUntil?: string;
   /** NBA games in X's order: a team's schedule, the day's scoreboard, one game's own calls. */
   readonly games?: ReadonlyArray<EngineGame>;
+  readonly nbaMatchup?: EngineNbaMatchup;
   /** X's GIF search results, in X's order: only on GifSearch, empty when X found none. */
   readonly gifs?: ReadonlyArray<EngineGif>;
   /** Whether X's composer on the page lets the account format, as X draws it (`composerFormats`). */

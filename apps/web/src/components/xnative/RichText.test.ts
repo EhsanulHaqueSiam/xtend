@@ -47,6 +47,10 @@ it("opens every x.com page Xtend draws in its own screen, on the tab the link na
   expect(xtendRoute("https://x.com/i/trending/1985000000000000001/history")).toBeNull();
   expect(xtendRoute("https://x.com/i/nba")).toBe("/nba?tab=games");
   expect(xtendRoute("https://x.com/i/nba/standings")).toBe("/nba?tab=standings");
+  expect(xtendRoute("https://x.com/i/nhl/game/51?s=20")).toBe("/nhl/game/51");
+  expect(xtendRoute("https://x.com/i/nhl/game/51/other")).toBeNull();
+  expect(xtendRoute("https://x.com/i/mlb/game/61?s=20")).toBe("/mlb/game/61");
+  expect(xtendRoute("https://x.com/i/mlb/game/61/other")).toBeNull();
   expect(xtendRoute("https://x.com/i/nba/media")).toBeNull();
   // A post's activity, analytics, media and handle-less links.
   expect(xtendRoute("https://x.com/maker_one/status/123/quotes")).toBe(

@@ -27,6 +27,7 @@ import {
   communitySurface,
   endAnalyticsPick,
   emptyEngine,
+  gameKey,
   gameSurface,
   type EngineState,
   gifSurface,
@@ -36,6 +37,7 @@ import {
   listFollowing,
   listPinned,
   mergeBatch,
+  nbaPregame,
   pickAnalyticsRange,
   postOn,
   postSurface,
@@ -1658,6 +1660,83 @@ it("keeps what each response said of a game, a team's schedule, each game's day,
     at(state.lists, gameSurface("41", "Top")),
     at(state.lists, gameSurface("41", "Latest")),
   ]).toEqual([["7"], ["8"]]);
+});
+
+it("keeps a game's newest state whichever of X's answers about it lands last", () => {
+  const batches = synth().mlb!.batches;
+  const [schedule, hydrate, live] = ["MLBSchedule", "MLBGameHydrate", "MLBLiveGame"].map((op) =>
+    batches.find((b) => b.op === op)!,
+  );
+  const mlb = (order: ReadonlyArray<EngineBatch>) =>
+    order.reduce(mergeBatch, emptyEngine).games.get(gameKey("900000500031", "mlb"));
+  const inOrder = mlb([schedule!, hydrate!, live!]);
+  expect(inOrder?.mlbSituation).toMatchObject({ half: "BOTTOM", bases: ["first", "third"] });
+  // X's page asks for both at once; the starting data can answer after the live update.
+  expect(mlb([schedule!, live!, hydrate!])).toEqual(inOrder);
+
+  // The same race with a game clock: a late answer from earlier in the quarter keeps nothing.
+  const team = { abbreviation: "TOR", name: null, points: 80, timeouts: 3, bonus: null };
+  const at = (clock: string, points: number, kind: string): EngineGame => ({
+    gameId: "41",
+    league: "nhl",
+    status: "IN_PROGRESS",
+    startsAt: null,
+    away: { ...team, points },
+    home: team,
+    period: 3,
+    periodType: "PERIOD",
+    clock,
+    halftime: null,
+    lastPlay: { kind, description: kind },
+    lineScore: null,
+    boxScore: null,
+    venue: null,
+    broadcasts: null,
+    watchUrl: null,
+    odds: null,
+  });
+  const older = batch("NHLGameHydrate", [], { key: "41", games: [at("04:20", 2, "SHOT")] });
+  const newer = batch("NHLLiveGame", [], { key: "41", games: [at("01:05", 3, "GOAL")] });
+  const nhl = (order: ReadonlyArray<EngineBatch>) =>
+    order.reduce(mergeBatch, emptyEngine).games.get(gameKey("41", "nhl"));
+  expect(nhl([newer, older])).toEqual(nhl([older, newer]));
+  expect(nhl([newer, older])).toMatchObject({ clock: "01:05", away: { points: 3 } });
+});
+
+it("matches NBA pregame data to the teams and date even when the season fallback arrives first", () => {
+  const now = Date.parse("2026-11-01T12:00:00.000Z");
+  const fixtures = synth().sports!.batches;
+  const gameBatch = fixtures.find((b) => b.op === "NBAGameHydrate" && b.key === "900000500005")!;
+  const game = gameBatch.games![0]!;
+  const pregame = fixtures.find((b) => b.op === "NBAMatchup")!;
+  const matchup = pregame.nbaMatchup;
+  if (matchup?.kind !== "recent") throw new Error("Missing pregame fixture");
+  const fallback = batch("NBAMatchupSeason", [], {
+    key: pregame.key,
+    nbaMatchup: {
+      kind: "season",
+      year: 2025,
+      away: matchup.away.seasonStats,
+      home: matchup.home.seasonStats,
+    },
+  });
+  const withoutStats = {
+    ...matchup,
+    hasSeasonData: false,
+    away: { ...matchup.away, seasonStats: null },
+    home: { ...matchup.home, seasonStats: null },
+  };
+  let state = [fallback, { ...pregame, nbaMatchup: withoutStats }, gameBatch].reduce(
+    mergeBatch,
+    emptyEngine,
+  );
+  expect(nbaPregame(state, game, now)).toMatchObject({ away: matchup.away, home: matchup.home });
+  expect(nbaPregame(state, { ...game, startsAt: "2026-12-28T12:00:00.000Z" }, now)).toBeNull();
+  expect(nbaPregame(state, { ...game, away: game.home, home: game.away }, now)).toBeNull();
+
+  const latest = { ...withoutStats, hasSeasonData: true };
+  state = mergeBatch(state, { ...pregame, nbaMatchup: latest });
+  expect(nbaPregame(state, game, now)).toEqual(latest);
 });
 
 it("keeps X's bookmark folders in X's order as X's dialogs and rows change them, each folder's posts under it", () => {

@@ -3,6 +3,8 @@ import type {
   EngineBoxSide,
   EngineGame,
   EngineGamePeriod,
+  EngineNbaMatchupSide,
+  EngineNbaSeasonStats,
   EngineOddsMarket,
   EngineStatLine,
 } from "@xtend/contracts";
@@ -25,21 +27,31 @@ const num = (line: EngineStatLine | null, key: string) => {
   return typeof v === "number" ? v : null;
 };
 
-/** X's column label for a period: "1" to "4", then "OT", "2OT". */
-const periodLabel = (p: Pick<EngineGamePeriod, "period" | "periodType">) => {
+/** X's period labels include "OT", "2OT" and "SO". */
+const periodLabel = (p: EngineGamePeriod, regulation: number) => {
+  if (p.periodType === "SHOOTOUT") return "SO";
   const overtime =
-    p.periodType === "OVERTIME" || (p.periodType !== "QUARTER" && p.period > 4)
-      ? Math.max(1, p.period - 4)
+    p.periodType === "OVERTIME" ||
+    (p.periodType !== "QUARTER" && p.periodType !== "PERIOD" && p.period > regulation)
+      ? Math.max(1, p.period - regulation)
       : null;
   return overtime === null ? String(p.period) : overtime > 1 ? `${overtime}OT` : "OT";
 };
 
-/** X's line score: every period X sent in order, the four quarters always shown, then T. */
 const lineScoreColumns = (game: EngineGame) => {
   const played = (game.lineScore ?? []).toSorted((a, b) => a.period - b.period);
-  const columns = played.map((p) => ({ label: periodLabel(p), away: p.away, home: p.home }));
-  for (let n = played.length + 1; n <= 4; n++)
-    columns.push({ label: String(n), away: null, home: null });
+  const regulation = game.league === "mlb" ? 9 : game.league === "nhl" ? 3 : 4;
+  const periods = [...played];
+  for (let n = 1; n <= regulation; n++)
+    if (!played.some((p) => p.period === n))
+      periods.push({ period: n, periodType: null, away: null, home: null });
+  const columns = periods
+    .sort((a, b) => a.period - b.period)
+    .map((p) => ({
+      label: game.league === "mlb" ? String(p.period) : periodLabel(p, regulation),
+      away: p.away,
+      home: p.home,
+    }));
   const total = (at: Side) => game[at].points ?? played.reduce((sum, p) => sum + (p[at] ?? 0), 0);
   return { columns, total: { away: total("away"), home: total("home") } };
 };
@@ -83,23 +95,98 @@ const teamStatRows = (box: NonNullable<EngineGame["boxScore"]>) => {
 };
 const share = (away: number, home: number) => (away + home === 0 ? 0.5 : away / (away + home));
 
+const SEASON_AVERAGE = new Intl.NumberFormat("en", {
+  maximumFractionDigits: 1,
+  minimumFractionDigits: 1,
+});
+const SEASON_PERCENT = new Intl.NumberFormat("en", {
+  style: "percent",
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+const perGame = (line: EngineStatLine | null, key: string) => {
+  const games = num(line, "games_played");
+  const total = num(line, key);
+  return total === null || games === null || games <= 0 ? null : total / games;
+};
+
+function seasonRows(away: EngineNbaSeasonStats | null, home: EngineNbaSeasonStats | null) {
+  if (away === null || home === null) return [];
+  const row = (label: string, a: number | null, h: number | null, format: (n: number) => string) =>
+    a === null || h === null
+      ? []
+      : [{ label, away: format(a), home: format(h), share: share(a, h) }];
+  const ratio = (line: EngineStatLine | null, made: string, attempts: string) => {
+    const m = num(line, made);
+    const a = num(line, attempts);
+    return m === null || a === null || a <= 0 ? null : m / a;
+  };
+  const shootingRows = [
+    ["Field Goals", "field_goals_made", "field_goals_att"],
+    ["3-Pointers", "three_points_made", "three_points_att"],
+    ["Free Throws", "free_throws_made", "free_throws_att"],
+  ] as const;
+  const countingRows = [
+    ["Rebounds", "rebounds"],
+    ["Assists", "assists"],
+    ["Steals", "steals"],
+    ["Blocks", "blocks"],
+    ["Turnovers", "turnovers"],
+  ] as const;
+  return [
+    ...shootingRows.flatMap(([label, made, attempts]) =>
+      row(
+        label,
+        ratio(away.team, made, attempts),
+        ratio(home.team, made, attempts),
+        SEASON_PERCENT.format,
+      ),
+    ),
+    ...row(
+      "Points per game",
+      perGame(away.team, "points"),
+      perGame(home.team, "points"),
+      SEASON_AVERAGE.format,
+    ),
+    ...row(
+      "Points allowed per game",
+      perGame(away.opponent, "points"),
+      perGame(home.opponent, "points"),
+      SEASON_AVERAGE.format,
+    ),
+    ...countingRows.flatMap(([label, key]) =>
+      row(label, perGame(away.team, key), perGame(home.team, key), SEASON_AVERAGE.format),
+    ),
+  ];
+}
+
 /** X's Game leaders: per stat, each side's player with the most of it, the first on a tie. */
-const gameLeaders = (box: NonNullable<EngineGame["boxScore"]>) =>
-  (
-    [
-      ["Points", "points", "PTS"],
-      ["Rebounds", "rebounds", "REB"],
-      ["Assists", "assists", "AST"],
-    ] as const
-  ).flatMap(([title, key, unit]) => {
+const gameLeaders = (box: NonNullable<EngineGame["boxScore"]>, league?: EngineGame["league"]) => {
+  const categories =
+    league === "nhl"
+      ? ([
+          ["Goals", "goals", "G"],
+          ["Assists", "assists", "A"],
+          ["Points", "points", "P"],
+        ] as const)
+      : ([
+          ["Points", "points", "PTS"],
+          ["Rebounds", "rebounds", "REB"],
+          ["Assists", "assists", "AST"],
+        ] as const);
+  return categories.flatMap(([title, key, unit]) => {
     const best = (side: EngineBoxSide) =>
       side.players.reduce<{ player: EngineBoxPlayer; value: number } | null>((top, player) => {
         const value = num(player.stats, key);
-        return value !== null && value > (top?.value ?? 0) ? { player, value } : top;
+        return (league !== "nhl" || player.played) && value !== null && value > (top?.value ?? 0)
+          ? { player, value }
+          : top;
       }, null);
     const [away, home] = [best(box.away), best(box.home)];
     return away === null && home === null ? [] : [{ title, unit, away, home }];
   });
+};
 
 /** A count from a stat line, or X's dash. */
 const stat = (key: string) => (s: EngineStatLine | null) => String(num(s, key) ?? "–");
@@ -140,10 +227,17 @@ const heading = "px-4 pt-3 pb-2 text-[20px] font-extrabold";
 const cell = "px-2 py-2 text-right font-mono text-[13px] tabular-nums whitespace-nowrap";
 const abbr = (game: EngineGame, at: Side) => game[at].abbreviation ?? game[at].name ?? "";
 
-function LineScore({ game }: { readonly game: EngineGame }) {
+export function LineScore({ game }: { readonly game: EngineGame }) {
   const { columns, total } = lineScoreColumns(game);
+  const shots = game.away.shots !== undefined || game.home.shots !== undefined;
+  const baseball = game.league === "mlb";
   return (
-    <section data-x="line-score" className="overflow-x-auto border-b border-border">
+    <section
+      data-x="line-score"
+      aria-label={baseball ? "Inning scores" : undefined}
+      tabIndex={baseball ? 0 : undefined}
+      className="overflow-x-auto border-b border-border"
+    >
       <table className="w-full border-collapse">
         <thead>
           <tr className="text-[13px] text-[#71767b]">
@@ -153,7 +247,14 @@ function LineScore({ game }: { readonly game: EngineGame }) {
                 {c.label}
               </th>
             ))}
-            <th className={cn(cell, "pr-4 font-normal")}>T</th>
+            <th className={cn(cell, "pr-4 font-normal")}>{baseball ? "R" : "T"}</th>
+            {baseball ? (
+              <>
+                <th className={cn(cell, "font-normal")}>H</th>
+                <th className={cn(cell, "pr-4 font-normal")}>E</th>
+              </>
+            ) : null}
+            {shots ? <th className={cn(cell, "pr-4 font-normal")}>SOG</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -168,6 +269,13 @@ function LineScore({ game }: { readonly game: EngineGame }) {
                 </td>
               ))}
               <td className={cn(cell, "pr-4 font-bold")}>{total[at]}</td>
+              {baseball ? (
+                <>
+                  <td className={cell}>{game[at].hits ?? "-"}</td>
+                  <td className={cn(cell, "pr-4")}>{game[at].errors ?? "-"}</td>
+                </>
+              ) : null}
+              {shots ? <td className={cn(cell, "pr-4")}>{game[at].shots ?? "-"}</td> : null}
             </tr>
           ))}
         </tbody>
@@ -176,18 +284,21 @@ function LineScore({ game }: { readonly game: EngineGame }) {
   );
 }
 
-function TeamStats({
+export function StatComparison({
   game,
-  box,
+  rows,
+  title,
+  section,
 }: {
   readonly game: EngineGame;
-  readonly box: EngineGame["boxScore"];
+  readonly rows: ReturnType<typeof teamStatRows>;
+  readonly title: string;
+  readonly section: string;
 }) {
-  const rows = box === null ? [] : teamStatRows(box);
   if (rows.length === 0) return null;
   return (
-    <section data-x="team-stats" className="border-b border-border pb-3">
-      <h3 className={heading}>Team stats</h3>
+    <section data-x={section} className="border-b border-border pb-3">
+      <h3 className={heading}>{title}</h3>
       <div className="flex justify-between px-4 pb-1 text-[13px] font-bold">
         <span>{abbr(game, "away")}</span>
         <span>{abbr(game, "home")}</span>
@@ -195,10 +306,10 @@ function TeamStats({
       <ul>
         {rows.map((r) => (
           <li key={r.label} className="px-4 py-2 text-[15px]">
-            <div className="flex justify-between gap-3">
+            <div className="grid grid-cols-[1fr_2fr_1fr] items-center gap-2">
               <span className="font-mono tabular-nums">{r.away}</span>
-              <span className="text-[13px] text-[#71767b]">{r.label}</span>
-              <span className="font-mono tabular-nums">{r.home}</span>
+              <span className="text-center text-[13px] text-[#71767b]">{r.label}</span>
+              <span className="text-right font-mono tabular-nums">{r.home}</span>
             </div>
             <div className="mt-1.5 flex h-1 gap-1 overflow-hidden rounded-full">
               <span className="rounded-full bg-foreground" style={{ flexGrow: r.share }} />
@@ -208,6 +319,188 @@ function TeamStats({
         ))}
       </ul>
     </section>
+  );
+}
+
+const INJURY_STATUS = new Map([
+  ["day_to_day", ["DTD", "Day-to-day"]],
+  ["injured_reserve", ["IR", "Injured reserve"]],
+  ["out", ["O", "Out"]],
+]);
+
+function InjuryReport({
+  game,
+  matchup,
+}: {
+  readonly game: EngineGame;
+  readonly matchup: Readonly<Record<Side, EngineNbaMatchupSide>>;
+}) {
+  const [side, setSide] = useState<Side>("away");
+  if (matchup.away.injuries.length === 0 && matchup.home.injuries.length === 0) return null;
+  const injuries = matchup[side].injuries;
+  return (
+    <section data-x="injury-report" className="border-b border-border pb-3">
+      <h3 className={heading}>Injury report</h3>
+      <div role="group" aria-label="Injury report team" className="flex gap-2 px-4 pb-3">
+        {SIDES.map((team) => (
+          <button
+            key={team}
+            type="button"
+            aria-pressed={side === team}
+            className="cursor-pointer rounded-full border border-border px-4 py-1.5 text-[15px] font-bold hover:bg-white/[0.06] aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background"
+            onClick={() => setSide(team)}
+          >
+            {game[team].name ?? abbr(game, team)}
+          </button>
+        ))}
+      </div>
+      {injuries.length === 0 ? (
+        <p className="px-4 py-2 text-[13px] text-[#71767b]">No injuries reported</p>
+      ) : (
+        <table className="w-full table-fixed text-left">
+          <thead className="text-[11px] uppercase text-[#71767b]">
+            <tr>
+              <th scope="col" className="w-3/5 px-4 py-1 font-normal">
+                Name
+              </th>
+              <th scope="col" className="pr-4 py-1 font-normal">
+                Status
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {injuries.map((player) => {
+              const [code, status] = INJURY_STATUS.get(player.status?.toLowerCase() ?? "") ?? [
+                "U",
+                "Unknown",
+              ];
+              return (
+                <tr key={player.playerId} className="border-t border-border text-[13px]">
+                  <td className="px-4 py-2">
+                    <div className="wrap-break-word font-semibold">{player.name}</div>
+                    {player.position === null ? null : (
+                      <div className="text-[#71767b]">{player.position}</div>
+                    )}
+                  </td>
+                  <td className="wrap-break-word py-2 pr-4 text-[#71767b]">
+                    <span aria-hidden="true" className="font-bold text-foreground">
+                      {code}
+                    </span>
+                    <span className="sr-only">{status}</span> {player.injury ?? "Undisclosed"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+const RECENT_DAY = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
+
+function RecentGames({
+  game,
+  matchup,
+}: {
+  readonly game: EngineGame;
+  readonly matchup: Readonly<Record<Side, EngineNbaMatchupSide>>;
+}) {
+  const count = Math.min(matchup.away.recent.length, matchup.home.recent.length);
+  if (count === 0) return null;
+  return (
+    <section
+      aria-label="Recent games"
+      data-x="recent-games"
+      className="grid grid-cols-2 divide-x divide-border border-b border-border"
+    >
+      {SIDES.map((side) => (
+        <table key={side} className="w-full text-left text-[13px]">
+          <caption className="px-3 pt-3 pb-2 text-left text-[15px] font-bold">
+            {game[side].name ?? abbr(game, side)}
+          </caption>
+          <thead className="text-[11px] uppercase text-[#71767b]">
+            <tr>
+              <th scope="col" className="py-1 pl-3 font-normal">
+                Date
+              </th>
+              <th scope="col" className="px-1 py-1 font-normal">
+                Opp
+              </th>
+              <th scope="col" className="py-1 pr-3 text-right font-normal">
+                Result
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {matchup[side].recent.slice(0, count).map((row) => {
+              const result =
+                row.points === row.opponentPoints
+                  ? "T"
+                  : row.points > row.opponentPoints
+                    ? "W"
+                    : "L";
+              return (
+                <tr key={row.gameId} className="border-t border-border">
+                  <td className="py-2 pl-3 text-[#71767b]">
+                    {RECENT_DAY.format(new Date(row.startsAt))}
+                  </td>
+                  <td className="px-1 py-2 wrap-anywhere">{row.opponent}</td>
+                  <td className="py-2 pr-3 text-right tabular-nums">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "font-bold",
+                        result === "W" && "text-[#00ba7c]",
+                        result === "L" && "text-[#f4212e]",
+                      )}
+                    >
+                      {result}
+                    </span>
+                    <span className="sr-only">
+                      {result === "W" ? "Win" : result === "L" ? "Loss" : "Tie"}
+                    </span>{" "}
+                    {row.points}-{row.opponentPoints}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      ))}
+    </section>
+  );
+}
+
+export function GamePregame({
+  game,
+  matchup,
+}: {
+  readonly game: EngineGame;
+  readonly matchup: Readonly<Record<Side, EngineNbaMatchupSide>> | null;
+}) {
+  const rows =
+    matchup === null ? [] : seasonRows(matchup.away.seasonStats, matchup.home.seasonStats);
+  const showMatchup =
+    matchup !== null &&
+    (rows.length > 0 ||
+      matchup.away.injuries.length > 0 ||
+      matchup.home.injuries.length > 0 ||
+      (matchup.away.recent.length > 0 && matchup.home.recent.length > 0));
+  return (
+    <div data-x="game-pregame">
+      <GameInfo game={game} />
+      {showMatchup ? (
+        <>
+          <StatComparison game={game} rows={rows} title="Season stats" section="season-stats" />
+          <InjuryReport game={game} matchup={matchup} />
+          <RecentGames game={game} matchup={matchup} />
+        </>
+      ) : (
+        <NoStats />
+      )}
+    </div>
   );
 }
 
@@ -301,8 +594,8 @@ function BoxScore({
   );
 }
 
-function Leaders({ box }: { readonly box: EngineGame["boxScore"] }) {
-  const rows = box === null ? [] : gameLeaders(box);
+export function Leaders({ game }: { readonly game: EngineGame }) {
+  const rows = game.boxScore === null ? [] : gameLeaders(game.boxScore, game.league);
   if (rows.length === 0) return null;
   const who = (l: ReturnType<typeof gameLeaders>[number][Side], unit: string, end?: boolean) => (
     <span className={cn("min-w-0", end === true && "text-right")}>
@@ -330,7 +623,7 @@ function Leaders({ box }: { readonly box: EngineGame["boxScore"] }) {
 }
 
 /** X's lines under a game's stats: When, Where, Watch, and Watch live while it is on. */
-function GameInfo({ game }: { readonly game: EngineGame }) {
+export function GameInfo({ game }: { readonly game: EngineGame }) {
   const start = game.startsAt === null ? null : new Date(game.startsAt);
   const venue = [game.venue?.name, game.venue?.city].filter((v) => v != null).join(" · ");
   const rows = [
@@ -362,24 +655,30 @@ function GameInfo({ game }: { readonly game: EngineGame }) {
   );
 }
 
-/**
- * X's Stats tab. Before tip-off X has none of the game's numbers yet, so it says when they come
- * and still lists when, where and on which network.
- */
+function NoStats() {
+  return (
+    <p className="border-b border-border px-4 py-8 text-center text-[15px] text-[#71767b]">
+      Stats available at tip-off
+    </p>
+  );
+}
+
+/** X's live and final Stats tab. */
 export function GameStats({ game }: { readonly game: EngineGame }) {
   const box = game.boxScore;
   const started = game.lineScore !== null && game.lineScore.length > 0;
   return (
     <div data-x="game-stats">
       {started ? <LineScore game={game} /> : null}
-      <TeamStats game={game} box={box} />
+      <StatComparison
+        game={game}
+        rows={box === null ? [] : teamStatRows(box)}
+        title="Team stats"
+        section="team-stats"
+      />
       <BoxScore game={game} box={box} />
-      <Leaders box={box} />
-      {!started && box === null ? (
-        <p className="border-b border-border px-4 py-8 text-center text-[15px] text-[#71767b]">
-          Stats available at tip-off
-        </p>
-      ) : null}
+      <Leaders game={game} />
+      {!started && box === null ? <NoStats /> : null}
       <GameInfo game={game} />
     </div>
   );

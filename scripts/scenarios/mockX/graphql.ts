@@ -16,6 +16,8 @@ import type {
   EngineGameTeam,
   EngineList,
   EngineMetrics,
+  EngineNbaMatchupSide,
+  EngineNbaSeasonStats,
   EngineNotification,
   EngineOddsMarket,
   EngineOddsSide,
@@ -779,14 +781,16 @@ const encodeAdmin = (a: EngineCommunityAdmin | undefined): Json =>
  * under `summary`, the newest play under `plays`. A field the batch does not know is left out.
  */
 function encodeGame(g: EngineGame): Json {
+  const hockey = g.league === "nhl";
+  const score = hockey ? "goals" : "points";
   const side = (t: EngineGameTeam) => ({
     ...when(t.abbreviation !== null, () => ({ abbreviation: t.abbreviation })),
     ...when(t.name !== null, () => ({ name: t.name })),
-    ...when(t.points !== null, () => ({ points: t.points })),
-    team: { id: "VGVhbTox", rest_id: "706000000000000001" },
+    ...when(t.points !== null, () => ({ [score]: t.points })),
+    team: { id: "VGVhbTox", rest_id: t.teamId },
   });
   const live = (at: "away" | "home", t: EngineGameTeam) => ({
-    ...when(t.points !== null, () => ({ [`${at}_points`]: t.points })),
+    ...when(t.points !== null, () => ({ [`${at}_${score}`]: t.points })),
     ...when(t.timeouts !== null, () => ({ [`${at}_timeouts`]: t.timeouts })),
     ...when(t.bonus !== null, () => ({ [`${at}_bonus`]: t.bonus })),
   });
@@ -798,7 +802,7 @@ function encodeGame(g: EngineGame): Json {
       ...live("home", g.home),
       ...when(g.clock !== null, () => ({ clock: g.clock })),
       ...when(g.halftime !== null, () => ({ halftime: g.halftime })),
-      ...when(g.period !== null, () => ({ quarter: g.period })),
+      ...when(g.period !== null, () => ({ [hockey ? "period" : "quarter"]: g.period })),
       ...when(g.periodType !== null, () => ({ period_type: g.periodType })),
       ...when(g.status !== null, () => ({ status: g.status })),
     },
@@ -814,16 +818,20 @@ function encodeGame(g: EngineGame): Json {
     })),
     ...when(g.lineScore !== null, () => ({
       line_score: {
+        ...when(hockey, () => ({ away: { shots: g.away.shots }, home: { shots: g.home.shots } })),
         periods: g.lineScore!.map((p) => ({
           period: p.period,
           ...when(p.periodType !== null, () => ({ period_type: p.periodType })),
-          ...when(p.away !== null, () => ({ away_points: p.away })),
-          ...when(p.home !== null, () => ({ home_points: p.home })),
+          ...when(p.away !== null, () => ({ [`away_${score}`]: p.away })),
+          ...when(p.home !== null, () => ({ [`home_${score}`]: p.home })),
         })),
       },
     })),
     ...when(g.boxScore !== null, () => ({
-      boxscore: { away: encodeBoxSide(g.boxScore!.away), home: encodeBoxSide(g.boxScore!.home) },
+      boxscore: {
+        away: encodeBoxSide(g.boxScore!.away, hockey),
+        home: encodeBoxSide(g.boxScore!.home, hockey),
+      },
     })),
     ...when(g.broadcasts !== null, () => ({
       broadcasts: g.broadcasts!.map((network) => ({ network })),
@@ -832,17 +840,130 @@ function encodeGame(g: EngineGame): Json {
   };
 }
 
-/** One side of X's box score: its players under their ids, then the team's totals. */
-const encodeBoxSide = (side: EngineBoxSide) => ({
-  players: side.players.map((p) => ({
+function encodeMlbGame(g: EngineGame, liveOnly: boolean): Json {
+  const side = (team: EngineGameTeam) => ({
+    name: team.name,
+    abbreviation: team.abbreviation,
+    runs: team.points,
+    hits: team.hits,
+    errors: team.errors,
+    team: { rest_id: team.teamId },
+  });
+  const player = (p: NonNullable<EngineGame["mlbBoxScore"]>["away"]["batting"][number]) => ({
+    player: { rest_id: p.playerId },
     name: p.name,
-    ...when(p.position !== null, () => ({ position: p.position })),
-    ...when(p.jersey !== null, () => ({ jersey_number: p.jersey })),
-    starter: p.starter,
-    played: p.played,
-    player: { id: "UGxheWVyOjE=", rest_id: p.playerId },
-    ...when(p.stats !== null, () => ({ stats: p.stats })),
+    position: p.position,
+    stats: p.stats,
+  });
+  const boxSide = (b: NonNullable<EngineGame["mlbBoxScore"]>["away"]) => ({
+    batting: b.batting.map(player),
+    pitching: b.pitching.map((p) => ({ ...player(p), decision: p.decision })),
+    team_batting: b.teamBatting,
+    left_on_base: b.leftOnBase,
+  });
+  const s = g.mlbSituation;
+  return {
+    ...(liveOnly
+      ? {}
+      : {
+          rest_id: g.gameId,
+          summary: {
+            status: g.status,
+            scheduled_ms: g.startsAt === null ? null : String(Date.parse(g.startsAt)),
+            away: side(g.away),
+            home: side(g.home),
+            venue: g.venue,
+          },
+        }),
+    live: {
+      status: g.status,
+      ...(g.status === "COMPLETED" ? { final_inning: g.period } : {}),
+      away_runs: g.away.points,
+      home_runs: g.home.points,
+      ...(s === undefined
+        ? {}
+        : {
+            inning: s.inning,
+            half: s.half,
+            half_over: s.halfOver,
+            balls: s.balls,
+            strikes: s.strikes,
+            outs: s.outs,
+            ...Object.fromEntries(
+              s.bases.map((base) => [`on_${base}`, { player: { rest_id: "83" } }]),
+            ),
+            batter: s.batter === null ? null : { name: s.batter },
+            pitcher: s.pitcher === null ? null : { name: s.pitcher, pitch_count: s.pitchCount },
+          }),
+    },
+    line_score:
+      g.lineScore === null
+        ? undefined
+        : {
+            innings: g.lineScore.map((p) => ({
+              inning: p.period,
+              away_runs: p.away,
+              home_runs: p.home,
+            })),
+          },
+    boxscore:
+      g.mlbBoxScore === undefined
+        ? undefined
+        : {
+            away: boxSide(g.mlbBoxScore.away),
+            home: boxSide(g.mlbBoxScore.home),
+          },
+    decisions:
+      g.mlbDecisions === undefined
+        ? undefined
+        : Object.fromEntries(g.mlbDecisions.map(({ kind, ...result }) => [kind, result])),
+  };
+}
+
+const encodeSeason = (season: EngineNbaSeasonStats | null) =>
+  season === null ? null : { team_stats: season.team, opponent_stats: season.opponent };
+
+const encodeMatchupSide = (teamId: string, side: EngineNbaMatchupSide) => ({
+  rest_id: teamId,
+  season_stats: encodeSeason(side.seasonStats),
+  injuries: side.injuries.map((row) => ({
+    name: row.name,
+    position: row.position,
+    body_part: row.injury,
+    status: row.status,
+    player: { rest_id: row.playerId },
   })),
+  schedule_v2: {
+    games: side.recent.map((row) => ({
+      rest_id: row.gameId,
+      summary: {
+        status: "COMPLETED",
+        scheduled_ms: String(Date.parse(row.startsAt)),
+        away: { team: { rest_id: teamId }, points: row.points },
+        home: {
+          team: { rest_id: "900000530009" },
+          abbreviation: row.opponent,
+          points: row.opponentPoints,
+        },
+      },
+    })),
+  },
+});
+
+/** One side of X's box score: its players under their ids, then the team's totals. */
+const encodeBoxPlayer = (p: EngineBoxSide["players"][number]) => ({
+  name: p.name,
+  ...when(p.position !== null, () => ({ position: p.position })),
+  ...when(p.jersey !== null, () => ({ jersey_number: p.jersey })),
+  starter: p.starter,
+  played: p.played,
+  player: { id: "UGxheWVyOjE=", rest_id: p.playerId },
+  ...when(p.stats !== null, () => ({ stats: p.stats })),
+});
+
+const encodeBoxSide = (side: EngineBoxSide, hockey: boolean) => ({
+  [hockey ? "skaters" : "players"]: side.players.map(encodeBoxPlayer),
+  ...when(hockey, () => ({ goalies: (side.goalies ?? []).map(encodeBoxPlayer) })),
   ...when(side.team !== null, () => ({ team_stats: side.team })),
 });
 
@@ -2112,10 +2233,52 @@ export function encodeBody(
       const g = batch.games?.[0];
       return { data: { nba_game: g === undefined ? {} : encodeGame(g) } };
     }
+    case "NHLGameHydrate":
+    case "NHLLiveGame": {
+      const game = batch.games?.[0];
+      return { data: { nhl_game: game === undefined ? {} : encodeGame(game) } };
+    }
+    case "NHLSchedule":
+      return { data: { nhl_schedule: { games: (batch.games ?? []).map(encodeGame) } } };
+    case "NHLGameOdds":
+      return {
+        data: { nhl_game: { betting_odds_v2: encodeOdds(batch.games?.[0]?.odds ?? null) } },
+      };
+    case "MLBGameHydrate":
+    case "MLBLiveGame": {
+      const game = batch.games?.[0];
+      return {
+        data: {
+          mlb_game: game === undefined ? {} : encodeMlbGame(game, batch.op === "MLBLiveGame"),
+        },
+      };
+    }
+    case "MLBSchedule":
+      return {
+        data: {
+          mlb_schedule: { games: (batch.games ?? []).map((game) => encodeMlbGame(game, false)) },
+        },
+      };
+    case "MLBGameOdds":
+      return {
+        data: { mlb_game: { betting_odds_v2: encodeOdds(batch.games?.[0]?.odds ?? null) } },
+      };
     case "NBAGameOdds":
       return {
         data: { nba_game: { betting_odds_v2: encodeOdds(batch.games?.[0]?.odds ?? null) } },
       };
+    case "NBAMatchup": {
+      const matchup = batch.nbaMatchup;
+      const [awayId, homeId] = batch.key?.split(":") ?? [];
+      return matchup?.kind !== "recent" || awayId === undefined || homeId === undefined
+        ? { data: {} }
+        : {
+            data: {
+              away_team: encodeMatchupSide(awayId, matchup.away),
+              home_team: encodeMatchupSide(homeId, matchup.home),
+            },
+          };
+    }
     case "SportsGameTopTimeline":
       return { data: { sports_timelines: { top: { id: "U3BvcnRzOjE=", timeline: timeline() } } } };
     case "SportsGameLatestTimeline":

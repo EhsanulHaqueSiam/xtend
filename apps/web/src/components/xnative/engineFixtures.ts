@@ -12,6 +12,7 @@ import type {
   EngineCommunity,
   EngineEntities,
   EngineGame,
+  EngineNbaMatchupSide,
   EngineList,
   EngineMedia,
   EngineNotification,
@@ -19,6 +20,7 @@ import type {
   EngineSpace,
   EngineSpaceRow,
   EngineSpacePerson,
+  EngineStatLine,
   EngineTrend,
   EngineUser,
   EngineViewer,
@@ -2102,9 +2104,37 @@ export function synth(): Readonly<Record<string, Fixture>> {
     game(2, "COMPLETED", -4, side("CTY", "Lights", 108), { ...HBH, points: 97 }),
     game(3, "COMPLETED", -2, { ...HBH, points: 115 }, side("BAY", "Gulls", 111)),
     liveGame,
-    game(5, "SCHEDULED", 2, side("DES", "Dunes", null), HBH),
+    game(
+      5,
+      "SCHEDULED",
+      2,
+      { ...side("DES", "Dunes", null), teamId: "900000530005" },
+      { ...HBH, teamId: "900000530001" },
+    ),
     game(6, "SCHEDULED", 4, HBH, side("FRS", "Pines", null)),
   ];
+  const pregame = season[4]!;
+  const matchupSide = (
+    points: number,
+    allowed: number,
+    injuries: EngineNbaMatchupSide["injuries"],
+    results: ReadonlyArray<
+      readonly [id: number, daysAgo: number, opponent: string, points: number, allowed: number]
+    >,
+  ): EngineNbaMatchupSide => ({
+    seasonStats: {
+      team: { ...teamLine(points, 951, 1980, 879, 514), games_played: 20 },
+      opponent: { points: allowed, games_played: 20 },
+    },
+    injuries,
+    recent: results.map(([id, daysAgo, opponent, points, opponentPoints]) => ({
+      gameId: String(900_000_500_000 + id),
+      startsAt: new Date(Date.parse(SYNTH_AT) - daysAgo * 86_400_000).toISOString(),
+      opponent,
+      points,
+      opponentPoints,
+    })),
+  });
   const day = [
     game(7, "COMPLETED", 0, side("MTN", "Peaks", 101), side("CTY", "Lights", 99)),
     liveGame,
@@ -2115,12 +2145,354 @@ export function synth(): Readonly<Record<string, Fixture>> {
     say(5, "Rays need a timeout here, three straight turnovers.", 7),
     say(3, "Best home crowd of the season tonight.", 11),
   ];
+  const hockeyBase = {
+    ...game(21, "IN_PROGRESS", 0, side("HFX", "Harbor Foxes", 2), side("PNO", "Pine Owls", 1)),
+    league: "nhl",
+    halftime: null,
+  } as const;
+  const hockeySkater = (n: number, name: string, position: string, stats: EngineStatLine) => ({
+    playerId: String(900_000_510_030 + n),
+    name,
+    position,
+    jersey: String(n),
+    starter: false,
+    played: true,
+    stats,
+  });
+  const hockey = {
+    ...hockeyBase,
+    away: { ...hockeyBase.away, shots: 19 },
+    home: { ...hockeyBase.home, shots: 13 },
+    period: 2,
+    periodType: "PERIOD",
+    clock: "04:20",
+    lineScore: [
+      { period: 1, periodType: "PERIOD", away: 1, home: 0 },
+      { period: 2, periodType: "PERIOD", away: 1, home: 1 },
+    ],
+    boxScore: {
+      away: {
+        players: [
+          hockeySkater(1, "Nika Vale", "C", {
+            goals: 2,
+            assists: 0,
+            points: 2,
+            plus_minus: 1,
+            shots: 4,
+            time_on_ice: "12:35",
+          }),
+          hockeySkater(2, "Tess Morrow", "LD", {
+            goals: 0,
+            assists: 1,
+            points: 1,
+            blocked_shots: 2,
+          }),
+        ],
+        goalies: [
+          hockeySkater(3, "Mina Stahl", "G", {
+            shots_against: 13,
+            goals_against: 1,
+            saves: 12,
+            save_pct: 12 / 13,
+            time_on_ice: "35:40",
+          }),
+        ],
+        team: { hits: 18, faceoffs_won: 17, faceoffs: 30, powerplay_goals: 1, powerplays: 3 },
+      },
+      home: {
+        players: [
+          hockeySkater(4, "Rowan Voss", "RW", { goals: 1, assists: 0, points: 1, shots: 3 }),
+        ],
+        goalies: [
+          hockeySkater(5, "Oona Bell", "G", {
+            shots_against: 19,
+            goals_against: 2,
+            saves: 17,
+            save_pct: 17 / 19,
+          }),
+        ],
+        team: { hits: 14, faceoffs_won: 13, faceoffs: 30, powerplay_goals: 0, powerplays: 2 },
+      },
+    },
+    venue: { name: "Pine Ice Hall", city: "Pine Crossing" },
+    broadcasts: ["North Sports"],
+  };
+  const hockeySparse = {
+    ...game(21, "IN_PROGRESS", 0, side("", "", null), side("", "", null)),
+    league: hockeyBase.league,
+    status: null,
+    startsAt: null,
+    away: { ...hockeyBase.away, abbreviation: null, name: null, points: null },
+    home: { ...hockeyBase.home, abbreviation: null, name: null, points: null },
+    halftime: null,
+  };
+  const hockeyBatch = (op: string, game: EngineGame) =>
+    batch(op, game.gameId, [], { top: null, bottom: null, games: [game] });
+  const nhl: Fixture = {
+    meta: meta("nhl", "Live NHL game and odds", [`/nhl/game/${hockey.gameId}?tab=stats`]),
+    batches: [
+      batch("NHLSchedule", null, [], { top: null, bottom: null, games: [hockeyBase] }),
+      hockeyBatch("NHLGameHydrate", hockey),
+      hockeyBatch("NHLLiveGame", { ...hockeySparse, clock: "04:19" }),
+      hockeyBatch("NHLGameOdds", {
+        ...hockeySparse,
+        odds: {
+          away: { spread: { title: "-1.5", subTitle: "-110" }, total: null, moneyLine: null },
+          home: { spread: { title: "+1.5", subTitle: "-110" }, total: null, moneyLine: null },
+          url: null,
+        },
+      }),
+      batch(
+        "SportsGameTopTimeline",
+        hockey.gameId,
+        [
+          {
+            ...fans[0]!,
+            postId: "700000000921",
+            text: "The Foxes take the lead on the power play.",
+          },
+        ],
+        { users: PEOPLE },
+      ),
+    ],
+  };
+  const baseballBase = {
+    ...game(31, "IN_PROGRESS", 0, side("HRN", "Harbor Herons", 5), side("CYN", "Red Canyons", 4)),
+    league: "mlb",
+    halftime: null,
+  } as const;
+  const baseballPlayer = (
+    n: number,
+    name: string,
+    position: string | null,
+    stats: EngineStatLine,
+  ) => ({
+    playerId: String(900_000_510_060 + n),
+    name,
+    position,
+    stats,
+  });
+  const baseball: EngineGame = {
+    ...baseballBase,
+    away: { ...baseballBase.away, hits: 8, errors: 0 },
+    home: { ...baseballBase.home, hits: 7, errors: 1 },
+    period: 7,
+    mlbSituation: {
+      inning: 7,
+      half: "TOP",
+      halfOver: false,
+      balls: 1,
+      strikes: 2,
+      outs: 2,
+      bases: ["second"],
+      batter: "Jo Arden",
+      pitcher: "Rin Alvarez",
+      pitchCount: 79,
+    },
+    lineScore: [
+      [1, 0],
+      [0, 2],
+      [2, 0],
+      [0, 0],
+      [0, 1],
+      [2, 1],
+    ].map(([away, home], i) => ({
+      period: i + 1,
+      periodType: "INNING",
+      away: away ?? null,
+      home: home ?? null,
+    })),
+    mlbBoxScore: {
+      away: {
+        batting: [
+          baseballPlayer(1, "Jo Arden", "SS", {
+            hits: 3,
+            at_bats: 4,
+            rbi: 2,
+            runs: 1,
+            strikeouts: 1,
+            walks: 0,
+            home_runs: 1,
+            doubles: 1,
+            left_on_base: 1,
+            total_bases: 7,
+            stolen_bases: 0,
+          }),
+        ],
+        pitching: [
+          {
+            ...baseballPlayer(2, "Mara Bell", null, {
+              innings_pitched: 6.2,
+              hits_allowed: 7,
+              runs_allowed: 4,
+              earned_runs: 4,
+              strikeouts: 8,
+              walks: 2,
+              home_runs_allowed: 1,
+              pitches: 92,
+              strikes: 61,
+            }),
+            decision: null,
+          },
+        ],
+        teamBatting: { home_runs: 2, total_bases: 15, walks: 3, strikeouts: 5, avg: 0.267 },
+        leftOnBase: 5,
+      },
+      home: {
+        batting: [
+          baseballPlayer(3, "Tala Reyes", "CF", {
+            hits: 2,
+            at_bats: 3,
+            rbi: 1,
+            runs: 2,
+            home_runs: 1,
+          }),
+        ],
+        pitching: [
+          {
+            ...baseballPlayer(4, "Rin Alvarez", null, {
+              innings_pitched: 6.2,
+              hits_allowed: 8,
+              runs_allowed: 5,
+              earned_runs: 4,
+              strikeouts: 5,
+              walks: 3,
+              home_runs_allowed: 2,
+              pitches: 79,
+              strikes: 52,
+            }),
+            decision: null,
+          },
+        ],
+        teamBatting: { home_runs: 1, total_bases: 11, walks: 2, strikeouts: 8, avg: 0.25 },
+        leftOnBase: 4,
+      },
+    },
+    venue: { name: "Red Bluff Ballpark", city: "Juniper Crossing" },
+  };
+  const baseballSparse: EngineGame = {
+    ...game(31, "IN_PROGRESS", 0, side("", "", null), side("", "", null)),
+    league: "mlb",
+    status: null,
+    startsAt: null,
+    away: { ...baseballBase.away, abbreviation: null, name: null, points: null },
+    home: { ...baseballBase.home, abbreviation: null, name: null, points: null },
+    halftime: null,
+  };
+  const baseballFinal: EngineGame = {
+    ...baseballBase,
+    gameId: "900000500032",
+    status: "COMPLETED",
+    away: { ...baseball.away, points: 3 },
+    home: { ...baseball.home, points: 2, errors: 0 },
+    period: 10,
+    lineScore: [
+      [0, 0],
+      [1, 0],
+      [0, 0],
+      [0, 1],
+      [0, 1],
+      [1, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [1, 0],
+    ].map(([away, home], i) => ({
+      period: i + 1,
+      periodType: "INNING",
+      away: away ?? null,
+      home: home ?? null,
+    })),
+    mlbDecisions: [
+      { kind: "win", name: "Lina Orr", wins: 3, losses: 1, era: 2.71 },
+      { kind: "loss", name: "Deon Moss", wins: 1, losses: 4, era: 4.3 },
+      { kind: "save", name: "Isla Grey", saves: 7, era: 1.7 },
+    ],
+    venue: baseball.venue,
+  };
+  const mlb: Fixture = {
+    meta: meta("mlb", "Live MLB game and a final in extra innings", [
+      `/mlb/game/${baseball.gameId}?tab=stats`,
+      `/mlb/game/${baseballFinal.gameId}?tab=stats`,
+    ]),
+    batches: [
+      batch("MLBSchedule", null, [], {
+        top: null,
+        bottom: null,
+        games: [
+          baseballBase,
+          {
+            ...baseballBase,
+            gameId: baseballFinal.gameId,
+            status: "COMPLETED",
+            away: baseballFinal.away,
+            home: baseballFinal.home,
+            period: 10,
+          },
+        ],
+      }),
+      batch("MLBGameHydrate", baseball.gameId, [], { top: null, bottom: null, games: [baseball] }),
+      batch("MLBGameHydrate", baseballFinal.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [baseballFinal],
+      }),
+      batch("MLBLiveGame", baseball.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [
+          {
+            ...baseballSparse,
+            period: 7,
+            mlbSituation: {
+              inning: 7,
+              half: "BOTTOM",
+              halfOver: false,
+              balls: 2,
+              strikes: 1,
+              outs: 1,
+              bases: ["first", "third"],
+              batter: "Tala Reyes",
+              pitcher: "Mara Bell",
+              pitchCount: 92,
+            },
+          },
+        ],
+      }),
+      batch("MLBGameOdds", baseball.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [
+          {
+            ...baseballSparse,
+            odds: {
+              away: { spread: { title: "-1.5", subTitle: "+135" }, total: null, moneyLine: null },
+              home: { spread: { title: "+1.5", subTitle: "-145" }, total: null, moneyLine: null },
+              url: null,
+            },
+          },
+        ],
+      }),
+      batch(
+        "SportsGameTopTimeline",
+        baseball.gameId,
+        [
+          {
+            ...fans[0]!,
+            postId: "700000000931",
+            text: "The Herons put two more on the board.",
+          },
+        ],
+        { users: PEOPLE },
+      ),
+    ],
+  };
   const sports: Fixture = {
-    meta: meta(
-      "sports",
-      "A team's profile with X's schedule carousel, and its live game: the day's strip, X's header, Top and Latest",
-      [`/u/${team.handle}`, `/nba/game/${liveGame.gameId}`],
-    ),
+    meta: meta("sports", "A team's schedule, live NBA game stats, and a pregame matchup", [
+      `/u/${team.handle}`,
+      `/nba/game/${liveGame.gameId}`,
+      `/nba/game/${pregame.gameId}?tab=stats`,
+    ]),
     batches: [
       batch("UserByScreenName", team.handle, [], { users: [team] }),
       batch("UserSportsProfile", team.userId, [], { top: null, bottom: null, games: season }),
@@ -2181,6 +2553,48 @@ export function synth(): Readonly<Record<string, Fixture>> {
         top: null,
         bottom: null,
         games: [{ ...liveGame, ...liveDetail }],
+      }),
+      batch("NBAGameHydrate", pregame.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [{ ...pregame, venue: liveDetail.venue, broadcasts: liveDetail.broadcasts }],
+      }),
+      batch("NBAMatchup", `${pregame.away.teamId}:${pregame.home.teamId}`, [], {
+        top: null,
+        bottom: null,
+        nbaMatchup: {
+          kind: "recent",
+          day: new Date(pregame.startsAt!).toLocaleDateString("en-CA"),
+          hasSeasonData: true,
+          away: matchupSide(
+            2317,
+            2232,
+            [
+              {
+                playerId: "900000510012",
+                name: "Ada Quinn",
+                position: "G",
+                injury: "Ankle",
+                status: "day_to_day",
+              },
+            ],
+            [
+              [11, 1, "RVR", 117, 111],
+              [12, 3, "FRS", 103, 108],
+              [13, 5, "BAY", 114, 101],
+            ],
+          ),
+          home: matchupSide(
+            2264,
+            2184,
+            [],
+            [
+              [3, 2, "BAY", 115, 111],
+              [2, 4, "CTY", 97, 108],
+              [1, 6, "MTN", 132, 123],
+            ],
+          ),
+        },
       }),
       // X's odds card for the live game, from its own call.
       batch("NBAGameOdds", liveGame.gameId, [], {
@@ -2481,6 +2895,8 @@ export function synth(): Readonly<Record<string, Fixture>> {
     accountAnalytics,
     news,
     sports,
+    nhl,
+    mlb,
     spaces,
     edits,
   };

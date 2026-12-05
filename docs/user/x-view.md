@@ -50,12 +50,21 @@ embedded posts, dividers, LaTeX). Without Premium, Articles shows X's offer, and
 unlock** opens X's own page. Writing works in a browser too; Publish now needs the desktop app.
 
 An NBA team's profile shows its schedule as X does. A game opens with the day's scores, the
-score, clock and last play, and X's Top and Latest posts. **Stats** has the score by quarter, team
-stats, the box score for either team, the game leaders, and when, where and on which network it
-plays, with **Watch live** while X links one. **Odds** shows X's betting odds until the game is
-over; X's sportsbook link opens in the browser. Highlights, Plays and Chat open X's own game page
+score, clock and last play, and X's Top and Latest posts. Before tip-off, **Game** shows season
+stats, each team's recent results and the injury report when X has them. **Stats** has the score
+by quarter, team stats, the box score for either team, the game leaders, and when, where and on
+which network it plays, with **Watch live** while X links one. **Odds** shows X's betting odds
+until the game is over; X's sportsbook link opens in the browser. Highlights, Plays and Chat open X's own game page
 in the panel. **NBA** on a game opens the league page: the day's games, the
 standings by conference, and the stat leaders for the stat you pick.
+
+NHL game links open in Xtend on desktop. **Stats** shows goals by period, shots on goal,
+team stats, skater and goalie box scores, game leaders, and broadcast information when X has it.
+**Odds** appears while X offers a market. **Open on X** opens the original game page in the panel.
+
+MLB game links show the live inning, count and runners. **Stats** has inning scores, team totals,
+batting and pitching for both teams, and pitching decisions after the game. Detailed pregame
+matchups, Highlights, Plays and Chat are on X's page.
 
 A news row in Explore opens its story: X's headline, when X last updated it, Grok's summary with
 X's caveat, and the story's posts in X's tabs (Top, Latest). Saving, reporting and sharing a story

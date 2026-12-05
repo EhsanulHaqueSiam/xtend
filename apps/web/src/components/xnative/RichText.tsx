@@ -196,6 +196,12 @@ function underI(path: ReadonlyArray<string>, url: URL): string | null {
         ? `/nba?tab=${tab}`
         : null;
     }
+    // An NHL or MLB game's own page.
+    case "nhl":
+    case "mlb":
+      return a === "game" && b !== undefined && /^\d{1,25}$/.test(b) && more.length === 0
+        ? `/${page}/game/${b}`
+        : null;
     case "lists":
       if (!isId(a) || more.length > 0) return null;
       if (b === undefined) return `/lists/${a}`;

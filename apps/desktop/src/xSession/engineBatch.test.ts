@@ -3353,7 +3353,7 @@ describe("renderEngineBatch for X's sports pages", () => {
     abbreviation,
     name: `${abbreviation} name`,
     points,
-    team: { id: "VGVhbTox", rest_id: "706000000000000001" },
+    team: { id: "VGVhbTox", rest_id: "900000530001" },
   });
   const card = (id: string, status: string, away: [string, number], home: [string, number]) => ({
     game: {
@@ -3429,8 +3429,22 @@ describe("renderEngineBatch for X's sports pages", () => {
         gameId: "31",
         status: "COMPLETED",
         startsAt: "2026-10-25T21:00:00.000Z",
-        away: { abbreviation: "LAL", name: "LAL name", points: 132, timeouts: null, bonus: null },
-        home: { abbreviation: "UTA", name: "UTA name", points: 123, timeouts: null, bonus: null },
+        away: {
+          teamId: "900000530001",
+          abbreviation: "LAL",
+          name: "LAL name",
+          points: 132,
+          timeouts: null,
+          bonus: null,
+        },
+        home: {
+          teamId: "900000530001",
+          abbreviation: "UTA",
+          name: "UTA name",
+          points: 123,
+          timeouts: null,
+          bonus: null,
+        },
         period: null,
         periodType: "NBA_PERIOD_TYPE_UNSPECIFIED",
         clock: null,
@@ -3536,8 +3550,22 @@ describe("renderEngineBatch for X's sports pages", () => {
         gameId: "41",
         status: "IN_PROGRESS",
         startsAt: "2026-11-02T02:00:00.000Z",
-        away: { abbreviation: "TOR", name: "TOR name", points: 82, timeouts: 3, bonus: true },
-        home: { abbreviation: "LAL", name: "LAL name", points: 104, timeouts: 5, bonus: false },
+        away: {
+          teamId: "900000530001",
+          abbreviation: "TOR",
+          name: "TOR name",
+          points: 82,
+          timeouts: 3,
+          bonus: true,
+        },
+        home: {
+          teamId: "900000530001",
+          abbreviation: "LAL",
+          name: "LAL name",
+          points: 104,
+          timeouts: 5,
+          bonus: false,
+        },
         period: 3,
         periodType: "QUARTER",
         clock: "00:00",
@@ -3685,6 +3713,92 @@ describe("renderEngineBatch for X's sports pages", () => {
     );
     expect([latest.key, latest.order]).toEqual(["41", ["62", "61"]]);
     expect(renderEngineBatch("SportsGameTopTimeline", { gameId: "41" }, {}).key).toBe("41");
+  });
+});
+
+it("reads NBA matchup data under the requested teams without treating recent results as game updates", () => {
+  const day = new Date(2026, 10, 15);
+  const startsAt = new Date(2026, 10, 14, 20);
+  const teams = { away_team_rest_id: "11", home_team_rest_id: "12" };
+  const variables = { ...teams, recent_end_ms: String(day.getTime()) };
+  const game = (rest_id: string, status: string, scheduled: string) => ({
+    rest_id,
+    summary: {
+      status,
+      scheduled_ms: scheduled,
+      away: { team: { rest_id: "13" }, abbreviation: "BAY", points: 100 },
+      home: { team: { rest_id: "11" }, abbreviation: "TWN", points: 110 },
+    },
+  });
+  const injury = {
+    player: { rest_id: "21" },
+    name: "Ada Quinn",
+    body_part: " Knee ",
+    status: "day_to_day",
+  };
+  const away = {
+    rest_id: "11",
+    injuries: [injury, { ...injury, body_part: "Duplicate" }],
+    schedule_v2: {
+      games: [
+        game("42", "SCHEDULED", String(startsAt.getTime())),
+        game("43", "COMPLETED", "9999999999999999999999"),
+        game("41", "COMPLETED", String(startsAt.getTime())),
+      ],
+    },
+  };
+  const body = { data: { away_team: away, home_team: { rest_id: "12" } } };
+  const result = renderEngineBatch("NBAMatchup", variables, body);
+  expect(result.key).toBe("11:12");
+  expect(result.games).toBeUndefined();
+  expect(result.nbaMatchup).toEqual({
+    kind: "recent",
+    day: "2026-11-15",
+    hasSeasonData: false,
+    away: {
+      seasonStats: null,
+      injuries: [
+        {
+          playerId: "21",
+          name: "Ada Quinn",
+          position: null,
+          injury: "Knee",
+          status: "day_to_day",
+        },
+      ],
+      recent: [
+        {
+          gameId: "41",
+          startsAt: startsAt.toISOString(),
+          opponent: "BAY",
+          points: 110,
+          opponentPoints: 100,
+        },
+      ],
+    },
+    home: { seasonStats: null, injuries: [], recent: [] },
+  });
+  expect(
+    renderEngineBatch("NBAMatchup", { ...variables, away_team_rest_id: "13" }, body).nbaMatchup,
+  ).toBeUndefined();
+  expect(
+    renderEngineBatch(
+      "NBAMatchupSeason",
+      { ...teams, season_year: 2025 },
+      {
+        data: {
+          away_team: {
+            rest_id: "11",
+            season_stats: { team_stats: { points: 110, games_played: 1 } },
+          },
+        },
+      },
+    ).nbaMatchup,
+  ).toEqual({
+    kind: "season",
+    year: 2025,
+    away: { team: { points: 110, games_played: 1 }, opponent: null },
+    home: null,
   });
 });
 
@@ -4608,6 +4722,175 @@ describe("renderEngineBatch for the user's own X Articles", () => {
       ],
     });
   });
+});
+
+it("reads NHL goals, shots, and goalies without treating the live poll as an NBA game", () => {
+  const hydrate = renderEngineBatch(
+    "NHLGameHydrate",
+    { rest_id: "51" },
+    {
+      data: {
+        nhl_game: {
+          rest_id: "51",
+          summary: {
+            away: { name: "Foxes", goals: 2, shots: 21 },
+            home: { name: "Owls", goals: 1, shots: 18 },
+          },
+          line_score: {
+            periods: [{ period: 1, period_type: "PERIOD", away_goals: 0, home_goals: 1 }],
+            away: { shots: 22 },
+            home: { shots: 18 },
+          },
+          boxscore: {
+            away: {
+              skaters: [],
+              goalies: [
+                {
+                  player: { rest_id: "81" },
+                  name: "Mina Stahl",
+                  played: true,
+                  stats: { saves: 17 },
+                },
+              ],
+              team_stats: { powerplay_goals: 1 },
+            },
+            home: { skaters: [], goalies: [] },
+          },
+        },
+      },
+    },
+  );
+  expect(hydrate).toMatchObject({
+    key: "51",
+    games: [
+      {
+        gameId: "51",
+        league: "nhl",
+        away: { points: 2, shots: 22 },
+        lineScore: [{ period: 1, periodType: "PERIOD", away: 0, home: 1 }],
+        boxScore: {
+          away: {
+            players: [],
+            goalies: [{ name: "Mina Stahl", played: true, stats: { saves: 17 } }],
+            team: { powerplay_goals: 1 },
+          },
+        },
+      },
+    ],
+  });
+  const live = renderEngineBatch(
+    "NHLLiveGame",
+    { rest_id: "51" },
+    {
+      data: { nhl_game: { live: { away_goals: 3, home_goals: 1, period: 3, clock: "04:20" } } },
+    },
+  );
+  expect(live.games?.[0]).toMatchObject({
+    gameId: "51",
+    league: "nhl",
+    period: 3,
+    clock: "04:20",
+    away: { points: 3 },
+    boxScore: null,
+  });
+  const mismatched = renderEngineBatch(
+    "NHLGameHydrate",
+    { rest_id: "51" },
+    {
+      data: { nhl_game: { rest_id: "52", summary: { away: { goals: 2 }, home: { goals: 1 } } } },
+    },
+  );
+  expect(mismatched.games).toBeUndefined();
+});
+
+it("reads MLB runs, innings, batting, pitching and decisions from X's baseball fields", () => {
+  const batch = renderEngineBatch(
+    "MLBGameHydrate",
+    { rest_id: "61" },
+    {
+      data: {
+        mlb_game: {
+          rest_id: "61",
+          summary: {
+            status: "COMPLETED",
+            away: { name: "Herons", runs: 5, hits: 8 },
+            home: { name: "Canyons", runs: 4, errors: 0 },
+          },
+          live: { final_inning: 10 },
+          line_score: {
+            innings: [{ inning: 10, away_runs: 1, home_runs: 0 }],
+            away: { errors: 1 },
+          },
+          boxscore: {
+            away: {
+              batting: [
+                { player: { rest_id: "71" }, name: "Jo Arden", stats: { hits: 3, at_bats: 4 } },
+              ],
+              pitching: [
+                {
+                  player: { rest_id: "72" },
+                  name: "Mara Bell",
+                  decision: "W",
+                  stats: { innings_pitched: 6.2 },
+                },
+              ],
+              left_on_base: 2,
+            },
+            home: { batting: [], pitching: [], hits: 7 },
+          },
+          decisions: { win: { name: "Mara Bell", wins: 3, losses: 1, era: 2.72 } },
+        },
+      },
+    },
+  );
+  expect(batch).toMatchObject({
+    key: "61",
+    games: [
+      {
+        gameId: "61",
+        league: "mlb",
+        status: "COMPLETED",
+        period: 10,
+        away: { points: 5, hits: 8, errors: 1 },
+        home: { points: 4, hits: 7, errors: 0 },
+        lineScore: [{ period: 10, away: 1, home: 0 }],
+        mlbBoxScore: {
+          away: {
+            batting: [{ name: "Jo Arden", stats: { hits: 3, at_bats: 4 } }],
+            pitching: [{ name: "Mara Bell", decision: "W", stats: { innings_pitched: 6.2 } }],
+            leftOnBase: 2,
+          },
+        },
+        mlbDecisions: [{ kind: "win", name: "Mara Bell", wins: 3, losses: 1, era: 2.72 }],
+      },
+    ],
+  });
+});
+
+it("reads a sparse MLB live poll and keeps the last half when X advances the inning early", () => {
+  const live = {
+    away_runs: 4,
+    away_hits: 9,
+    inning: 8,
+    half: "TOP",
+    outs: 3,
+    last_play: { half: "BOTTOM", inning: 7 },
+  };
+  const read = (game: unknown) =>
+    renderEngineBatch(
+      "MLBLiveGame",
+      { rest_id: "61" },
+      {
+        data: { mlb_game: game },
+      },
+    );
+  expect(read({ live }).games?.[0]).toMatchObject({
+    league: "mlb",
+    away: { points: 4, hits: 9 },
+    lineScore: null,
+    mlbSituation: { inning: 7, half: "BOTTOM", halfOver: true },
+  });
+  expect(read({ rest_id: "62", live }).games).toBeUndefined();
 });
 
 describe("renderEngineBatch for an account's About", () => {
