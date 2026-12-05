@@ -3,10 +3,12 @@ import { expect, it } from "vite-plus/test";
 import {
   forgetSpaceRead,
   spaceGuestRows,
+  xSpaceAnswer,
   xSpaceGuest,
   xSpacePlay,
   xSpaceRead,
   xSpaceRemind,
+  xSpaceRequests,
 } from "./spaces";
 import { markXReady, registerXWebview, type XWebview } from "./x";
 
@@ -160,17 +162,29 @@ it("presses X's Set reminder or Reminder set only while X's button reads the oth
 });
 
 it("offers X's Manage rows by X's rules, and picks one on the right guest in X's Guests view, closing it again", async () => {
-  expect(spaceGuestRows("host", "listener")).toEqual(["Invite to Speak", "Remove"]);
-  expect(spaceGuestRows("host", "speaker")).toEqual([
+  const on = (role: "cohost" | "speaker" | "listener") => ({ role, muted: false });
+  expect(spaceGuestRows("host", on("listener"))).toEqual(["Invite to Speak", "Remove"]);
+  expect(spaceGuestRows("host", on("speaker"))).toEqual([
+    "Mute",
     "Invite to Co-host",
     "Remove from Speakers",
     "Remove",
   ]);
-  expect(spaceGuestRows("host", "cohost")).toEqual(["Remove from Co-hosts", "Remove"]);
-  expect(spaceGuestRows("cohost", "speaker")).toEqual(["Remove from Speakers", "Remove"]);
-  expect(spaceGuestRows("cohost", "cohost")).toEqual([]);
-  expect(spaceGuestRows("speaker", "listener")).toEqual([]);
-  expect(spaceGuestRows(undefined, "listener")).toEqual([]);
+  // X mutes only a mic that is on.
+  expect(spaceGuestRows("host", { role: "speaker", muted: true })).toEqual([
+    "Invite to Co-host",
+    "Remove from Speakers",
+    "Remove",
+  ]);
+  expect(spaceGuestRows("host", on("cohost"))).toEqual(["Mute", "Remove from Co-hosts", "Remove"]);
+  expect(spaceGuestRows("cohost", on("speaker"))).toEqual([
+    "Mute",
+    "Remove from Speakers",
+    "Remove",
+  ]);
+  expect(spaceGuestRows("cohost", on("cohost"))).toEqual([]);
+  expect(spaceGuestRows("speaker", on("listener"))).toEqual([]);
+  expect(spaceGuestRows(undefined, on("listener"))).toEqual([]);
 
   // X's dock for the host; its Manage Space swaps in X's Guests view, header and all.
   const dock = `<div role="button" aria-label="Collapse"></div><div role="button">End</div><div role="button" aria-label="Manage Space" id="open"></div>`;
@@ -198,6 +212,42 @@ it("offers X's Manage rows by X's rules, and picks one on the right guest in X's
     // A row X draws disabled (it invited them already) is no press.
     expect(await xSpaceGuest("ana", "Invite to Speak")).toBeNull();
     expect(picked).toHaveLength(1);
+    expect(box.querySelector('[aria-label="Manage Space"]')).not.toBeNull();
+  } finally {
+    registerXWebview(null);
+  }
+});
+
+it("reads X's Requests to Speak from its Guests view and presses Approve or Deny on the right request, closing the view again", async () => {
+  const dock = `<div role="button" aria-label="Collapse"></div><div role="button">End</div><div role="button">Requested (2)</div><div role="button" aria-label="Manage Space" id="open"></div>`;
+  // X's Guests view: its Requests to Speak section atop, then a listener named like one asking.
+  const request = (name: string, handle: string) =>
+    `<li><div><div><span><span>${name}</span></span><span>@${handle}</span></div><button data-answer="${handle}">Approve</button><button aria-label="Deny" data-answer="${handle}"></button></div></li>`;
+  const guests = `<div><div role="button" aria-label="Back" id="back"></div><h2>Guests</h2></div>
+    <div><section><div><div><h3>Requests to Speak</h3></div></div><ul>${request("Ana", "ana")}${request("Bo", "Bo_")}</ul></section>
+    <section><h3>Listeners</h3><ul><li><span>Cy</span><span>@cy</span></li></ul></section></div>`;
+  document.body.innerHTML = `<main role="main"></main><div id="dock">${dock}</div>`;
+  const box = document.getElementById("dock")!;
+  const answered: Array<string> = [];
+  document.addEventListener("click", (event) => {
+    const el = event.target as HTMLElement;
+    if (el.id === "open") box.innerHTML = guests;
+    if (el.id === "back") box.innerHTML = dock;
+    if (el.dataset.answer !== undefined)
+      answered.push(`${el.getAttribute("aria-label") ?? el.textContent} ${el.dataset.answer}`);
+  });
+  inThisPage("https://x.com/home");
+  try {
+    expect(await xSpaceRequests()).toEqual(["ana", "bo_"]);
+    expect(answered).toEqual([]);
+    expect(box.querySelector('[aria-label="Manage Space"]')).not.toBeNull();
+    expect(await xSpaceAnswer("bo_", "Deny")).toBe(true);
+    expect(await xSpaceAnswer("ana", "Approve")).toBe(true);
+    expect(answered).toEqual(["Deny Bo_", "Approve ana"]);
+    expect(box.querySelector('[aria-label="Manage Space"]')).not.toBeNull();
+    // A listener who asks nothing has no request to answer.
+    expect(await xSpaceAnswer("cy", "Approve")).toBeNull();
+    expect(answered).toHaveLength(2);
     expect(box.querySelector('[aria-label="Manage Space"]')).not.toBeNull();
   } finally {
     registerXWebview(null);

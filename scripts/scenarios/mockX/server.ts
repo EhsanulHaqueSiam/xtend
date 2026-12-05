@@ -292,7 +292,7 @@ export async function startMockX(
               typeof body.emoji === "string"
                 ? body.emoji
                 : typeof body.handle === "string"
-                  ? `${String(body.row)} @${body.handle}`
+                  ? `${String(body.row ?? body.answer)} @${body.handle}`
                   : String(body.id ?? body.title ?? ""),
             path: from,
           });

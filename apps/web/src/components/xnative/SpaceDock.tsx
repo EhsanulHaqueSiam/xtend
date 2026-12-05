@@ -31,6 +31,7 @@ import {
   spaceTargetsAtom,
   watchSpaceDock,
   xSpaceCaptions,
+  xSpaceAnswer,
   xSpaceDockNow,
   xSpaceDockPress,
   xSpaceGuest,
@@ -41,6 +42,7 @@ import {
   xSpaceReactions,
   xSpaceRead,
   xSpaceRemind,
+  xSpaceRequests,
   xSpaceStart,
   SPACE_ERROR,
   type SpaceGuestRow,
@@ -268,6 +270,19 @@ function SpaceDockBody({
     read === null
       ? undefined
       : space.people.find((p) => p.handle === viewer?.handle.toLowerCase())?.role;
+  // X's Requests to Speak, read from X's Guests view while People is open and X's dock counts any.
+  const requested = read?.requested ?? 0;
+  const [asked, setAsked] = useState<ReadonlyArray<string>>([]);
+  const requests = people && requested > 0 ? asked : [];
+  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- reads X's Requests to Speak from X's Guests view as X's count of them changes.
+  useEffect(() => {
+    if (!people || requested === 0) return;
+    let current = true;
+    void xSpaceRequests().then((handles) => current && setAsked(handles ?? []));
+    return () => {
+      current = false;
+    };
+  }, [people, requested]);
 
   /** One press of X's own control at a time, only while session actions are on. */
   const press = async (run: () => Promise<boolean>) => {
@@ -303,6 +318,12 @@ function SpaceDockBody({
     });
   const guest = (handle: string, row: SpaceGuestRow) =>
     press(async () => (await xSpaceGuest(handle, row)) === true);
+  const answer = (handle: string, word: "Approve" | "Deny") =>
+    press(async () => {
+      const done = (await xSpaceAnswer(handle, word)) === true;
+      if (done) setAsked((rs) => rs.filter((h) => h !== handle));
+      return done;
+    });
   const caption = read?.captions?.at(-1);
 
   return (
@@ -372,13 +393,24 @@ function SpaceDockBody({
       </div>
       <h2 className="text-[17px] leading-6 font-extrabold">{space.title}</h2>
       {collapsed ? null : people ? (
-        <PeopleList
-          space={space}
-          tracked={tracked}
-          rows={(p) => spaceGuestRows(role, p.role)}
-          busy={busy}
-          onRow={(p, row) => void guest(p.handle, row)}
-        />
+        <>
+          {requests.length === 0 ? null : (
+            <Requests
+              people={space.people}
+              handles={requests}
+              busy={busy}
+              onAnswer={(handle, word) => void answer(handle, word)}
+            />
+          )}
+          <PeopleList
+            // As X's Guests view, the people asking to speak are under Requests to Speak alone.
+            space={{ ...space, people: space.people.filter((p) => !requests.includes(p.handle)) }}
+            tracked={tracked}
+            rows={(p) => spaceGuestRows(role, p)}
+            busy={busy}
+            onRow={(p, row) => void guest(p.handle, row)}
+          />
+        </>
       ) : (
         <>
           <p className="-mt-2 text-[13px] text-[#71767b]">
@@ -471,75 +503,88 @@ function SpaceDockBody({
           Start listening
         </button>
       ) : (
-        <div className="flex items-center gap-2 border-t border-white/[0.12] pt-3">
-          {read.request === null ? null : (
+        <>
+          {requested === 0 ? null : (
             <button
               type="button"
-              aria-label={read.request === "Request sent" ? "Cancel request" : read.request}
-              disabled={busy}
-              className={ROUND}
-              onClick={() =>
-                void dockPress(
-                  read.request === "Request sent" ? "Request sent" : "Request to speak",
-                )
-              }
+              className="h-8 cursor-pointer self-start rounded-full border border-white/[0.2] px-3 text-[13px] font-bold transition-colors duration-150 hover:bg-white/[0.06]"
+              onClick={() => setPeople(true)}
             >
-              <Hand className={cn("size-4", read.request === "Request sent" && "text-[#1d9bf0]")} />
+              Requested ({requested})
             </button>
           )}
-          {read.mic === null ? null : (
+          <div className="flex items-center gap-2 border-t border-white/[0.12] pt-3">
+            {read.request === null ? null : (
+              <button
+                type="button"
+                aria-label={read.request === "Request sent" ? "Cancel request" : read.request}
+                disabled={busy}
+                className={ROUND}
+                onClick={() =>
+                  void dockPress(
+                    read.request === "Request sent" ? "Request sent" : "Request to speak",
+                  )
+                }
+              >
+                <Hand
+                  className={cn("size-4", read.request === "Request sent" && "text-[#1d9bf0]")}
+                />
+              </button>
+            )}
+            {read.mic === null ? null : (
+              <button
+                type="button"
+                aria-label={read.mic}
+                disabled={busy}
+                className={cn(
+                  ROUND,
+                  read.mic === "Unmute" && "border-transparent bg-[#f4212e] hover:bg-[#f4212e]/90",
+                )}
+                onClick={() => void dockPress(read.mic!)}
+              >
+                {read.mic === "Unmute" ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+              </button>
+            )}
+            {read.react ? (
+              <ReactButton
+                disabled={busy}
+                onReact={(e) => void press(async () => (await xSpaceReact(e)) === true)}
+              />
+            ) : null}
             <button
               type="button"
-              aria-label={read.mic}
+              aria-label={read.captions === null ? "Show captions" : "Hide captions"}
+              aria-pressed={read.captions !== null}
               disabled={busy}
               className={cn(
                 ROUND,
-                read.mic === "Unmute" && "border-transparent bg-[#f4212e] hover:bg-[#f4212e]/90",
+                read.captions !== null &&
+                  "border-transparent bg-foreground text-background hover:bg-foreground",
               )}
-              onClick={() => void dockPress(read.mic!)}
+              onClick={() =>
+                void press(async () => (await xSpaceCaptions(read.captions === null)) === true)
+              }
             >
-              {read.mic === "Unmute" ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+              <Captions className="size-4" />
             </button>
-          )}
-          {read.react ? (
-            <ReactButton
-              disabled={busy}
-              onReact={(e) => void press(async () => (await xSpaceReact(e)) === true)}
-            />
-          ) : null}
-          <button
-            type="button"
-            aria-label={read.captions === null ? "Show captions" : "Hide captions"}
-            aria-pressed={read.captions !== null}
-            disabled={busy}
-            className={cn(
-              ROUND,
-              read.captions !== null &&
-                "border-transparent bg-foreground text-background hover:bg-foreground",
-            )}
-            onClick={() =>
-              void press(async () => (await xSpaceCaptions(read.captions === null)) === true)
-            }
-          >
-            <Captions className="size-4" />
-          </button>
-          <span className="flex-1" />
-          <DockToggle label="People" on={people} onClick={() => setPeople(!people)}>
-            <Users className="size-4" />
-          </DockToggle>
-          <button
-            type="button"
-            aria-label="Reply"
-            className={ROUND}
-            onClick={() =>
-              void navigate({
-                href: `/compose?text=${encodeURIComponent(`https://x.com/i/spaces/${space.spaceId}`)}`,
-              })
-            }
-          >
-            <MessageCircle className="size-4" />
-          </button>
-        </div>
+            <span className="flex-1" />
+            <DockToggle label="People" on={people} onClick={() => setPeople(!people)}>
+              <Users className="size-4" />
+            </DockToggle>
+            <button
+              type="button"
+              aria-label="Reply"
+              className={ROUND}
+              onClick={() =>
+                void navigate({
+                  href: `/compose?text=${encodeURIComponent(`https://x.com/i/spaces/${space.spaceId}`)}`,
+                })
+              }
+            >
+              <MessageCircle className="size-4" />
+            </button>
+          </div>
+        </>
       )}
     </section>
   );
@@ -629,6 +674,59 @@ function TrackedRow({
 }
 
 /**
+ * X's Requests to Speak, as X lists them atop its Guests view: each with X's own Approve and Deny.
+ * Names come from X's answer for the Space, where the people asking are listeners.
+ */
+function Requests({
+  people,
+  handles,
+  busy,
+  onAnswer,
+}: {
+  readonly people: ReadonlyArray<EngineSpacePerson>;
+  readonly handles: ReadonlyArray<string>;
+  readonly busy: boolean;
+  readonly onAnswer: (handle: string, word: "Approve" | "Deny") => void;
+}) {
+  return (
+    <section data-x="space-requests" className="flex flex-col gap-1">
+      <h3 className="text-[13px] font-bold">Requests to Speak</h3>
+      <ul className="flex flex-col">
+        {handles.map((handle) => {
+          const p = people.find((q) => q.handle === handle);
+          return (
+            <li key={handle} className="flex items-center gap-2 py-1.5 text-[13px]">
+              <Avatar url={p?.avatarUrl ?? null} size={32} />
+              <span className="min-w-0 flex-1">
+                <b className="block truncate">{p?.name ?? handle}</b>
+                <span className="block truncate text-[#71767b]">@{handle}</span>
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                className="h-8 cursor-pointer rounded-full border border-white/[0.2] px-3 text-[13px] font-bold transition-colors duration-150 hover:bg-white/[0.06] disabled:opacity-50"
+                onClick={() => onAnswer(handle, "Approve")}
+              >
+                Approve
+              </button>
+              <button
+                type="button"
+                aria-label="Deny"
+                disabled={busy}
+                className={cn(ICON, "disabled:opacity-50")}
+                onClick={() => onAnswer(handle, "Deny")}
+              >
+                <Close className="size-4" />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/**
  * Everyone X lists in the Space, virtualized: a big Space lists hundreds. Each guest's `rows` are
  * X's Manage menu on them, for the user hosting it.
  */
@@ -658,6 +756,9 @@ function PeopleList({
             <b className="block truncate">{p.name}</b>
             <span className="block truncate text-[#71767b]">@{p.handle}</span>
           </span>
+          {p.role !== "listener" && p.muted ? (
+            <MicOff className="size-3.5 shrink-0 text-[#71767b]" aria-label="Muted" />
+          ) : null}
           <span className="shrink-0 text-[#71767b]">{ROLE[p.role]}</span>
           {tracked.has(p.handle) ? (
             <span className="shrink-0 font-mono text-[11px] text-success-foreground">

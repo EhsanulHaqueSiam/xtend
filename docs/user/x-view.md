@@ -98,8 +98,10 @@ on X; the Space then plays in X's own player while you move between Xtend's scre
 press **Leave**. Asking to speak, your mic, reactions, captions and sharing are X's own controls,
 and X asks for the microphone when you speak. **Start a Space** in the palette opens X's own
 Create your Space; as host, **End** asks in X's own confirm. While you host or co-host, each guest
-under **People** has X's own Manage rows: invite a listener to speak, invite a speaker to co-host,
-move someone off the speakers or co-hosts, or remove them. A scheduled Space has **Set reminder**,
+under **People** has X's own Manage rows: invite a listener to speak, mute a speaker, invite a
+speaker to co-host, move someone off the speakers or co-hosts, or remove them. When listeners ask
+to speak, X's **Requested** count shows in the dock; it opens **Requests to Speak**, where you
+**Approve** or **Deny** each one. X's web app invites only people already in the Space. A scheduled Space has **Set reminder**,
 which X turns into **Reminder set** (press it again to drop the reminder). All free, through your
 session.
 A recorded Space's **Play recording** opens it as a transcript: a row for each thing said, from
