@@ -10,9 +10,9 @@ Home, Explore, Notifications, Bookmarks, Lists, Communities, Follow, Profile, an
 profile (click their name) are Xtend's own screens. Your X session still does the
 work out of sight: it loads the page you asked for and scrolls when you reach the end, so what
 you see is exactly what X would show you, free. **For you** and **Following** are X's own feeds.
-J and K move between posts, Enter opens one, R replies, L likes, T reposts, B bookmarks, M mutes
-the author, U undoes from the toast, S saves to Library; G H, G N and G E jump to Home,
-Notifications and Explore, N writes a new post, / searches, and ? lists every key. Keys that act
+J and K move between posts, Enter opens one, R replies, L likes, T reposts, B bookmarks, U mutes
+the author, S saves to Library; G H, G N and G E jump to Home, Notifications and Explore, N writes
+a new post, M starts a new message, / searches, and ? lists every key. Keys that act
 on X press X's own buttons, so they need session actions on, as clicks do; quote opens Compose with the post. On your own posts the views
 count (or "..." > View post analytics) opens X's Post Analytics: impressions, engagements,
 detail expands, profile visits and link clicks, free. Videos play in

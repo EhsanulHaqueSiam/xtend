@@ -671,8 +671,8 @@ it("keys act on the post under the keyboard through its own buttons, ahead of th
     await expect.poll(() => scripts.some((c) => c.includes('/status/70"]'))).toBe(true);
     expect(screen.router?.state.location.href).toBe("/");
 
-    // M presses X's own "Mute @theo" row, as a click on it in the post's "..." does.
-    await userEvent.keyboard("m");
+    // U presses X's own "Mute @theo" row, as a click on it in the post's "..." does.
+    await userEvent.keyboard("u");
     await expect
       .poll(() => scripts.some((c) => c.includes("item.click()") && c.includes('"Mute @theo"')))
       .toBe(true);

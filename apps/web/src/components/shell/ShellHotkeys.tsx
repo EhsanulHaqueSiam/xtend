@@ -39,7 +39,7 @@ const GO_MS = 1500;
 
 /**
  * The app's chords (⌘K, ⌘\, ⌘F, ⌘R), and letters outside text fields: screens and X's own (g h,
- * n, /, ?, u). While x.com has focus its keys stay X's; main forwards the chords. A post's own
+ * n, m, /, ?). While x.com has focus its keys stay X's; main forwards the chords. A post's own
  * keys are the list's (Timeline), which sees them first.
  */
 export function ShellHotkeys() {
@@ -72,17 +72,19 @@ export function ShellHotkeys() {
       }
       setPanel(!panelOpen);
     };
-    /** Focuses a screen's `data-shortcut` box, opening the screen first when elsewhere. */
-    const focusBox = (box: string, href: string) => {
-      const focus = () => document.querySelector<HTMLElement>(`[data-shortcut="${box}"]`)?.focus();
-      if (pathname === href) focus();
-      else void navigate({ href }).then(focus);
+    /** Focuses or presses a screen's `data-shortcut` element, opening the screen first when elsewhere. */
+    const atBox = (box: string, href: string, act: (el: HTMLElement) => void) => {
+      const run = () => {
+        const el = document.querySelector<HTMLElement>(`[data-shortcut="${box}"]`);
+        if (el !== null) act(el);
+      };
+      if (pathname === href) run();
+      else void navigate({ href }).then(run);
     };
     const letter = (key: string) => {
-      if (key === "n") return focusBox("post", "/home");
-      // The toast's Undo, as its click: X's Undo of a mute goes through the same press.
-      if (key === "u")
-        return document.querySelector<HTMLElement>('[data-shortcut="undo"]')?.click();
+      if (key === "n") return atBox("post", "/home", (el) => el.focus());
+      // X's New message, as a click on Chat's own: X's dialog to start a chat.
+      if (key === "m") return atBox("new-message", "/chat", (el) => el.click());
       if (key === "x" && isElectron) return void navigate({ to: "/x" });
       if (key === "c") return void navigate({ href: "/compose?new=1" });
       if (key === "s") {
@@ -116,7 +118,7 @@ export function ShellHotkeys() {
       if (mod || event.altKey || isEditable(event.target)) return;
       if (key === "?" || key === "/") {
         event.preventDefault();
-        return key === "?" ? setShortcuts(true) : focusBox("x-search", "/explore");
+        return key === "?" ? setShortcuts(true) : atBox("x-search", "/explore", (el) => el.focus());
       }
       const jump = event.timeStamp - gAt.current < GO_MS ? GO[key] : undefined;
       gAt.current = Number.NEGATIVE_INFINITY;

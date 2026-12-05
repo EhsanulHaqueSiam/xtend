@@ -105,18 +105,19 @@ it.each([
   await expect.element(page.getByRole("textbox", { name: "Box" })).toHaveFocus();
 });
 
-it("u presses the toast's Undo", async () => {
-  let undone = 0;
-  await using _screen = await render(
+it("m opens Chat and presses its New message, as X's m does", async () => {
+  let started = 0;
+  await using screen = await render(
     <>
       <ShellHotkeys />
-      <button data-shortcut="undo" onClick={() => undone++}>
-        Undo
+      <button data-shortcut="new-message" onClick={() => started++}>
+        New message
       </button>
     </>,
   );
-  await userEvent.keyboard("u");
-  expect(undone).toBe(1);
+  await userEvent.keyboard("m");
+  await expect.poll(() => screen.router?.state.location.pathname).toBe("/chat");
+  await expect.poll(() => started).toBe(1);
 });
 
 it("? lists the shortcuts until Escape", async () => {

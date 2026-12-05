@@ -184,7 +184,7 @@ function PostList({
  * A native X list in X's own column: the surface's posts in X's order, virtualized. Reaching the
  * end asks X's own page for more; newer posts wait behind a pill. The rail shows the post under
  * the pointer or the keyboard. J/K move, Enter opens, R replies, L like, T repost, B bookmark,
- * S save, M mutes the author, O opens on x.com, "." loads newer posts as on X.
+ * S save, U mutes the author, O opens on x.com, "." loads newer posts as on X.
  */
 export function Timeline({
   surface,
@@ -273,7 +273,7 @@ export function Timeline({
           search: { h: current.author.handle },
         }).then(() => document.querySelector<HTMLElement>('[data-shortcut="reply"]')?.focus());
       // X's own "Mute @handle" row of the post's "...", pressed as a click on it is.
-      else if (event.key === "m") {
+      else if (event.key === "u") {
         const label = `Mute @${current.author.handle}`;
         const ref = { postId: current.postId, handle: current.author.handle };
         void pressRow(() => xPostMenuPress(ref, label, setOver));
