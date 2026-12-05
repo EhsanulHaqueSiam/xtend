@@ -451,6 +451,35 @@ export interface EngineUser {
   };
 }
 
+/**
+ * X's About this account for one person (AboutAccountQuery, x.com/<handle>/about): the rows X's
+ * page draws, each null or absent when X sent nothing for it. An `…Accurate` false is X's "May
+ * not be accurate".
+ */
+export interface EngineAbout {
+  readonly userId: string;
+  readonly handle: string;
+  readonly name: string;
+  readonly avatarUrl: string | null;
+  readonly avatarShape: string;
+  readonly verified: boolean;
+  readonly verifiedType: string | null;
+  readonly joinedAt: string | null;
+  /** The country X says the account was made in. */
+  readonly joinedIn: string | null;
+  readonly joinedInAccurate: boolean;
+  readonly basedIn: string | null;
+  readonly basedInAccurate: boolean;
+  readonly verifiedSince: string | null;
+  readonly idVerified: boolean;
+  /** The organisation this account is an affiliate of, by its handle, with X's badge for it. */
+  readonly affiliate: { readonly handle: string; readonly badgeUrl: string | null } | null;
+  /** Only when X counts at least one change. */
+  readonly usernameChanges: { readonly count: number; readonly lastAt: string } | null;
+  /** Where the account connects from, in X's words ("United States App Store"). */
+  readonly connectedVia: string | null;
+}
+
 /** A trend on Explore; `url` is the x.com page it opens (a search, or X's trend page). */
 export interface EngineTrend {
   readonly name: string;
@@ -802,6 +831,11 @@ export interface EngineBatch {
   readonly knownFollowerPreview?: ReadonlyArray<
     Pick<EngineUser, "userId" | "handle" | "name" | "avatarUrl">
   >;
+  /**
+   * X's About this account for the handle `key` names (lowercased), or null when X has no such
+   * account.
+   */
+  readonly about?: EngineAbout | null;
   /** What one of X's own Edit profile saves just changed on the user's profile. */
   readonly profileSaved?: EngineProfileSave;
   /**
