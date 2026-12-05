@@ -574,6 +574,13 @@ const SCRIPT = String.raw`
   });
   addEventListener("popstate", () => void show());
 
+  // X's Log in: signed in, X loads the page its sign-in was asked for, else Home.
+  document.addEventListener("click", async (event) => {
+    if (!(event.target instanceof Element) || !event.target.closest("[data-mock-sign-in]")) return;
+    await post("/__mock/sign-in", {});
+    location.assign(new URLSearchParams(location.search).get("redirect_after_login") ?? "/home");
+  });
+
   // X's search dropdown under its box (Search and Explore): focused and empty, X's recent searches,
   // which X keeps on the device; with text, after X's 250 ms debounce, its typeahead call. Rows are
   // options of a listbox the box controls: a search, a person (face, name, @handle), and "Go to

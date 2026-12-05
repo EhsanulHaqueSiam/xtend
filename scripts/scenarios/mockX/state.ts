@@ -169,6 +169,8 @@ export interface MockOptions {
    * own, titled in the app bar beside its Back, not dialogs.
    */
   readonly compact?: boolean;
+  /** The session is signed out of X until the user signs in on X's own page (`signIn`). */
+  readonly signedOut?: boolean;
 }
 
 const DAY_MS = 86_400_000;
@@ -824,6 +826,7 @@ export function createMockState(options: MockOptions = {}) {
     options.chatLocked === true ? "recover" : options.chatNoPasscode === true ? "new" : null,
     people,
   );
+  let signedOut = options.signedOut === true;
   let premium =
     options.premium ?? fixture("GetUserClaims", null)?.claims?.includes(FOLDERS_CLAIM) === true;
   const listed = fixture("BookmarkFoldersSlice", null)?.bookmarkFolders;
@@ -2050,6 +2053,14 @@ export function createMockState(options: MockOptions = {}) {
     game: (id: string) => games.get(id),
     /** Whether the user pinned a Community to Home (X's Pin in its header). */
     communityPinned: (id: string) => pinnedCommunities.has(id),
+    /** Whether the session is signed out of X (see `MockOptions`). */
+    get signedOut() {
+      return signedOut;
+    },
+    /** The user signed in on X's own sign-in page. */
+    signIn: () => {
+      signedOut = false;
+    },
     /** Whether X's claims give the account bookmark folders (Premium). */
     get premium() {
       return premium;

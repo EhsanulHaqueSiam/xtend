@@ -218,9 +218,9 @@ export async function startMockX(
         }
         const batches = r.requests.map((q) => state.batchFor(q.op, q.variables));
         // X's first calls on a full load: who is signed in, what their plan gives them, and the
-        // account's settings. Some accounts' pages never send their claims (live, 2026-11-03):
-        // `sendsClaims: false`.
-        const booting = url.searchParams.get("boot") === "1";
+        // account's settings; a signed-out page asks for none of them. Some accounts' pages never send
+        // their claims (live, 2026-11-03): `sendsClaims: false`.
+        const booting = url.searchParams.get("boot") === "1" && !state.signedOut;
         const boot = booting
           ? [
               { op: "Viewer", variables: {} },
@@ -351,6 +351,10 @@ export async function startMockX(
         });
         return send(200, state.spaces.replayChat(id), "text/plain; charset=utf-8");
       }
+      // The user's own Log in on X's sign-in page.
+      case "/__mock/sign-in":
+        state.signIn();
+        return json({ ok: true });
       case "/__mock/chat-unlock":
         state.chat.unlock((await readBody(req)).created === true);
         return json({ ok: true });
