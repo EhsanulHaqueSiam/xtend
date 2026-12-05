@@ -17,14 +17,14 @@ const scrollTop = () =>
 test("Back to Explore lands on the row the reader left, not at the top", async () => {
   await e.app.evaluate(() => void (location.hash = "#/explore"));
   await e.app.locator("main article[data-post]").first().waitFor();
-  await e.app.evaluate(() => {
+  const left = await e.app.evaluate(() => {
     const s = document.querySelector<HTMLElement>("main [data-virtuoso-scroller]")!;
     s.scrollTop = 900;
+    const top = s.scrollTop;
+    location.hash = "#/scores";
+    return top;
   });
-  await expect.poll(scrollTop).toBeGreaterThan(0);
-  const left = await scrollTop();
-
-  await e.app.evaluate(() => void (location.hash = "#/scores"));
+  expect(left).toBeGreaterThan(0);
   await e.app.locator("main article[data-post]").first().waitFor({ state: "detached" });
   await e.app.evaluate(() => history.back());
   await e.app.locator("main article[data-post]").first().waitFor();
