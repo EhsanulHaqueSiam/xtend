@@ -46,6 +46,7 @@ import { Route as PostIdAnalyticsRouteImport } from './routes/post.$id_.analytic
 import { Route as PostIdActivityRouteImport } from './routes/post.$id_.activity'
 import { Route as NhlGameIdRouteImport } from './routes/nhl.game.$id'
 import { Route as NbaGameIdRouteImport } from './routes/nba.game.$id'
+import { Route as MlbGameIdRouteImport } from './routes/mlb.game.$id'
 import { Route as ListsIdPeopleRouteImport } from './routes/lists.$id_.people'
 import { Route as CommunitiesIdToolsRouteImport } from './routes/communities.$id_.tools'
 import { Route as CommunitiesIdToolsSettingsRouteImport } from './routes/communities.$id_.tools_.settings'
@@ -236,6 +237,11 @@ const NbaGameIdRoute = NbaGameIdRouteImport.update({
   path: '/nba/game/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MlbGameIdRoute = MlbGameIdRouteImport.update({
+  id: '/mlb/game/$id',
+  path: '/mlb/game/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ListsIdPeopleRoute = ListsIdPeopleRouteImport.update({
   id: '/lists/$id_/people',
   path: '/lists/$id/people',
@@ -294,6 +300,7 @@ export interface FileRoutesByFullPath {
   '/nba/': typeof NbaIndexRoute
   '/communities/$id/tools': typeof CommunitiesIdToolsRoute
   '/lists/$id/people': typeof ListsIdPeopleRoute
+  '/mlb/game/$id': typeof MlbGameIdRoute
   '/nba/game/$id': typeof NbaGameIdRoute
   '/nhl/game/$id': typeof NhlGameIdRoute
   '/post/$id/activity': typeof PostIdActivityRoute
@@ -337,6 +344,7 @@ export interface FileRoutesByTo {
   '/nba': typeof NbaIndexRoute
   '/communities/$id/tools': typeof CommunitiesIdToolsRoute
   '/lists/$id/people': typeof ListsIdPeopleRoute
+  '/mlb/game/$id': typeof MlbGameIdRoute
   '/nba/game/$id': typeof NbaGameIdRoute
   '/nhl/game/$id': typeof NhlGameIdRoute
   '/post/$id/activity': typeof PostIdActivityRoute
@@ -381,6 +389,7 @@ export interface FileRoutesById {
   '/nba/': typeof NbaIndexRoute
   '/communities/$id_/tools': typeof CommunitiesIdToolsRoute
   '/lists/$id_/people': typeof ListsIdPeopleRoute
+  '/mlb/game/$id': typeof MlbGameIdRoute
   '/nba/game/$id': typeof NbaGameIdRoute
   '/nhl/game/$id': typeof NhlGameIdRoute
   '/post/$id_/activity': typeof PostIdActivityRoute
@@ -426,6 +435,7 @@ export interface FileRouteTypes {
     | '/nba/'
     | '/communities/$id/tools'
     | '/lists/$id/people'
+    | '/mlb/game/$id'
     | '/nba/game/$id'
     | '/nhl/game/$id'
     | '/post/$id/activity'
@@ -469,6 +479,7 @@ export interface FileRouteTypes {
     | '/nba'
     | '/communities/$id/tools'
     | '/lists/$id/people'
+    | '/mlb/game/$id'
     | '/nba/game/$id'
     | '/nhl/game/$id'
     | '/post/$id/activity'
@@ -512,6 +523,7 @@ export interface FileRouteTypes {
     | '/nba/'
     | '/communities/$id_/tools'
     | '/lists/$id_/people'
+    | '/mlb/game/$id'
     | '/nba/game/$id'
     | '/nhl/game/$id'
     | '/post/$id_/activity'
@@ -556,6 +568,7 @@ export interface RootRouteChildren {
   NbaIndexRoute: typeof NbaIndexRoute
   CommunitiesIdToolsRoute: typeof CommunitiesIdToolsRoute
   ListsIdPeopleRoute: typeof ListsIdPeopleRoute
+  MlbGameIdRoute: typeof MlbGameIdRoute
   NbaGameIdRoute: typeof NbaGameIdRoute
   NhlGameIdRoute: typeof NhlGameIdRoute
   PostIdActivityRoute: typeof PostIdActivityRoute
@@ -826,6 +839,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof NbaGameIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/mlb/game/$id': {
+      id: '/mlb/game/$id'
+      path: '/mlb/game/$id'
+      fullPath: '/mlb/game/$id'
+      preLoaderRoute: typeof MlbGameIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/lists/$id_/people': {
       id: '/lists/$id_/people'
       path: '/lists/$id/people'
@@ -892,6 +912,7 @@ const rootRouteChildren: RootRouteChildren = {
   NbaIndexRoute: NbaIndexRoute,
   CommunitiesIdToolsRoute: CommunitiesIdToolsRoute,
   ListsIdPeopleRoute: ListsIdPeopleRoute,
+  MlbGameIdRoute: MlbGameIdRoute,
   NbaGameIdRoute: NbaGameIdRoute,
   NhlGameIdRoute: NhlGameIdRoute,
   PostIdActivityRoute: PostIdActivityRoute,
