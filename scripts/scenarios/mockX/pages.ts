@@ -517,6 +517,13 @@ export function route(
     const page = grokHistoryPage(state.grok);
     return { title: page.title, requests: [], render: () => page.html };
   }
+  // X's Imagine (bundle.Imagine), a route X opens as a dialog; its source rides in X's route state.
+  if (lower === "i" && second === "imagine" && third === undefined)
+    return {
+      title: "Imagine / X",
+      requests: [],
+      render: () => routeDialog("Imagine", state.imagine.page(q.get("source")), state.compact),
+    };
   if (lower === "i" && second === "grok" && third === undefined && state.grok.legacy) {
     const page = grokLegacyPage(state.grok, q.get("conversation"));
     return {
@@ -1658,7 +1665,7 @@ export function route(
       render: () =>
         routeDialog(
           "Edit profile",
-          `<button data-testid="Profile_Save_Button">Save</button><button aria-label="Add banner photo" data-pick="banner">📷</button><button aria-label="Add avatar photo" data-pick="avatar">📷</button>${field("Name", "displayName", u.name)}<label>Bio <textarea name="description">${esc(u.bio)}</textarea></label>${field("Location", "location", u.location ?? "")}${field("Website", "url", u.website?.url ?? "")}`,
+          `<button data-testid="Profile_Save_Button">Save</button><button aria-label="Add banner photo" data-pick="banner">📷</button><button aria-label="Add avatar photo" data-pick="avatar">📷</button><button aria-label="Edit with Imagine" data-mock-imagine="edit" data-photo="${esc(u.avatarUrl ?? "")}">✦</button>${state.imagine.picked === null ? "" : `<span hidden data-imagine-picked="${state.imagine.picked}"></span>`}${field("Name", "displayName", u.name)}<label>Bio <textarea name="description">${esc(u.bio)}</textarea></label>${field("Location", "location", u.location ?? "")}${field("Website", "url", u.website?.url ?? "")}`,
         ),
     };
   }

@@ -118,6 +118,12 @@ GraphQL and stream the capture hands the window (`state/grokLegacy.ts`), and its
 found by X's English labels (the model button carries the model's name). Its grok.com REST
 backend, for accounts X has moved there, is not read. X's grok.com link prompt (`/i/jf/grok`)
 shows over the main area for the user to answer in X's own page.
+Imagine (`bundle.Imagine`, X's route `/i/imagine`) is read the same way, by X's words
+(`state/imagine.ts`). Edit profile's Edit with Imagine opens it with the photo and a callback in
+X's route state, which only X's page holds: the engine is never moved onto it, `xEditProfile`
+hands over to Xtend's screen when X goes there, and X's Update Profile hands the picture back to
+X's Edit profile, over the main area for X's Save. X lays its pictures side by side in a clipped
+scroller, so the one X shows is the picture most in view.
 
 Articles are Xtend drafts written in Xtend's editor; X's own drafts are only read, off X's
 Articles page (ArticleEntitiesSlice) and its preview (ArticleEntityResultByRestId). X's editor
