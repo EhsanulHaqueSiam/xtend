@@ -46,6 +46,7 @@ const PAGES: ReadonlyArray<readonly [path: string, tab?: string]> = [
   ["/yuki_mensah20"],
   ["/i/nba/game/900000500004", "Top"],
   ["/i/nba/game/900000500004", "Latest"],
+  ["/i/nba/game/900000500005", "Top"],
   ["/i/account_analytics"],
   ["/i/account_analytics", "4W"],
   ["/i/account_analytics/content"],

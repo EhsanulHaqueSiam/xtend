@@ -1545,7 +1545,10 @@ export function route(
             }),
           ]
         : [];
-    const day = Date.parse(state.game(id)?.startsAt ?? "") || 0;
+    const game = state.game(id);
+    const day = Date.parse(game?.startsAt ?? "") || 0;
+    const upcoming = game?.status === "SCHEDULED";
+    const matchupEnd = new Date(day).setHours(0, 0, 0, 0);
     return {
       title: "Game / X",
       requests: [
@@ -1556,12 +1559,22 @@ export function route(
           end_ms: String(day + 43_200_000),
           limit: 500,
         }),
-        r("NBALiveGame", { rest_id: id }),
         ...posts,
+        ...(game?.status === "IN_PROGRESS" ? [r("NBALiveGame", { rest_id: id })] : []),
+        ...(upcoming && game.away.teamId !== undefined && game.home.teamId !== undefined
+          ? [
+              r("NBAMatchup", {
+                away_team_rest_id: game.away.teamId,
+                home_team_rest_id: game.home.teamId,
+                recent_start_ms: String(matchupEnd - 2_592_000_000),
+                recent_end_ms: String(matchupEnd),
+              }),
+            ]
+          : []),
         // X asks for a game's odds until it is final.
         ...(state.game(id)?.status === "COMPLETED" ? [] : [r("NBAGameOdds", { rest_id: id })]),
       ],
-      render: ([, hydrate, schedule, , ...rest]) => {
+      render: ([, hydrate, schedule, ...rest]) => {
         const b = posts.length === 0 ? undefined : rest[0];
         const g = hydrate?.games?.[0];
         if (g === undefined)
@@ -1579,7 +1592,7 @@ export function route(
         const hero = `<div data-testid="nflGameScoreHero"><div data-testid="nflGameScoreHeroAwayTeam">${esc(g.away.name ?? "")}</div><div data-testid="nflGameScoreHeroScore">${g.away.points ?? ""} - ${g.home.points ?? ""}</div><div data-testid="nflGameScoreHeroHomeTeam">${esc(g.home.name ?? "")}</div><div data-testid="nflGameScoreHeroStatus">${esc(gameState(g))}</div></div>`;
         const gameTabs = `<nav role="tablist" aria-label="Game" class="tabs">${GAME_TABS.map(
           (t) =>
-            `<div role="tab" data-testid="nflGameTab-${t.toLowerCase()}" data-home-tab="${t}" aria-selected="${t === tab}" tabindex="0"><span>${t}</span></div>`,
+            `<div role="tab" data-testid="nflGameTab-${t.toLowerCase()}" data-home-tab="${t}" aria-selected="${t === tab}" tabindex="0"><span>${upcoming && t === "Stats" ? "Game" : t}</span></div>`,
         ).join("")}</nav>`;
         return `${header("Game")}<div data-testid="nbaGameRoot"><div data-testid="scoreStrip">${strip}</div><div data-testid="nbaGameHeader">${hero}${notes(g.away)}${notes(g.home)}${
           g.lastPlay === null

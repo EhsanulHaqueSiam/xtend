@@ -621,6 +621,7 @@ export interface EngineModule {
 
 /** One side of a game as X's scoreboard draws it; null where this response did not say. */
 export interface EngineGameTeam {
+  readonly teamId?: string;
   readonly abbreviation: string | null;
   readonly name: string | null;
   readonly points: number | null;
@@ -641,6 +642,45 @@ export interface EngineGamePeriod {
 
 /** A stat line as X sends it, by X's own names: `points`, `field_goals_made`, `minutes`. */
 export type EngineStatLine = Readonly<Record<string, number | string>>;
+
+export interface EngineNbaSeasonStats {
+  readonly team: EngineStatLine | null;
+  readonly opponent: EngineStatLine | null;
+}
+
+export interface EngineNbaMatchupSide {
+  readonly seasonStats: EngineNbaSeasonStats | null;
+  readonly injuries: ReadonlyArray<{
+    readonly playerId: string;
+    readonly name: string;
+    readonly position: string | null;
+    readonly injury: string | null;
+    readonly status: string | null;
+  }>;
+  readonly recent: ReadonlyArray<{
+    readonly gameId: string;
+    readonly startsAt: string;
+    readonly opponent: string;
+    readonly points: number;
+    readonly opponentPoints: number;
+  }>;
+}
+
+/** X keys pregame reads by the two team ids and the day, or by season for its fallback. */
+export type EngineNbaMatchup =
+  | {
+      readonly kind: "recent";
+      readonly day: string;
+      readonly hasSeasonData: boolean;
+      readonly away: EngineNbaMatchupSide;
+      readonly home: EngineNbaMatchupSide;
+    }
+  | {
+      readonly kind: "season";
+      readonly year: number;
+      readonly away: EngineNbaSeasonStats | null;
+      readonly home: EngineNbaSeasonStats | null;
+    };
 
 /** A player's line in X's box score. */
 export interface EngineBoxPlayer {
@@ -825,6 +865,7 @@ export interface EngineBatch {
   readonly viewer: EngineViewer | null;
   /** NBA games in X's order: a team's schedule, the day's scoreboard, one game's own calls. */
   readonly games?: ReadonlyArray<EngineGame>;
+  readonly nbaMatchup?: EngineNbaMatchup;
   /** X's GIF search results, in X's order: only on GifSearch, empty when X found none. */
   readonly gifs?: ReadonlyArray<EngineGif>;
   /** Whether X's composer on the page lets the account format, as X draws it (`composerFormats`). */

@@ -2,13 +2,13 @@ import { useAtom, useAtomValue } from "@effect/atom-react";
 import { createFileRoute, Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 
-import { GameOdds, GameStats } from "../components/xnative/GameDetail";
+import { GameOdds, GamePregame, GameStats } from "../components/xnative/GameDetail";
 import { GameHeader, phase, ScoreStrip } from "../components/xnative/Sports";
 import { Timeline } from "../components/xnative/Timeline";
 import { XColumn, XTabs, XTitle } from "../components/xnative/XColumn";
 import { XEmpty } from "../components/xnative/XRows";
 import { isElectron } from "../env";
-import { engineAtom, gameSurface } from "../state/engine";
+import { engineAtom, gameSurface, nbaPregame } from "../state/engine";
 import { isXRoute, xGo, xLeave, xNavigate, xPanelOpenAtom, xPickGameTab } from "../state/x";
 
 // X's tabs, switched in place on one URL, Odds only while X offers it. Xtend draws Top, Latest,
@@ -157,6 +157,8 @@ function GameScreen() {
         {top}
         {game === undefined ? (
           <XEmpty empty="Loading the game from X." onReopen={reload} />
+        ) : open === "stats" && when === "upcoming" ? (
+          <GamePregame key={id} game={game} matchup={nbaPregame(engine, game)} />
         ) : open === "stats" ? (
           <GameStats game={game} />
         ) : (

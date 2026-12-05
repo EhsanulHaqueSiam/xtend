@@ -15,6 +15,7 @@ import { Route as GameRoute } from "../../routes/nba.game.$id";
 import { markXReady, registerXWebview, xGo, type XWebview } from "../../state/x";
 import { EngineSync } from "./EngineSync";
 import { TeamSchedule } from "./Sports";
+import { synth } from "./engineFixtures";
 
 const batch = (op: string, extra: Partial<EngineBatch>): EngineBatch => ({
   op,
@@ -450,4 +451,47 @@ it("draws X's Stats and Odds tabs from the game's own calls, pressing nothing on
   } finally {
     registerXWebview(null);
   }
+});
+
+it("keeps the Game tab selected when an NBA matchup tips off and swaps to live stats", async () => {
+  const bridge = installFakeBridge();
+  const id = "900000500005";
+  const root = createRootRoute();
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({
+        getParentRoute: () => root,
+        path: "/nba/game/$id",
+        validateSearch: GameRoute.options.validateSearch,
+        component: GameRoute.options.component!,
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: [`/nba/game/${id}?tab=stats`] }),
+  });
+  const fixtures = synth().sports!.batches;
+  const hydrate = fixtures.find((b) => b.op === "NBAGameHydrate" && b.key === id)!;
+  const matchup = fixtures.find((b) => b.op === "NBAMatchup")!;
+  await using screen = await render(
+    <div style={{ height: 800, display: "flex" }}>
+      <EngineSync />
+      <RouterProvider router={router} />
+    </div>,
+    { router: false, service: {} },
+  );
+  bridge.emitEngine(hydrate);
+  bridge.emitEngine(matchup);
+  await expect
+    .element(screen.getByRole("tab", { name: "Game", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByRole("heading", { name: "Season stats" })).toBeVisible();
+  bridge.emitEngine(
+    batch("NBALiveGame", {
+      key: id,
+      games: [{ ...live, gameId: id }],
+    }),
+  );
+  await expect
+    .element(screen.getByRole("tab", { name: "Stats", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("heading", { name: "Season stats" }).elements()).toHaveLength(0);
 });

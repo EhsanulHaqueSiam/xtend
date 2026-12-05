@@ -1042,6 +1042,33 @@ test("A game's Stats and Odds are X's own numbers from the calls its page made, 
   expect(e.mock.reads.slice(reads)).toEqual([]);
 });
 
+test("The NBA Game tab draws X's pregame matchup without a press or extra request", async () => {
+  const id = "900000500005";
+  await go(`/nba/game/${id}`);
+  await expect.poll(enginePath).toBe(`/i/nba/game/${id}`);
+  await expect.poll(() => e.mock.reads.some((r) => r.op === "NBAMatchup")).toBe(true);
+  const reads = e.mock.reads.length;
+  await e.app.getByRole("tab", { name: "Game", exact: true }).click();
+  const season = e.app.locator('main [data-x="season-stats"]');
+  await season.getByText("Points per game", { exact: true }).waitFor();
+  expect(await season.getByText("115.9", { exact: true }).count()).toBe(1);
+  await shot(e.app, "nba-pregame-stats");
+  const injuries = e.app.locator('main [data-x="injury-report"]');
+  await injuries.getByText("Ada Quinn", { exact: true }).waitFor();
+  const recent = e.app.getByRole("region", { name: "Recent games" });
+  await recent.getByText("117-111", { exact: false }).waitFor();
+  await recent.scrollIntoViewIfNeeded();
+  await shot(e.app, "nba-pregame-injuries-recent");
+  await injuries.getByRole("button", { name: "Hawks", exact: true }).click();
+  await injuries.getByText("No injuries reported", { exact: true }).waitFor();
+  expect(
+    await e.engine(
+      `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim()`,
+    ),
+  ).toBe("Top");
+  expect(e.mock.reads.slice(reads)).toEqual([]);
+});
+
 test("Library's Radar is X's: its intro without Premium, then X's queries, a query's days and posts, and a new query and a delete through X's own form and dialog", async () => {
   const radar = e.mock.state.radar;
   const earlier = presses().length;
