@@ -40,7 +40,10 @@ X's dialog; **Queue** and **Schedule** publish later through the X API ($0.01: a
 publish request). The X API cannot carry a cover or a reply setting yet, and X's editor takes
 code, LaTeX, dividers and embedded posts only from its own Insert menu, so each way out says what
 it cannot carry before you press it; when X's editor cannot take the article, Publish offers the X
-API instead, at its price. Articles you started on x.com are listed and open read-only;
+API instead, at its price. Insert also takes Media (a photo set of up to 4, or a video), a GIF from
+X's GIF search (desktop app, session actions on), both with an optional caption, and a link
+preview. A link preview goes out as its link; images and GIFs in the body cannot go out from Xtend
+yet, and the editor says so. Articles you started on x.com are listed and open read-only;
 **Copy to Xtend** makes a draft of one, and says first what it leaves out (the cover, images,
 embedded posts, dividers, LaTeX). Without Premium, Articles shows X's offer, and **Upgrade to
 unlock** opens X's own page. Writing works in a browser too; Publish now needs the desktop app.

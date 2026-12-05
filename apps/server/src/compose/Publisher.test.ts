@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  ARTICLE_MEDIA_BLOCKED,
   type DesktopCommand,
   DesktopUnavailableError,
   type DraftPatch,
@@ -484,7 +485,17 @@ describe("Publisher", () => {
           (yield* publisher.post(divided.id, { ...postNow, clicked: true, sessionOnly: true }))
             .error,
         ).toContain("Insert menu");
-        expect(desktopCalls).toEqual([]);
+        // Images and GIFs go out from neither lane: X's paste drops them, the API uploads none.
+        const gif = yield* drafts.create({
+          kind: "article",
+          title: "T",
+          body: "a\n\n![](https://media.giphy.com/a.gif)",
+        });
+        expect((yield* publisher.post(gif.id, scheduled)).error).toContain(ARTICLE_MEDIA_BLOCKED);
+        expect((yield* publisher.post(gif.id, { ...postNow, clicked: true })).error).toContain(
+          ARTICLE_MEDIA_BLOCKED,
+        );
+        expect([desktopCalls, article.calls]).toEqual([[], 0]);
         // X's publish endpoint takes no reply setting.
         const replies = yield* drafts.create({
           kind: "article",
