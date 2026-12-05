@@ -21,7 +21,7 @@ export function xtendRoute(href: string): string | null {
     return null;
   }
   if (!/^(www\.|mobile\.)?(x|twitter)\.com$/.test(url.hostname)) return null;
-  const [first, second, third, fourth] = url.pathname.split("/").filter(Boolean);
+  const [first, second, third, fourth, fifth] = url.pathname.split("/").filter(Boolean);
   if (first === "search") return `/search?q=${encodeURIComponent(url.searchParams.get("q") ?? "")}`;
   if (first === "i" && second === "connect_people")
     return url.searchParams.get("is_creator_only") === "true" ? "/follow?tab=creators" : "/follow";
@@ -53,6 +53,15 @@ export function xtendRoute(href: string): string | null {
       ? `/trending/${third}?timeline=${encodeURIComponent(timeline)}`
       : `/trending/${third}`;
   }
+  if (
+    first === "i" &&
+    second === "nhl" &&
+    third === "game" &&
+    fourth !== undefined &&
+    /^\d{1,25}$/.test(fourth) &&
+    fifth === undefined
+  )
+    return `/nhl/game/${fourth}`;
   if (first === "i" && second === "nba" && fourth === undefined) {
     const tab = third === "standings" || third === "players" ? third : "games";
     return third === undefined || ["home", "games", "standings", "players"].includes(third)

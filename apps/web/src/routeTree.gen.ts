@@ -44,6 +44,7 @@ import { Route as ArticleIdRouteImport } from './routes/article.$id'
 import { Route as UHandlePeopleRouteImport } from './routes/u.$handle_.people'
 import { Route as PostIdAnalyticsRouteImport } from './routes/post.$id_.analytics'
 import { Route as PostIdActivityRouteImport } from './routes/post.$id_.activity'
+import { Route as NhlGameIdRouteImport } from './routes/nhl.game.$id'
 import { Route as NbaGameIdRouteImport } from './routes/nba.game.$id'
 import { Route as ListsIdPeopleRouteImport } from './routes/lists.$id_.people'
 import { Route as CommunitiesIdToolsRouteImport } from './routes/communities.$id_.tools'
@@ -225,6 +226,11 @@ const PostIdActivityRoute = PostIdActivityRouteImport.update({
   path: '/post/$id/activity',
   getParentRoute: () => rootRouteImport,
 } as any)
+const NhlGameIdRoute = NhlGameIdRouteImport.update({
+  id: '/nhl/game/$id',
+  path: '/nhl/game/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const NbaGameIdRoute = NbaGameIdRouteImport.update({
   id: '/nba/game/$id',
   path: '/nba/game/$id',
@@ -289,6 +295,7 @@ export interface FileRoutesByFullPath {
   '/communities/$id/tools': typeof CommunitiesIdToolsRoute
   '/lists/$id/people': typeof ListsIdPeopleRoute
   '/nba/game/$id': typeof NbaGameIdRoute
+  '/nhl/game/$id': typeof NhlGameIdRoute
   '/post/$id/activity': typeof PostIdActivityRoute
   '/post/$id/analytics': typeof PostIdAnalyticsRoute
   '/u/$handle/people': typeof UHandlePeopleRoute
@@ -331,6 +338,7 @@ export interface FileRoutesByTo {
   '/communities/$id/tools': typeof CommunitiesIdToolsRoute
   '/lists/$id/people': typeof ListsIdPeopleRoute
   '/nba/game/$id': typeof NbaGameIdRoute
+  '/nhl/game/$id': typeof NhlGameIdRoute
   '/post/$id/activity': typeof PostIdActivityRoute
   '/post/$id/analytics': typeof PostIdAnalyticsRoute
   '/u/$handle/people': typeof UHandlePeopleRoute
@@ -374,6 +382,7 @@ export interface FileRoutesById {
   '/communities/$id_/tools': typeof CommunitiesIdToolsRoute
   '/lists/$id_/people': typeof ListsIdPeopleRoute
   '/nba/game/$id': typeof NbaGameIdRoute
+  '/nhl/game/$id': typeof NhlGameIdRoute
   '/post/$id_/activity': typeof PostIdActivityRoute
   '/post/$id_/analytics': typeof PostIdAnalyticsRoute
   '/u/$handle_/people': typeof UHandlePeopleRoute
@@ -418,6 +427,7 @@ export interface FileRouteTypes {
     | '/communities/$id/tools'
     | '/lists/$id/people'
     | '/nba/game/$id'
+    | '/nhl/game/$id'
     | '/post/$id/activity'
     | '/post/$id/analytics'
     | '/u/$handle/people'
@@ -460,6 +470,7 @@ export interface FileRouteTypes {
     | '/communities/$id/tools'
     | '/lists/$id/people'
     | '/nba/game/$id'
+    | '/nhl/game/$id'
     | '/post/$id/activity'
     | '/post/$id/analytics'
     | '/u/$handle/people'
@@ -502,6 +513,7 @@ export interface FileRouteTypes {
     | '/communities/$id_/tools'
     | '/lists/$id_/people'
     | '/nba/game/$id'
+    | '/nhl/game/$id'
     | '/post/$id_/activity'
     | '/post/$id_/analytics'
     | '/u/$handle_/people'
@@ -545,6 +557,7 @@ export interface RootRouteChildren {
   CommunitiesIdToolsRoute: typeof CommunitiesIdToolsRoute
   ListsIdPeopleRoute: typeof ListsIdPeopleRoute
   NbaGameIdRoute: typeof NbaGameIdRoute
+  NhlGameIdRoute: typeof NhlGameIdRoute
   PostIdActivityRoute: typeof PostIdActivityRoute
   PostIdAnalyticsRoute: typeof PostIdAnalyticsRoute
   UHandlePeopleRoute: typeof UHandlePeopleRoute
@@ -799,6 +812,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PostIdActivityRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/nhl/game/$id': {
+      id: '/nhl/game/$id'
+      path: '/nhl/game/$id'
+      fullPath: '/nhl/game/$id'
+      preLoaderRoute: typeof NhlGameIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/nba/game/$id': {
       id: '/nba/game/$id'
       path: '/nba/game/$id'
@@ -873,6 +893,7 @@ const rootRouteChildren: RootRouteChildren = {
   CommunitiesIdToolsRoute: CommunitiesIdToolsRoute,
   ListsIdPeopleRoute: ListsIdPeopleRoute,
   NbaGameIdRoute: NbaGameIdRoute,
+  NhlGameIdRoute: NhlGameIdRoute,
   PostIdActivityRoute: PostIdActivityRoute,
   PostIdAnalyticsRoute: PostIdAnalyticsRoute,
   UHandlePeopleRoute: UHandlePeopleRoute,

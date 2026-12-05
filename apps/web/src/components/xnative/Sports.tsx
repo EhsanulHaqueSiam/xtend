@@ -4,7 +4,7 @@ import type { EngineGame, EngineGameTeam } from "@xtend/contracts";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useRef } from "react";
 
-import { engineAtom } from "../../state/engine";
+import { engineAtom, gameKey } from "../../state/engine";
 
 /**
  * X's NBA pages as Xtend draws them from what X sent: a team's schedule on its profile, the day's
@@ -16,7 +16,11 @@ const TIME = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" 
 
 /** Where a game is, as X's cards and pages tell it apart. */
 export const phase = (g: EngineGame) =>
-  g.status === "COMPLETED" ? "final" : g.status === "IN_PROGRESS" ? "live" : "upcoming";
+  g.status === "COMPLETED"
+    ? "final"
+    : g.status === "IN_PROGRESS" || (g.league === "nhl" && g.status === "DELAYED")
+      ? "live"
+      : "upcoming";
 
 /** "Q3", "OT", or "Half" at halftime; "" before X names a period. */
 const periodOf = (g: EngineGame) =>
@@ -24,9 +28,11 @@ const periodOf = (g: EngineGame) =>
     ? "Half"
     : g.period === null
       ? ""
-      : /OVERTIME/.test(g.periodType ?? "")
-        ? "OT"
-        : `Q${g.period}`;
+      : g.periodType === "SHOOTOUT"
+        ? "SO"
+        : /OVERTIME/.test(g.periodType ?? "")
+          ? "OT"
+          : `${g.league === "nhl" ? "P" : "Q"}${g.period}`;
 
 /** X's two lines above a game's teams: "Final", "LIVE / Q3 00:00", "Nov 3 / 9:00 AM". */
 const statusLines = (g: EngineGame): readonly [string, string] => {
@@ -139,9 +145,17 @@ const stripText = (g: EngineGame) => {
 };
 
 /** X's score strip atop a game: the day's games, this one marked, each opening its own page. */
-export function ScoreStrip({ gameId }: { readonly gameId: string }) {
+export function ScoreStrip({
+  gameId,
+  league,
+}: {
+  readonly gameId: string;
+  readonly league?: EngineGame["league"];
+}) {
   const engine = useAtomValue(engineAtom);
-  const day = (engine.gameDays.get(gameId) ?? []).flatMap((id) => engine.games.get(id) ?? []);
+  const day = (engine.gameDays.get(gameKey(gameId, league)) ?? []).flatMap(
+    (id) => engine.games.get(id) ?? [],
+  );
   if (day.length === 0) return null;
   return (
     <nav
@@ -151,7 +165,7 @@ export function ScoreStrip({ gameId }: { readonly gameId: string }) {
       {day.map((g) => (
         <Link
           key={g.gameId}
-          to="/nba/game/$id"
+          to={league === "nhl" ? "/nhl/game/$id" : "/nba/game/$id"}
           params={{ id: g.gameId }}
           aria-current={g.gameId === gameId ? "page" : undefined}
           className="shrink-0 px-4 py-2.5 text-[13px] whitespace-nowrap text-[#71767b] transition-colors duration-150 hover:bg-white/[0.03] aria-[current=page]:font-bold aria-[current=page]:text-foreground"
@@ -182,6 +196,7 @@ function Side({ team, end }: { readonly team: EngineGameTeam; readonly end?: boo
 /** "3 of 7 timeouts remaining", and "Bonus" when the side is in it. */
 const sideNotes = (t: EngineGameTeam) =>
   [
+    t.shots === undefined ? null : `${t.shots} SOG`,
     t.timeouts === null ? null : `${t.timeouts} of 7 timeouts remaining`,
     t.bonus === true ? "Bonus" : null,
   ]
@@ -205,7 +220,7 @@ export function GameHeader({ game }: { readonly game: EngineGame }) {
         </div>
         <Side team={game.home} end />
       </div>
-      {live ? (
+      {live && (sideNotes(game.away) !== "" || sideNotes(game.home) !== "") ? (
         <div className="mt-2 grid grid-cols-2 gap-4 text-[13px] text-[#71767b]">
           <p>{sideNotes(game.away)}</p>
           <p className="text-right">{sideNotes(game.home)}</p>

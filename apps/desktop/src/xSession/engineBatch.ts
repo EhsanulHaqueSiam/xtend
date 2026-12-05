@@ -1048,6 +1048,65 @@ function readGame(game: Json): EngineGame | undefined {
   };
 }
 
+const NHL_GAME_CALLS = /^(NHLGameHydrate|NHLLiveGame|NHLGameOdds|NHLSchedule)$/;
+
+function readNhlGame(game: Json, gameId: string): EngineGame {
+  const summary = record(game.summary);
+  const live = record(game.live);
+  const line = record(game.line_score);
+  const box = record(game.boxscore);
+  const side = (at: "away" | "home"): EngineGameTeam => {
+    const team = record(summary[at]);
+    const shots =
+      asCount(record(line[at]).shots) ?? asCount(live[`${at}_shots`]) ?? asCount(team.shots);
+    return {
+      abbreviation: asString(team.abbreviation) ?? null,
+      name: asString(team.name) ?? null,
+      points: asCount(live[`${at}_goals`]) ?? asCount(team.goals),
+      ...(shots === null ? {} : { shots }),
+      timeouts: null,
+      bonus: null,
+    };
+  };
+  return {
+    ...unknownGame(gameId),
+    ...readGameInfo(game),
+    league: "nhl",
+    status: asString(live.status) ?? asString(summary.status) ?? null,
+    startsAt: sportsDate(summary.scheduled_ms)?.toISOString() ?? null,
+    away: side("away"),
+    home: side("home"),
+    period: asCount(live.period) ?? asCount(summary.period),
+    periodType: asString(live.period_type) ?? asString(summary.period_type) ?? null,
+    clock: asString(live.clock) ?? asString(summary.clock) ?? null,
+    lineScore: readGamePeriods(line.periods, "goals"),
+    boxScore:
+      isRecord(box.away) && isRecord(box.home)
+        ? { away: readBoxSide(box.away, "skaters"), home: readBoxSide(box.home, "skaters") }
+        : null,
+  };
+}
+
+function readNhlGames(op: string, variables: Json, data: Json): ReadonlyArray<EngineGame> {
+  if (op === "NHLSchedule")
+    return arr(record(data.nhl_schedule).games).flatMap((value) => {
+      const game = record(value);
+      const id = asString(game.rest_id);
+      return id !== undefined && X_ID.test(id) ? [readNhlGame(game, id)] : [];
+    });
+  const id = asString(variables.rest_id);
+  if (id === undefined || !X_ID.test(id)) return [];
+  const game = record(data.nhl_game);
+  if (game.rest_id != null && game.rest_id !== id) return [];
+  if (op === "NHLGameOdds") {
+    const odds = readOdds(game.betting_odds_v2);
+    return odds === null ? [] : [{ ...unknownGame(id), league: "nhl", odds }];
+  }
+  return [game.summary, game.live, game.line_score, game.boxscore].some(isRecord)
+    ? [readNhlGame(game, id)]
+    : [];
+}
+
 /** The values of a stat line X sends, by X's own names; nothing else rides along. */
 const statLine = (value: unknown): EngineStatLine | null => {
   if (!isRecord(value)) return null;
@@ -1174,61 +1233,36 @@ function readNbaMatchup(op: string, variables: Json, body: unknown): EngineBatch
   };
 }
 
-function readBoxSide(side: unknown): EngineBoxSide {
-  const s = record(side);
+const readBoxPlayers = (value: unknown): ReadonlyArray<EngineBoxPlayer> =>
+  arr(value).flatMap((p): ReadonlyArray<EngineBoxPlayer> => {
+    const player = record(p);
+    const playerId = asString(record(player.player).rest_id);
+    const name = asString(player.name);
+    if (playerId === undefined || name === undefined) return [];
+    return [
+      {
+        playerId,
+        name,
+        position: asString(player.position) || null,
+        jersey: asString(player.jersey_number) || null,
+        starter: player.starter === true,
+        played: player.played === true,
+        stats: statLine(player.stats),
+      },
+    ];
+  });
+
+function readBoxSide(side: Json, players: "players" | "skaters" = "players"): EngineBoxSide {
   return {
-    players: arr(s.players).flatMap((p): ReadonlyArray<EngineBoxPlayer> => {
-      const player = record(p);
-      const playerId = asString(record(player.player).rest_id);
-      const name = asString(player.name);
-      if (playerId === undefined || name === undefined) return [];
-      return [
-        {
-          playerId,
-          name,
-          position: asString(player.position) || null,
-          jersey: asString(player.jersey_number) || null,
-          starter: player.starter === true,
-          played: player.played === true,
-          stats: statLine(player.stats),
-        },
-      ];
-    }),
-    team: statLine(s.team_stats),
+    players: readBoxPlayers(side[players]),
+    ...(players === "skaters" ? { goalies: readBoxPlayers(side.goalies) } : {}),
+    team: statLine(side.team_stats),
   };
 }
 
-/**
- * What X's game page shows beyond the score, from the game's own calls: the line score, the box
- * score (X's Game leaders and Team stats come from it too), where it is played, the networks and
- * X's Watch live link. Each is null when this response did not carry it.
- */
-function readGameDetail(
-  game: Json,
-): Pick<EngineGame, "lineScore" | "boxScore" | "venue" | "broadcasts" | "watchUrl"> {
-  const periods = record(game.line_score).periods;
-  const box = record(game.boxscore);
+function readGameInfo(game: Json): Pick<EngineGame, "venue" | "broadcasts" | "watchUrl"> {
   const venue = record(game.summary).venue;
   return {
-    lineScore: Array.isArray(periods)
-      ? periods.filter(isRecord).flatMap((p) => {
-          const period = asCount(p.period);
-          return period === null
-            ? []
-            : [
-                {
-                  period,
-                  periodType: asString(p.period_type) ?? null,
-                  away: asCount(p.away_points),
-                  home: asCount(p.home_points),
-                },
-              ];
-        })
-      : null,
-    boxScore:
-      isRecord(box.away) && isRecord(box.home)
-        ? { away: readBoxSide(box.away), home: readBoxSide(box.home) }
-        : null,
     venue: isRecord(venue)
       ? { name: asString(venue.name) || null, city: asString(venue.city) || null }
       : null,
@@ -1236,6 +1270,37 @@ function readGameDetail(
       ? [...new Set(game.broadcasts.flatMap((b) => asString(record(b).network)?.trim() || []))]
       : null,
     watchUrl: httpsUrl(record(game.watch_link).game_page_url),
+  };
+}
+
+function readGamePeriods(value: unknown, score: "points" | "goals"): EngineGame["lineScore"] {
+  if (!Array.isArray(value)) return null;
+  return value.filter(isRecord).flatMap((p) => {
+    const period = asCount(p.period);
+    return period === null || (score === "goals" && period < 1)
+      ? []
+      : [
+          {
+            period,
+            periodType: asString(p.period_type) ?? null,
+            away: asCount(p[`away_${score}`]),
+            home: asCount(p[`home_${score}`]),
+          },
+        ];
+  });
+}
+
+function readGameDetail(
+  game: Json,
+): Pick<EngineGame, "lineScore" | "boxScore" | "venue" | "broadcasts" | "watchUrl"> {
+  const box = record(game.boxscore);
+  return {
+    ...readGameInfo(game),
+    lineScore: readGamePeriods(record(game.line_score).periods, "points"),
+    boxScore:
+      isRecord(box.away) && isRecord(box.home)
+        ? { away: readBoxSide(box.away), home: readBoxSide(box.home) }
+        : null,
   };
 }
 
@@ -1675,7 +1740,8 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
     op === "UserSportsProfile" ||
     op === "NBAGameHydrate" ||
     op === "NBALiveGame" ||
-    op === "NBAGameOdds"
+    op === "NBAGameOdds" ||
+    (op !== "NHLSchedule" && NHL_GAME_CALLS.test(op))
   )
     return s("rest_id") ?? null;
   if (op === "SportsGameTopTimeline" || op === "SportsGameLatestTimeline")
@@ -1971,6 +2037,9 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   const communities = new Map<string, EngineCommunity>();
   const communityAdmin = new Map<string, EngineCommunityAdmin>();
   const games = new Map<string, EngineGame>();
+  const data = record(record(body).data);
+  const nhl = NHL_GAME_CALLS.test(op);
+  if (nhl) for (const game of readNhlGames(op, variables, data)) games.set(game.gameId, game);
   let prompt: EnginePrompt | undefined;
   let top: string | null = null;
   let bottom: string | null = null;
@@ -2065,6 +2134,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
           ...admin,
         });
     } else if (
+      !nhl &&
       isRecord(record(node.summary).away) &&
       isRecord(record(node.summary).home) &&
       typeof node.rest_id === "string" &&
@@ -2087,7 +2157,6 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     for (let i = values.length - 1; i >= 0; i--)
       stack.push({ node: values[i], group: header ?? group });
   }
-  const data = record(record(body).data);
   // A List's own page names it in its header.
   if (op === "ListByRestId") {
     const list = readList({ list: data.list }, null);

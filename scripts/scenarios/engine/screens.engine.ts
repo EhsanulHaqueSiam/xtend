@@ -1069,6 +1069,60 @@ test("The NBA Game tab draws X's pregame matchup without a press or extra reques
   expect(e.mock.reads.slice(reads)).toEqual([]);
 });
 
+test("NHL Stats and Odds use the game's passive responses and leave X on Top", async () => {
+  const id = "900000500021";
+  await go(`/nhl/game/${id}`);
+  await expect.poll(enginePath).toBe(`/i/nhl/game/${id}`);
+  await e.app.getByText("The Foxes take the lead on the power play.", { exact: true }).waitFor();
+  await e.app.getByRole("tab", { name: "Odds", exact: true }).waitFor();
+  await e.app.getByText("P2 04:19", { exact: true }).waitFor();
+  const reads = e.mock.reads.length;
+  const earlier = presses().length;
+  await e.app.getByRole("tab", { name: "Stats", exact: true }).click();
+  const line = e.app.locator('main [data-x="line-score"]');
+  await line.getByRole("columnheader", { name: "SOG", exact: true }).waitFor();
+  expect(await line.getByRole("columnheader").allTextContents()).toEqual([
+    "Team",
+    "1",
+    "2",
+    "3",
+    "T",
+    "SOG",
+  ]);
+  expect(await line.locator("tbody tr").first().textContent()).toBe("Harbor Foxes11-219");
+  await shot(e.app, "nhl-stats");
+  const skaters = e.app.getByRole("table", { name: "Skaters" });
+  await skaters.getByRole("row", { name: /Nika Vale/ }).waitFor();
+  await skaters.getByRole("row", { name: /Tess Morrow/ }).waitFor();
+  await e.app.getByRole("table", { name: "Goalies" }).getByText(".923", { exact: true }).waitFor();
+  const box = e.app.locator('main [data-x="box-score"]');
+  await box.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await shot(e.app, "nhl-box-score");
+  await box.getByRole("button", { name: "PNO", exact: true }).click();
+  await e.app
+    .getByRole("table", { name: "Goalies" })
+    .getByText("Oona Bell", { exact: false })
+    .waitFor();
+  await e.app.getByRole("tab", { name: "Odds", exact: true }).click();
+  await e.app.getByText("+1.5", { exact: true }).waitFor();
+  await shot(e.app, "nhl-odds");
+  expect(
+    await e.engine(
+      `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim()`,
+    ),
+  ).toBe("Top");
+  expect(presses().slice(earlier)).toEqual([]);
+  expect(e.mock.reads.slice(reads)).toEqual([]);
+  await e.app.getByRole("link", { name: "Open on X", exact: true }).click();
+  try {
+    await expect.poll(pane).toBe("panel");
+    await shot(e.app, "nhl-on-x");
+  } finally {
+    await e.app.getByRole("button", { name: "Close X panel", exact: true }).click();
+    await expect.poll(pane).toBe("hidden");
+  }
+});
+
 test("Library's Radar is X's: its intro without Premium, then X's queries, a query's days and posts, and a new query and a delete through X's own form and dialog", async () => {
   const radar = e.mock.state.radar;
   const earlier = presses().length;
