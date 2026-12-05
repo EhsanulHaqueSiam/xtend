@@ -729,13 +729,13 @@ const AGES = [
   ["Age55To64", "55-64"],
   ["AgeOver65", "65+"],
 ] as const;
-const DEVICES = ["iOS", "Android", "Web", "Other"] as const;
+export const DEVICES = ["iOS", "Android", "Web", "Other"] as const;
 const NETWORK = [
   ["inNetwork", "Followers"],
   ["outNetwork", "Non-followers"],
 ] as const;
 const regions = new Intl.DisplayNames(["en"], { type: "region" });
-const regionName = (code: string) => {
+export const regionName = (code: string) => {
   try {
     return regions.of(code) ?? code;
   } catch {
@@ -774,7 +774,7 @@ const bySlice = (
 };
 
 /** A breakdown as X draws it: each slice's share as a bar, or X's line when it has none. */
-function Breakdown({
+export function Breakdown({
   title,
   slices,
 }: {

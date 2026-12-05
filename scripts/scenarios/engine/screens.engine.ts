@@ -380,11 +380,11 @@ test("Analyze draws X's own analytics for the range X's page shows, a range pres
   await expect.poll(enginePath).toBe("/i/account_analytics/live");
   const rows = e.app.locator('main [data-x="broadcast-row"]');
   await expect
-    .poll(() => rows.locator(".font-medium").allTextContents())
+    .poll(async () => (await rows.locator(".font-medium").allTextContents()).slice(0, 3))
     .toEqual(["Launch week AMA", "Building Xtend live", "Office hours"]);
   await rows.getByRole("button", { name: /^Building Xtend live/ }).click();
   await expect.poll(enginePath).toBe("/i/account_analytics/live/900000800001");
-  const views = () => e.app.locator('main [data-x-tile="Views"] dd').textContent();
+  const views = () => e.app.locator('main [data-x-metric="Views"] td').last().textContent();
   await expect.poll(views).toBe("1,284");
   expect(
     await e.engine<string>(

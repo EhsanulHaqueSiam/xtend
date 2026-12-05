@@ -1669,3 +1669,52 @@ it("swaps a version in without a phantom pill, merges both threads, and puts a r
   expect(at(state.lists, postSurface("703"))).toEqual(["703", "950", "900", "600"]);
   expect(state.posts.get("703")?.metrics.replies).toBe(1);
 });
+
+it("lists X's broadcasts page by page as X's list scrolls, and keeps each range's hours", () => {
+  const row = (broadcastId: string) => ({
+    broadcastId,
+    title: broadcastId,
+    state: "Ended",
+    startedAt: null,
+    endedAt: null,
+    scheduledStart: null,
+    imageUrl: null,
+    views: 0,
+    viewers: 0,
+    minutesWatched: 0,
+  });
+  const page = (first: boolean, more: boolean, ...ids: ReadonlyArray<string>) => ({
+    ...batch("liveOverviewProviderQuery", []),
+    liveAnalytics: { kind: "list" as const, first, more, broadcasts: ids.map(row) },
+  });
+  let state = mergeBatch(emptyEngine, page(true, true, "1aaaaaaaaaaaa", "1bbbbbbbbbbbb"));
+  // X's next page may repeat a broadcast its first listed: X lists it once.
+  state = mergeBatch(state, page(false, false, "1bbbbbbbbbbbb", "1cccccccccccc"));
+  expect([state.broadcastList?.map((b) => b.broadcastId), state.broadcastMore]).toEqual([
+    ["1aaaaaaaaaaaa", "1bbbbbbbbbbbb", "1cccccccccccc"],
+    false,
+  ]);
+  state = mergeBatch(state, page(true, true, "1dddddddddddd"));
+  expect([state.broadcastList?.map((b) => b.broadcastId), state.broadcastMore]).toEqual([
+    ["1dddddddddddd"],
+    true,
+  ]);
+
+  const hours = (days: number, views: number) => ({
+    ...batch("liveDetailsTimeSeriesQuery", []),
+    key: `1aaaaaaaaaaaa:${days}`,
+    liveAnalytics: {
+      kind: "hours" as const,
+      broadcastId: "1aaaaaaaaaaaa",
+      from: "2026-11-24T06:00:00.000Z",
+      days,
+      hours: [{ at: "2026-11-24T06:00:00.000Z", views, minutesWatched: 0 }],
+    },
+  });
+  state = mergeBatch(state, hours(2, 40));
+  state = mergeBatch(state, hours(7, 90));
+  expect([...state.broadcastHours].map(([k, h]) => [k, h.days, h.hours[0]!.views])).toEqual([
+    ["1aaaaaaaaaaaa:2", 2, 40],
+    ["1aaaaaaaaaaaa:7", 7, 90],
+  ]);
+});

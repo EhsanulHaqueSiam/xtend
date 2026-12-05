@@ -6,7 +6,9 @@ import type {
   EngineRecord,
   EngineBatch,
   EngineBookmarkFolder,
+  EngineBroadcastCounts,
   EngineBroadcastRow,
+  EngineBroadcastViews,
   EngineCard,
   EngineCommunity,
   EngineCommunityAdmin,
@@ -1387,6 +1389,12 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
   if (op === "liveOverviewProviderQuery")
     return variables.cursor === null || variables.cursor === undefined ? "live" : null;
   if (op === "liveDetailsQuery") return s("broadcastId") ?? null;
+  // A broadcast's hours for X's range: its days from the broadcast's start.
+  if (op === "liveDetailsTimeSeriesQuery") {
+    const id = s("broadcastId");
+    const days = (Number(variables.endTime) - Number(variables.startTime)) / 86_400_000;
+    return id === undefined || !Number.isFinite(days) ? null : `${id}:${Math.round(days)}`;
+  }
   const accountAnalytics = accountAnalyticsKey(op, variables);
   if (accountAnalytics !== undefined) return accountAnalytics;
   // A news story's page asks for it by its trend id.
@@ -1565,16 +1573,27 @@ function readSpaceAnalytics(op: string, data: Json): Pick<EngineBatch, "spaceAna
   };
 }
 
-/** One of X's broadcasts as its Live analytics answer it; X sends counts that may be strings. */
+/** One of X's broadcast counts, which X may send as a string; 0 for none, as X's page reads it. */
+const broadcastCount = (value: unknown) => {
+  const count = Number(value ?? 0);
+  return Number.isFinite(count) ? count : 0;
+};
+
+/** One of X's columns of a broadcast's counts (`total_counts`, `live_counts`, `replay_counts`). */
+const readBroadcastCounts = (value: unknown): EngineBroadcastCounts => {
+  const counts = record(value);
+  return {
+    views: broadcastCount(counts.views),
+    viewers: broadcastCount(counts.unique_viewers),
+    minutesWatched: broadcastCount(counts.minutes_watched),
+  };
+};
+
+/** One of X's broadcasts as its Live analytics answer it. */
 function readBroadcast(b: Json): EngineBroadcastRow | undefined {
   const broadcastId = asString(b.broadcast_id);
   // Broadcasts and Spaces share Periscope's ids.
   if (broadcastId === undefined || !SPACE_ID.test(broadcastId)) return undefined;
-  const totals = record(record(b.counts).total_counts);
-  const n = (value: unknown) => {
-    const count = Number(value ?? 0);
-    return Number.isFinite(count) ? count : 0;
-  };
   return {
     broadcastId,
     title: asString(b.status) ?? "",
@@ -1583,15 +1602,21 @@ function readBroadcast(b: Json): EngineBroadcastRow | undefined {
     endedAt: spaceTime(b.end_time),
     scheduledStart: spaceTime(b.scheduled_start_time),
     imageUrl: asString(b.image_url) ?? null,
-    views: n(totals.views),
-    viewers: n(totals.unique_viewers),
-    minutesWatched: n(totals.minutes_watched),
+    ...readBroadcastCounts(record(b.counts).total_counts),
   };
 }
 
+/** X's views by country or device: `{ key, value }` pairs, a pair without its key left out. */
+const readBroadcastViews = (value: unknown): Array<EngineBroadcastViews> =>
+  arr(value).flatMap((v) => {
+    const key = asString(record(v).key);
+    return key === undefined ? [] : [{ key, views: broadcastCount(record(v).value) }];
+  });
+
 /**
- * X's Live analytics (bundle.AccountAnalytics): the first page of the user's broadcasts and
- * whether X has more, one broadcast's numbers, or one X answered with none.
+ * X's Live analytics (bundle.AccountAnalytics): a page of the user's broadcasts (X's next ones
+ * asked with its `{ offset }` cursor as its list scrolls) and whether X has more, one broadcast's
+ * numbers, one X answered with none, or a broadcast's hours for X's range.
  */
 function readLiveAnalytics(
   op: string,
@@ -1600,8 +1625,8 @@ function readLiveAnalytics(
 ): Pick<EngineBatch, "liveAnalytics"> {
   if (op === "liveOverviewProviderQuery") {
     const user = result(record(data.viewer_v2).user_results);
-    // An error alone carries no user; Xtend reads X's first page only.
-    if (user.__typename !== "User" || (variables.cursor ?? null) !== null) return {};
+    // An error alone carries no user.
+    if (user.__typename !== "User") return {};
     // X's page reads the user's answer without its list as no broadcasts, and no more.
     const listed = record(user.broadcasts);
     const list = Array.isArray(listed.broadcasts) ? listed.broadcasts : null;
@@ -1609,8 +1634,32 @@ function readLiveAnalytics(
       liveAnalytics: {
         kind: "list",
         broadcasts: (list ?? []).flatMap((b) => readBroadcast(record(b)) ?? []),
+        first: (variables.cursor ?? null) === null,
         // X's empty offset is its end.
         more: list !== null && (asString(record(listed.cursor).offset) ?? "") !== "",
+      },
+    };
+  }
+  if (op === "liveDetailsTimeSeriesQuery") {
+    const broadcastId = asString(variables.broadcastId);
+    const from = spaceTime(variables.startTime);
+    const to = spaceTime(variables.endTime);
+    if (broadcastId === undefined || from === null || to === null) return {};
+    // X's page draws an answer without hours, or an error, as none.
+    const series = arr(record(data.broadcast_by_rest_id).counts_time_series);
+    return {
+      liveAnalytics: {
+        kind: "hours",
+        broadcastId,
+        from,
+        days: Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000),
+        hours: series.flatMap((h) => {
+          const at = spaceTime(record(h).timestamp);
+          const counts = readBroadcastCounts(record(h).total_counts);
+          return at === null
+            ? []
+            : [{ at, views: counts.views, minutesWatched: counts.minutesWatched }];
+        }),
       },
     };
   }
@@ -1621,6 +1670,7 @@ function readLiveAnalytics(
     return { liveAnalytics: { kind: "unavailable", broadcastId: asked } };
   const b = record(data.broadcast_by_rest_id);
   const broadcast = readBroadcast(b);
+  const demographics = record(record(b.demographic_counts).total_demographic_counts);
   return broadcast === undefined
     ? {}
     : {
@@ -1631,6 +1681,10 @@ function readLiveAnalytics(
             concurrent: arr(b.concurrent_viewers_time_series).flatMap((v) =>
               typeof v === "number" ? [v] : [],
             ),
+            live: readBroadcastCounts(record(b.counts).live_counts),
+            replay: readBroadcastCounts(record(b.counts).replay_counts),
+            countries: readBroadcastViews(demographics.views_by_country),
+            devices: readBroadcastViews(demographics.views_by_device),
           },
         },
       };

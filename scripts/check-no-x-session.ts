@@ -71,6 +71,8 @@ const OPAQUE_IDS = new Set(["id", "timelineId"]);
 const FAKE_OPAQUE = /^(([a-z_]+:)?s\d+|n-\d+|conv-\d+|post-[6-9]00000\d{6}|[a-z_-]+)$/;
 // X's account analytics kinds and the ranges X's pages offer, in days (48H, 7D, 2W, 4W/28D, 3M, 1Y).
 const ANALYTICS_RANGE = /^(overview|content|video|audience):(2|7|14|28|90|365)$/;
+/** The days of X's ranges on a broadcast's page: 48H, 7D, 2W, 4W. */
+const LIVE_DAYS = new Set([2, 7, 14, 28]);
 // Batch keys and cursors: an id, a search, a handle, or a counter.
 const CURSORS = new Set(["key", "top", "bottom", "cursor"]);
 
@@ -112,6 +114,18 @@ function realField(
       ANALYTICS_RANGE.test(value) &&
       range !== undefined &&
       value === `${range.kind}:${range.days}`
+    )
+      return undefined;
+    // A broadcast's hours (X's Live analytics) are keyed by the made-up broadcast and X's days.
+    const hours = owner.liveAnalytics as
+      | { kind?: unknown; broadcastId?: unknown; days?: unknown }
+      | undefined;
+    if (
+      key === "key" &&
+      hours?.kind === "hours" &&
+      FAKE_ID.test(String(hours.broadcastId)) &&
+      LIVE_DAYS.has(Number(hours.days)) &&
+      value === `${String(hours.broadcastId)}:${String(hours.days)}`
     )
       return undefined;
     // A search's query is text, scrubbed as text: short numbers in it are words (years, counts).
