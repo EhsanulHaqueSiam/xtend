@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
 
+import { OpenOnX } from "../components/ui/x-link";
 import { Timeline } from "../components/xnative/Timeline";
 import { XTabs, XTitle } from "../components/xnative/XColumn";
 import { fmtWhen } from "../lib/time";
@@ -48,7 +49,13 @@ function StoryScreen() {
     <Timeline
       surface={`explore:${tab?.timelineId ?? ""}`}
       keepPlace
-      header={<XTitle title="News" onBack={() => router.history.back()} />}
+      header={
+        <XTitle
+          title="News"
+          onBack={() => router.history.back()}
+          actions={<OpenOnX href={url} />}
+        />
+      }
       top={
         story === undefined ? null : (
           <div data-x="story" className="border-b border-border">

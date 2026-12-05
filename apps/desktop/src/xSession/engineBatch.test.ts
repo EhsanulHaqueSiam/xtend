@@ -2574,6 +2574,18 @@ describe("renderEngineBatch entry order, badges and labels", () => {
       { cursor: "" },
       page([
         module("stories-9", "Today's News", [trend("Rockets launch", "2 hours ago · News")]),
+        {
+          entryId: "event-42",
+          content: {
+            itemContent: {
+              itemType: "TimelineEventSummary",
+              event: { rest_id: "42" },
+              title: "The night sky this week",
+              supporting_text: "Science",
+              url: { url: "twitter://events/timeline/42", urlType: "DeepLink" },
+            },
+          },
+        },
         { entryId: "trend-Halloween", content: { itemContent: trend("Halloween", "Trending") } },
         module("who-to-follow-8", "Who to follow", [
           { itemType: "TimelineUser", user_results: { result: user("12", "zed") } },
@@ -2584,8 +2596,14 @@ describe("renderEngineBatch entry order, badges and labels", () => {
     );
     expect(first.trends.map((t) => [t.name, t.group])).toEqual([
       ["Rockets launch", "Today's News"],
+      ["The night sky this week", null],
       ["Halloween", null],
     ]);
+    expect(first.trends[1]).toMatchObject({
+      kind: "event",
+      context: "Science",
+      url: "https://x.com/i/events/42",
+    });
     expect(first.order).toEqual(["who-to-follow-8", "tweet-1", "1", "2"]);
     expect(first.modules).toEqual([
       { id: "who-to-follow-8", title: "Who to follow", userIds: ["12"] },

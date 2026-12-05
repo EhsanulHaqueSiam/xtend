@@ -683,7 +683,9 @@ function trendUrl(raw: string | undefined, name: string): string {
       : `https://x.com/search?q=${encodeURIComponent(q)}&src=trend_click`;
   }
   const trending = /^twitter:\/\/trending\/(\d{1,25})$/.exec(raw);
-  return trending === null ? fallback : `https://x.com/i/trending/${trending[1]}`;
+  if (trending !== null) return `https://x.com/i/trending/${trending[1]}`;
+  const event = /^twitter:\/\/events\/timeline\/(\d{1,25})$/.exec(raw);
+  return event === null ? fallback : `https://x.com/i/events/${event[1]}`;
 }
 
 function readTrend(item: Json, group: string | null): EngineTrend | undefined {
@@ -696,6 +698,20 @@ function readTrend(item: Json, group: string | null): EngineTrend | undefined {
     context: asString(meta.domain_context) ?? asString(social.text) ?? null,
     url: trendUrl(asString(record(item.trend_url).url) ?? asString(record(meta.url).url), name),
     images: arr(social.contextImageUrls).filter((u) => typeof u === "string"),
+    group,
+  };
+}
+
+/** X's event row (TimelineEventSummary): its title, and the event page its link opens. */
+function readExploreEvent(item: Json, group: string | null): EngineTrend | undefined {
+  const name = asString(item.title);
+  if (name === undefined) return undefined;
+  return {
+    kind: "event",
+    name,
+    context: asString(item.supporting_text) ?? asString(item.time_string) ?? null,
+    url: trendUrl(asString(record(item.url).url), name),
+    images: [],
     group,
   };
 }
@@ -1797,6 +1813,9 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     } else if (type === "TimelineTrend") {
       const trend = readTrend(node, group);
       if (trend !== undefined) trends.push(trend);
+    } else if (explore && type === "TimelineEventSummary") {
+      const event = readExploreEvent(node, group);
+      if (event !== undefined) trends.push(event);
     } else if (type === "TimelineNotification") {
       const n = readNotification(node);
       if (n !== undefined) notifications.push(n);

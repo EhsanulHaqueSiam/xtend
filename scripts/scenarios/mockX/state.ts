@@ -604,10 +604,9 @@ export function createMockState(options: MockOptions = {}) {
   const explore = fixture("ExplorePage", "explore-for-you")!;
   const exploreTabs = explore.exploreTabs!;
   const trendRows = (prefix: string, group: string | null): ReadonlyArray<EngineTrend> =>
-    Array.from({ length: prefix === "Trending" ? 30 : 6 }, (_, i) => {
+    Array.from({ length: 6 }, (_, i) => {
       const text = MORE_TEXT[i % MORE_TEXT.length]!;
-      const words = text.split(" ").slice(0, 3).join(" ");
-      const name = prefix === "Trending" ? `#${i + 1}: ${words}` : words;
+      const name = text.split(" ").slice(0, 3).join(" ");
       return {
         name,
         context: `${prefix} · ${(i + 1) * 1_200} posts`,
@@ -944,16 +943,17 @@ export function createMockState(options: MockOptions = {}) {
         const id = s(variables, "timelineId") ?? "";
         const inspired = inspiration(id);
         if (inspired !== null) return inspired;
-        // A news story's tabs are timelines of their own.
-        const story = fixture(op, id);
-        if (story !== undefined) return live(story);
+        const saved = fixture(op, id);
         const tab = exploreTabs.find((t) => t.timelineId === id);
-        if (tab === undefined) return null;
-        return page(op, id, [], {
-          trends: trendRows(tab.label, tab.id === "news" ? "Today's News" : null).filter(
-            (t) => !hiddenTrends.get(`/explore/tabs/${tab.id}`)?.has(t.name),
-          ),
-        });
+        if (tab === undefined) return saved === undefined ? null : live(saved);
+        const batch =
+          saved === undefined
+            ? page(op, id, [], {
+                trends: trendRows(tab.label, tab.id === "news" ? "Today's News" : null),
+              })
+            : live(saved);
+        const hidden = hiddenTrends.get(`/explore/tabs/${tab.id}`);
+        return { ...batch, trends: batch.trends.filter((t) => !hidden?.has(t.name)) };
       }
       case "ListsManagementPageTimeline":
         return { ...live(listsPage), lists: [...xLists.values()] };
