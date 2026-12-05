@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { EngineModule, EngineUser } from "@xtend/contracts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -6,7 +6,8 @@ import { Virtuoso } from "react-virtuoso";
 
 import { isElectron } from "../../env";
 import { engineAtom } from "../../state/engine";
-import { xScrollMore } from "../../state/x";
+import { xOverAtom, xScrollMore, xSignedOut, xUrlAtom } from "../../state/x";
+import { xPageBarAtom } from "../../state/xSettings";
 import { Empty } from "../ui/layout";
 import { useXScrollParent } from "./XColumn";
 import { FollowButton, SubscribeButton } from "./FollowButton";
@@ -22,7 +23,7 @@ const MORE_EVERY_MS = 1500;
 const MORE_AHEAD_PX = 4000;
 
 /** How long a screen waits for X's first answer before it says so and offers x.com itself. */
-const QUIET_MS = 12_000;
+const QUIET_MS = 10_000;
 
 /**
  * Asks X's own page for a list's next page: on Virtuoso's `endReached` (the returned function), as
@@ -129,10 +130,40 @@ export function useMore(
   };
 }
 
+const PILL = "h-8 cursor-pointer rounded-full px-3.5 text-[13px] font-bold";
+const PILL_PRIMARY = `${PILL} bg-foreground text-background`;
+const PILL_OUTLINE = `${PILL} border border-white/[0.18] hover:bg-white/[0.06]`;
+
+/**
+ * X's own sign-in page (where X sent the session view) over the main area with Xtend's bar, while
+ * `shown`. Sign-in stays X's page: Xtend draws none of it and types nothing into it.
+ */
+function useXSignIn(shown: boolean, onBack: () => void) {
+  const setOver = useAtomSet(xOverAtom);
+  const setBar = useAtomSet(xPageBarAtom);
+  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- shows X's sign-in page (the session view) over the main area while X keeps the session there.
+  useEffect(() => {
+    if (!shown) return;
+    let gone = false;
+    // After AppShell's reset for a new screen, which runs after this effect.
+    queueMicrotask(() => {
+      if (gone) return;
+      setOver(true);
+      setBar({ title: "Sign in to X", back: onBack });
+    });
+    return () => {
+      gone = true;
+      setOver(false);
+      setBar(null);
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- `onBack` only ends the showing; a new one for the same showing changes nothing.
+  }, [shown, setOver, setBar]);
+}
+
 /**
  * An X screen with nothing yet: its loading line, then, if X stays quiet, that it has not sent
- * this, with a way to ask again or see x.com itself. Mount it keyed by the surface, so a new
- * surface starts a fresh wait.
+ * this, with a way to ask again or see x.com itself. When X sent the session to sign in, X's
+ * sign-in page shows instead. Mount it keyed by the surface, so a new surface starts a fresh wait.
  */
 export function XEmpty({
   empty,
@@ -142,27 +173,40 @@ export function XEmpty({
   readonly onReopen: () => void;
 }) {
   const navigate = useNavigate();
+  const xUrl = useAtomValue(xUrlAtom);
+  const signedOut = isElectron && xSignedOut(xUrl);
+  // The user went Back from X's sign-in page to this screen.
+  const [left, setLeft] = useState(false);
+  useXSignIn(signedOut && !left, () => setLeft(true));
   const [quiet, setQuiet] = useState(false);
   // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- timer that offers Load again once the engine stays quiet.
   useEffect(() => {
     const timer = setTimeout(() => setQuiet(true), QUIET_MS);
     return () => clearTimeout(timer);
   }, []);
+  if (signedOut)
+    return (
+      <Empty
+        action={
+          <button type="button" className={PILL_PRIMARY} onClick={() => setLeft(false)}>
+            Sign in
+          </button>
+        }
+      >
+        Signed out of X.
+      </Empty>
+    );
   return (
     <Empty
       action={
         quiet && isElectron ? (
           <span className="flex gap-2">
-            <button
-              type="button"
-              className="h-8 cursor-pointer rounded-full bg-foreground px-3.5 text-[13px] font-bold text-background"
-              onClick={onReopen}
-            >
+            <button type="button" className={PILL_PRIMARY} onClick={onReopen}>
               Load again
             </button>
             <button
               type="button"
-              className="h-8 cursor-pointer rounded-full border border-white/[0.18] px-3.5 text-[13px] font-bold hover:bg-white/[0.06]"
+              className={PILL_OUTLINE}
               onClick={() => void navigate({ to: "/x" })}
             >
               Show x.com here
@@ -174,7 +218,7 @@ export function XEmpty({
       {!quiet
         ? empty
         : isElectron
-          ? "X has not sent this yet. It may be signed out or slow."
+          ? "X has not sent this yet."
           : "A browser has no X engine. In dev, replay a fixture: add ?engine=<name> to the URL."}
     </Empty>
   );

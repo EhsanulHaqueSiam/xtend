@@ -2498,6 +2498,26 @@ export const lastToolRoute = () => lastToolHref;
 /** The URL x.com shows now; XPane sets it on every navigation. */
 export const xUrlAtom = Atom.make("");
 
+/**
+ * Whether x.com at `url` is where X sends a signed-out session: signed out, X answers Home with
+ * its landing page and most other pages with its sign-in, naming the page to return to. Read
+ * from X's own navigation alone, never its cookies. A profile X shows signed-out is not caught.
+ */
+export const xSignedOut = (url: string) => {
+  try {
+    const { hostname, pathname, searchParams } = new URL(url);
+    return (
+      X_HOSTS.has(hostname) &&
+      (pathname === "/" ||
+        pathname === "/login" ||
+        pathname.startsWith("/i/flow/login") ||
+        searchParams.has("redirect_after_login"))
+    );
+  } catch {
+    return false;
+  }
+};
+
 /** X's unread count, read from the "(3) Home / X" page title: free and passive. */
 export const xUnreadAtom = Atom.make(0);
 

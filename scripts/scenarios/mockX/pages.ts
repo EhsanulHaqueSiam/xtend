@@ -328,6 +328,38 @@ const RESERVED = new Set([
   "compose",
   "settings",
 ]);
+/**
+ * A signed-out session's pages, as live x.com answered them (2026-12-05): Home goes to X's landing
+ * page, X's other own pages to its sign-in naming the page to return to. Profiles stay X's own.
+ */
+function signedOutPage(url: URL, first: string): Route | undefined {
+  const { pathname } = url;
+  if (pathname === "/home") return { title: "X", requests: [], redirect: "/", render: () => "" };
+  if (pathname === "/")
+    return {
+      title: "X. It’s what’s happening / X",
+      requests: [],
+      render: () =>
+        `<h1>Happening now</h1><a href="/i/flow/login" role="link" data-testid="loginButton">Sign in</a>`,
+    };
+  if (
+    pathname === "/login" ||
+    pathname.startsWith("/i/flow/login") ||
+    pathname.startsWith("/i/jf/onboarding")
+  )
+    return {
+      title: "Log in to X / X",
+      requests: [],
+      render: () => `<h1>Sign in to X</h1><button type="button" data-mock-sign-in>Log in</button>`,
+    };
+  if (!RESERVED.has(first)) return undefined;
+  const back = new URLSearchParams({
+    redirect_after_login: pathname + url.search,
+    mode: "login",
+  });
+  return { title: "X", requests: [], redirect: `/i/jf/onboarding/web?${back}`, render: () => "" };
+}
+
 const SEARCH_TABS = [
   { f: null, product: "Top", label: "Top" },
   { f: "live", product: "Latest", label: "Latest" },
@@ -498,6 +530,8 @@ export function route(
   const [first = "", second, third, fourth] = parts;
   const r = (op: string, variables: Record<string, unknown>): GraphqlRequest => ({ op, variables });
   const lower = first.toLowerCase();
+  const out = state.signedOut ? signedOutPage(url, lower) : undefined;
+  if (out !== undefined) return out;
 
   if (lower === "i" && second === "radar" && fourth === undefined) return radarPage(state, third);
   // X's Spaces (bundle.AudioSpacePeek, AudioSpaceStart): /i/spaces/<id> opens its peek.

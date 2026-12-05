@@ -1,6 +1,15 @@
 import { expect, it } from "vite-plus/test";
 
-import { markXReady, registerXWebview, xAct, xGo, xKeepPage, xNavigate, type XWebview } from "./x";
+import {
+  markXReady,
+  registerXWebview,
+  xAct,
+  xGo,
+  xKeepPage,
+  xNavigate,
+  xSignedOut,
+  type XWebview,
+} from "./x";
 
 /** A webview that records what it was asked to do, showing `url`; scripts answer `answers` in turn. */
 const fakeWebview = (url: string, answers: Array<unknown> = []) => {
@@ -120,4 +129,21 @@ it("goes Back only from a post page it opened itself", async () => {
   markXReady();
   expect(await xAct({ postId: "42", handle: "theo" }, "like")).toBe(true);
   expect(there.calls).toHaveLength(2);
+});
+
+it("reads a signed-out session from where X's own page sent it", () => {
+  // Where signed-out x.com sends its pages (live, 2026-12-05): Home to its landing page, the rest
+  // to its sign-in with the page to return to.
+  expect(xSignedOut("https://x.com/")).toBe(true);
+  expect(
+    xSignedOut("https://x.com/i/jf/onboarding/web?redirect_after_login=%2Fexplore&mode=login"),
+  ).toBe(true);
+  expect(xSignedOut("https://x.com/i/flow/login?redirect_after_login=%2Fhome")).toBe(true);
+  expect(xSignedOut("https://x.com/login")).toBe(true);
+  // A signed-in page, X's grok.com prompt, a profile, another host, nothing yet.
+  expect(xSignedOut("https://x.com/home")).toBe(false);
+  expect(xSignedOut("https://x.com/i/jf/grok")).toBe(false);
+  expect(xSignedOut("https://x.com/theo")).toBe(false);
+  expect(xSignedOut("https://example.com/")).toBe(false);
+  expect(xSignedOut("")).toBe(false);
 });
