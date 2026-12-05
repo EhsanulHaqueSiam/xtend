@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
+import { shot } from "../harness.ts";
 import { type Engine, startEngine } from "./harness.ts";
 
 /**
@@ -177,12 +178,14 @@ test("Publish now places a photo set and a GIF at their blocks through X's own I
     await c.app.reload();
     await c.app.evaluate((hash) => void (location.hash = hash), `#/articles?draft=${d.id}`);
     await c.app.getByRole("button", { name: "Publish", exact: true }).click();
+    await shot(c.app, "article-body-media-ways-out");
     await c.app
       .getByRole("list", { name: "Ways out" })
       .getByRole("button", { name: /Opens X.s Publish dialog/ })
       .click();
     await c.app.getByRole("button", { name: /^Publish\s*free$/ }).click();
     await c.app.getByText("Success! Your Article has been published").waitFor({ timeout: 60_000 });
+    await shot(c.app, "article-body-media-published");
 
     const published = c.mock.state.articles.articles.find((a) => a.title === "Our desk")!;
     const files = saved.media.map((m) => m.path.slice(m.path.lastIndexOf("/") + 1));
