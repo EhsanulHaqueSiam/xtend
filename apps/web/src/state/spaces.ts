@@ -56,6 +56,8 @@ const SpaceDockRead = Schema.Struct({
   /** X's mic, for a speaker: "Mute" while it is on, "Unmute" while off; null for a listener. */
   mic: Schema.NullOr(Schema.Literals(["Mute", "Unmute"])),
   react: Schema.Boolean,
+  /** X's Requested (N), for a host or co-host: requests to speak waiting on them; 0 when X draws none. */
+  requested: Schema.Number,
   /** X's captions panel, the lines X shows in it; null while captions are off. */
   captions: Schema.NullOr(Schema.Array(Caption)),
   /** X's player for a recording: where it is and how long it runs (ms), from X's own times. */
@@ -140,6 +142,9 @@ function readSpaceDock(doc: Document, root: typeof spaceDockRoot): SpaceDockRead
   const played = times.find((t) => !t.startsWith("-"));
   const left = times.find((t) => t.startsWith("-"));
   const speed = dock.box.querySelector('[aria-label^="Speed "]');
+  const asks = [...dock.box.querySelectorAll('[role="button"], button')]
+    .map((b) => /^Requested \((\d+)\)$/.exec((b.textContent ?? "").trim()))
+    .find((m) => m !== null);
   return {
     player:
       played === undefined || left === undefined
@@ -154,6 +159,7 @@ function readSpaceDock(doc: Document, root: typeof spaceDockRoot): SpaceDockRead
     request: labelled("Request to speak", "Request sent", "Join as speaker"),
     mic: mic === "Mute" || mic === "Unmute" ? mic : null,
     react: labelled("React") !== null,
+    requested: asks === undefined ? 0 : Number(asks[1]),
     captions: panel === null ? null : captions,
   };
 }
@@ -187,6 +193,22 @@ function spaceGuestsPanel(doc: Document): Element | null {
   return title?.parentElement?.parentElement ?? null;
 }
 const GUESTS_UP = `(${spaceGuestsPanel.toString()})(document) !== null`;
+
+/**
+ * In X's page: X's Guests view through its Manage Space unless it is up already, with `wait`
+ * (X draws in a moment) and `back`, which closes the view only if this opened it.
+ */
+const GUESTS_OPEN = `
+    const panel = ${spaceGuestsPanel.toString()};
+    const wait = async (find) => { for (let i = 0; i < 20 && !find(); i++) await new Promise((r) => setTimeout(r, 100)); return find(); };
+    let opened = false;
+    if (!panel(document)) {
+      const open = (${spaceDockRoot.toString()})(document)?.box.querySelector('[aria-label="Manage Space"]');
+      if (!open) return null;
+      open.click();
+      opened = true;
+    }
+    const back = () => { if (opened) panel(document)?.querySelector('[aria-label="Back"]')?.click(); };`;
 
 /** X's dock as X's page draws it now; null for none (or no engine). */
 export const xSpaceDockNow = async () =>
@@ -368,24 +390,27 @@ export const xSpaceRemind = async (spaceId: string, on: boolean) => {
 /** The rows of X's Manage menu on a guest in its Guests view, as X words them. */
 export type SpaceGuestRow =
   | "Invite to Speak"
+  | "Mute"
   | "Invite to Co-host"
   | "Remove from Co-hosts"
   | "Remove from Speakers"
   | "Remove";
 
 /**
- * What X's Manage menu offers `me` (the user's role) for a guest of role `them`, by X's own rules:
- * a host or co-host invites listeners to speak and removes listeners and speakers; only the host
- * invites a speaker to co-host and removes a co-host. None for the host, or for anyone else.
+ * What X's Manage menu offers `me` (the user's role) for guest `them`, by X's own rules: a host or
+ * co-host invites listeners to speak, mutes speakers whose mic is on, and removes listeners and
+ * speakers; only the host invites a speaker to co-host, and mutes or removes a co-host. None for
+ * the host, or for anyone else.
  */
 export const spaceGuestRows = (
   me: EngineSpacePerson["role"] | undefined,
-  them: EngineSpacePerson["role"],
+  { role: them, muted }: Pick<EngineSpacePerson, "role" | "muted">,
 ): ReadonlyArray<SpaceGuestRow> => {
   if (me !== "host" && me !== "cohost") return [];
   const host = me === "host";
   return [
     ...(them === "listener" ? (["Invite to Speak"] as const) : []),
+    ...((them === "speaker" || (host && them === "cohost")) && !muted ? (["Mute"] as const) : []),
     ...(host && them === "speaker" ? (["Invite to Co-host"] as const) : []),
     ...(host && them === "cohost" ? (["Remove from Co-hosts"] as const) : []),
     ...(them === "speaker" ? (["Remove from Speakers"] as const) : []),
@@ -404,8 +429,7 @@ export const xSpaceGuest = async (handle: string, row: SpaceGuestRow) =>
   /^[A-Za-z0-9_]{1,15}$/.test(handle) &&
   ((await xPressOver(
     (mine) => `(async () => {
-    const panel = ${spaceGuestsPanel.toString()};
-    const wait = async (find) => { for (let i = 0; i < 20 && !find(); i++) await new Promise((r) => setTimeout(r, 100)); return find(); };
+    ${GUESTS_OPEN}
     // X's row for the guest: their @handle, beside X's Manage on it.
     const manage = () => {
       const box = panel(document);
@@ -416,14 +440,6 @@ export const xSpaceGuest = async (handle: string, row: SpaceGuestRow) =>
       }
       return null;
     };
-    let opened = false;
-    if (!panel(document)) {
-      const open = (${spaceDockRoot.toString()})(document)?.box.querySelector('[aria-label="Manage Space"]');
-      if (!open) return null;
-      open.click();
-      opened = true;
-    }
-    const back = () => { if (opened) panel(document)?.querySelector('[aria-label="Back"]')?.click(); };
     const escape = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     const button = await wait(manage);
     if (!button) return (back(), null);
@@ -431,6 +447,67 @@ export const xSpaceGuest = async (handle: string, row: SpaceGuestRow) =>
     const item = await wait(() => [...document.querySelectorAll('[role="menuitem"]')].find((m) => (m.textContent ?? "").trim() === ${JSON.stringify(row)} && m.getAttribute("aria-disabled") !== "true" && !m.hasAttribute("data-disabled")));
     if (!item || !${mine}) return (escape(), back(), null);
     item.click();
+    back();
+    return "done";
+  })()`,
+    "false",
+    () => {},
+  )) === "done" ||
+    null);
+
+/**
+ * The requests in X's Requests to Speak, atop its Guests view `panel`: each one's @handle (lower
+ * case) and X's row for it, which holds X's Approve and Deny. Runs in X's page as source.
+ */
+function spaceRequestRows(panel: Element) {
+  const section = [...panel.querySelectorAll("h3")]
+    .find((h) => (h.textContent ?? "").trim() === "Requests to Speak")
+    ?.closest("section");
+  return [...(section?.querySelectorAll("li") ?? [])].flatMap((row) => {
+    const at = [...row.querySelectorAll("*")]
+      .map((e) => (e.childElementCount === 0 ? (e.textContent ?? "").trim() : ""))
+      .find((t) => /^@\w{1,15}$/.test(t));
+    return at === undefined ? [] : [{ handle: at.slice(1).toLowerCase(), row }];
+  });
+}
+
+const decodeHandles = Schema.decodeUnknownOption(Schema.Array(Schema.String));
+
+/**
+ * The @handles (lower case) in X's Requests to Speak, read from X's Guests view, which X's Manage
+ * Space opens and X's Back closes again: X's answer for a Space does not carry its requests.
+ * Presses nothing in them. Null when X offers no Manage Space (the user hosts nothing).
+ */
+export const xSpaceRequests = async () =>
+  Option.getOrNull(
+    decodeHandles(
+      await xRun(`(async () => {
+    ${GUESTS_OPEN}
+    const box = await wait(() => panel(document));
+    const handles = box ? (${spaceRequestRows.toString()})(box).map((r) => r.handle) : null;
+    back();
+    return handles;
+  })()`),
+    ),
+  );
+
+/**
+ * Presses X's own Approve or Deny on `handle`'s request to speak in X's Guests view, for the user's
+ * click while they host or co-host; X's Back closes the view again. True once pressed; null when
+ * X lists no such request (answered already, say).
+ */
+export const xSpaceAnswer = async (handle: string, answer: "Approve" | "Deny") =>
+  /^[A-Za-z0-9_]{1,15}$/.test(handle) &&
+  ((await xPressOver(
+    (mine) => `(async () => {
+    ${GUESTS_OPEN}
+    const rows = ${spaceRequestRows.toString()};
+    const row = await wait(() => { const box = panel(document); return box && rows(box).find((r) => r.handle === ${JSON.stringify(handle.toLowerCase())})?.row; });
+    // X writes Approve, and labels its icon-only Deny.
+    const word = (b) => b.getAttribute("aria-label") ?? (b.textContent ?? "").trim();
+    const button = row && [...row.querySelectorAll('[role="button"], button')].find((b) => word(b) === ${JSON.stringify(answer)});
+    if (!button || !${mine}) return (back(), null);
+    button.click();
     back();
     return "done";
   })()`,

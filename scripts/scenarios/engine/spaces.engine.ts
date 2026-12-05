@@ -111,7 +111,7 @@ test("Start a Space opens X's own Create your Space over the main area, and End 
   await expect.poll(enginePath).toBe("/home");
 });
 
-test("Hosting, People offers X's own Manage rows on each guest and picks them in X's Guests view; a scheduled Space sets X's reminder through X's own button", async () => {
+test("Hosting, People offers X's own Manage rows on each guest, Mute among them, and X's Requests to Speak with Approve and Deny, each pressed in X's Guests view; a scheduled Space sets X's reminder through X's own button", async () => {
   await go("/home?feed=following");
   await palette("Start a Space");
   await expect.poll(pane).toBe("main");
@@ -123,11 +123,16 @@ test("Hosting, People offers X's own Manage rows on each guest and picks them in
   const guest = (role: "cohost" | "speaker" | "listener") =>
     e.mock.state.spaces.space(LIVE_SPACE)!.people.find((p) => p.role === role)!;
   const [cohost, speaker, listener] = [guest("cohost"), guest("speaker"), guest("listener")];
-  e.mock.state.spaces.join([cohost, speaker, listener]);
+  const [asker, denied] = e.mock.state.spaces
+    .space(LIVE_SPACE)!
+    .people.filter((p) => p.role === "listener")
+    .slice(1, 3);
+  e.mock.state.spaces.join([cohost, speaker, listener, asker!, denied!]);
   await e.engine("window.__mockDrawDock().then(() => true)");
   await dock().getByRole("button", { name: "People" }).click();
   const people = dock().locator('[data-x="space-people"]');
-  const row = (handle: string) => people.getByText(`@${handle}`).locator("xpath=../..");
+  const row = (handle: string) =>
+    people.getByText(`@${handle}`, { exact: true }).locator("xpath=../..");
   await row(listener.handle).waitFor();
   const pick = async (name: string, item: string) => {
     await dock()
@@ -141,7 +146,17 @@ test("Hosting, People offers X's own Manage rows on each guest and picks them in
   // X invited them already: its row is disabled, so the pick presses nothing and says so.
   await pick(listener.name, "Invite to Speak");
   await e.app.getByText("X did not take that. Try again in a moment.").waitFor();
-  await pick(speaker.name, "Invite to Co-host");
+  await pick(speaker.name, "Mute");
+  await expect.poll(presses).toContain(`write space:guest Mute @${speaker.handle}`);
+  await row(speaker.handle).getByLabel("Muted").waitFor();
+  // X mutes only a mic that is on: its menu has no Mute for them now.
+  await dock()
+    .getByRole("button", { name: `Manage ${speaker.name}` })
+    .click();
+  const invite = e.app.getByRole("menuitem", { name: "Invite to Co-host", exact: true });
+  await invite.waitFor();
+  expect(await e.app.getByRole("menuitem", { name: "Mute", exact: true }).count()).toBe(0);
+  await invite.click();
   await expect.poll(presses).toContain(`write space:guest Invite to Co-host @${speaker.handle}`);
   // Xtend's list follows X's answer as X's roster changes.
   await pick(speaker.name, "Remove from Speakers");
@@ -150,7 +165,31 @@ test("Hosting, People offers X's own Manage rows on each guest and picks them in
   await expect.poll(() => row(cohost.handle).textContent()).toContain("Speaker");
   await pick(listener.name, "Remove");
   await expect.poll(() => people.getByText(`@${listener.handle}`).count()).toBe(0);
-  expect(presses().filter((p) => p.startsWith("write space:guest"))).toHaveLength(5);
+  expect(presses().filter((p) => p.startsWith("write space:guest"))).toHaveLength(6);
+
+  // Two listeners ask to speak: X's dock counts them, and its Requests to Speak lists them.
+  e.mock.state.spaces.request([asker!.handle, denied!.handle]);
+  await e.engine("window.__mockDrawDock().then(() => true)");
+  await dock().getByRole("button", { name: "Requested (2)" }).click();
+  const requests = dock().locator('[data-x="space-requests"]');
+  const request = (handle: string) =>
+    requests.locator("li").filter({ has: e.app.getByText(`@${handle}`, { exact: true }) });
+  await request(asker!.handle).waitFor();
+  await request(denied!.handle).waitFor();
+  await request(asker!.handle).getByRole("button", { name: "Approve" }).click();
+  await expect.poll(presses).toContain(`write space:answer Approve @${asker!.handle}`);
+  await expect.poll(() => row(asker!.handle).textContent()).toContain("Speaker");
+  await request(denied!.handle).getByRole("button", { name: "Deny" }).click();
+  await expect.poll(presses).toContain(`write space:answer Deny @${denied!.handle}`);
+  await expect.poll(() => requests.count()).toBe(0);
+  await expect
+    .poll(() =>
+      dock()
+        .getByRole("button", { name: /^Requested/ })
+        .count(),
+    )
+    .toBe(0);
+  await expect.poll(() => row(denied!.handle).textContent()).toContain("Listener");
   // X's Guests view closed after each pick, and the Space plays on.
   expect(await e.engine("!!document.querySelector('[data-mock-dock] [data-space-word]')")).toBe(
     true,

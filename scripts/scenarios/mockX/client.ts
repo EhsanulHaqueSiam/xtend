@@ -1155,7 +1155,7 @@ const SCRIPT = String.raw`
     return el;
   };
   document.addEventListener("click", (event) => {
-    const el = event.target instanceof Element ? event.target.closest("[data-space-listen], [data-space-play], [data-space-start-now], [data-space-close], [data-space-word], [data-space-request], [data-space-mic], [data-space-more], [data-space-react], [data-space-share], [data-space-toggle], [data-space-skip], [data-space-seek], [data-space-speed], [data-space-captions], [data-space-remind], [data-space-manage], [data-space-back], [data-space-guest]") : null;
+    const el = event.target instanceof Element ? event.target.closest("[data-space-listen], [data-space-play], [data-space-start-now], [data-space-close], [data-space-word], [data-space-request], [data-space-mic], [data-space-more], [data-space-react], [data-space-share], [data-space-toggle], [data-space-skip], [data-space-seek], [data-space-speed], [data-space-captions], [data-space-remind], [data-space-manage], [data-space-back], [data-space-guest], [data-space-answer]") : null;
     if (!el) return;
     event.stopPropagation();
     const dock = document.querySelector("[data-mock-dock]");
@@ -1193,6 +1193,10 @@ const SCRIPT = String.raw`
     if (el.dataset.spaceBack !== undefined) {
       delete dock.dataset.guests;
       return void drawDock();
+    }
+    if (el.dataset.spaceAnswer !== undefined) {
+      log("space:" + el.dataset.spaceAnswer, el.dataset.handle);
+      return void space({ kind: "answer", id, answer: el.dataset.spaceAnswer, handle: el.dataset.handle }).then(drawDock);
     }
     if (el.dataset.spaceGuest !== undefined) {
       const handle = el.dataset.spaceGuest;
