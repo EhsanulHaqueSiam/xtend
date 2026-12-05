@@ -15,10 +15,12 @@ import {
 } from "./normalizeGraphql.ts";
 import {
   hasEngineContent,
+  isAccountSettingsUrl,
   isKnownFollowersUrl,
   isProfileSaveUrl,
   isSpaceCaptionsUrl,
   rateLimitBatch,
+  renderAccountSettings,
   renderEngineBatch,
   renderKnownFollowers,
   renderProfileSave,
@@ -199,11 +201,16 @@ export function attachSessionCapture(
       }
       const mime = typeof response?.mimeType === "string" ? response.mimeType : "";
       // GraphQL, and X's REST answers the screens use: its count of followers you know, the
-      // user's profile as X's own Edit profile saved it, and a Space recording's chat (captions,
-      // JSON lines under whatever type X sends).
+      // user's profile as X's own Edit profile saved it, the account's settings (its sensitive
+      // media one), and a Space recording's chat (captions, JSON lines under whatever type X sends).
       if (
         !isSpaceCaptionsUrl(url) &&
-        (!(isGraphqlUrl(url) || isKnownFollowersUrl(url) || isProfileSaveUrl(url)) ||
+        (!(
+          isGraphqlUrl(url) ||
+          isKnownFollowersUrl(url) ||
+          isProfileSaveUrl(url) ||
+          isAccountSettingsUrl(url)
+        ) ||
           !mime.includes("json"))
       )
         return;
@@ -279,7 +286,8 @@ export function attachSessionCapture(
       body = JSON.parse(text);
     } catch (error) {
       // Bodies for aborted or evicted requests are gone; nothing to record.
-      options.log("response body unavailable", { url, error: String(error) });
+      if (isAccountSettingsUrl(url)) options.log("account settings response unavailable");
+      else options.log("response body unavailable", { url, error: String(error) });
       return;
     }
     if (isKnownFollowersUrl(url)) {
@@ -289,6 +297,11 @@ export function attachSessionCapture(
     }
     if (isProfileSaveUrl(url)) {
       const batch = renderProfileSave(url, body);
+      if (batch !== null) options.onRender?.(batch);
+      return;
+    }
+    if (isAccountSettingsUrl(url)) {
+      const batch = renderAccountSettings(body);
       if (batch !== null) options.onRender?.(batch);
       return;
     }

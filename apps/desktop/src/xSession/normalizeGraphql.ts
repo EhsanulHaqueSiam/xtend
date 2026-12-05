@@ -180,12 +180,15 @@ export function walkTweets<T extends { readonly postId: string }>(
     }
     if (!isRecord(node)) continue;
     const inAd = promoted || isRecord(node.promotedMetadata);
-    // TweetWithVisibilityResults (limited replies, sensitive media) wraps a tweet that carries no __typename of its own.
+    // TweetWithVisibilityResults (limited replies, sensitive media) wraps a tweet that carries no
+    // __typename of its own; X's blur for its media rides the wrapper, so it moves onto the tweet.
     const tweet =
       node.__typename === "Tweet"
         ? node
         : node.__typename === "TweetWithVisibilityResults" && isRecord(node.tweet)
-          ? node.tweet
+          ? isRecord(node.mediaVisibilityResults)
+            ? { ...node.tweet, mediaVisibilityResults: node.mediaVisibilityResults }
+            : node.tweet
           : undefined;
     if (tweet !== undefined) {
       const post = read(tweet, inAd, context);

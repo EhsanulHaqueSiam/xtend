@@ -27,6 +27,7 @@ import type {
   EngineSpace,
   EngineSpacePerson,
   EngineStatLine,
+  EngineTombstone,
   EngineTrend,
   EngineUser,
   EngineViewer,
@@ -357,12 +358,84 @@ function encodeCard(p: EnginePost): Json {
   };
 }
 
-/** One post as X's `Tweet` result; `quoted` nests the post it quotes, as X does. */
+/** The categories X's media warnings name, by the word X's cover shows for each. */
+const WARNING_KEYS: Readonly<Record<string, string>> = {
+  Nudity: "adult_content",
+  Violence: "graphic_violence",
+  "Sensitive content": "other",
+};
+const FLAGGED_BY_AUTHOR = "The post author flagged this post as showing sensitive content.";
+
+/**
+ * How X marks a post's media for its cover: the author's categories on each media item, X's
+ * `possibly_sensitive` alone, or else X's own interstitial, which rides the visibility wrapper
+ * (`tweetItem` adds it).
+ */
+function sensitiveShape(p: EnginePost) {
+  const s = p.sensitive;
+  if (s === undefined) return { possibly: false, warning: null, interstitial: null };
+  const names = s.title.replace(/^Content warning: /, "").split(/, and |, | and /);
+  const keys = names.map((n) => WARNING_KEYS[n]);
+  if (s.text === FLAGGED_BY_AUTHOR && keys.every((k) => k !== undefined))
+    return {
+      possibly: true,
+      warning: Object.fromEntries(keys.map((k) => [k, true])),
+      interstitial: null,
+    };
+  if (s.title === "Content warning:") return { possibly: true, warning: null, interstitial: null };
+  return {
+    possibly: false,
+    warning: null,
+    interstitial: {
+      opacity: 0.6,
+      title: { text: s.title },
+      text: { rtl: false, text: s.text, entities: [] },
+    },
+  };
+}
+
+/** X's TweetTombstone or TweetUnavailable for a post X answers in its place. */
+function encodeGone(t: Pick<EngineTombstone, "text" | "link">): Json {
+  const reason = Object.entries(UNAVAILABLE_REASONS).find(([, text]) => text === t.text)?.[0];
+  return reason !== undefined && t.link === null
+    ? { __typename: "TweetUnavailable", reason }
+    : {
+        __typename: "TweetTombstone",
+        tombstone: { __typename: "TextTombstone", text: richText(t) },
+      };
+}
+
+/** X's TweetUnavailable reasons mock X sends, by X's words for each. */
+const UNAVAILABLE_REASONS: Readonly<Record<string, string>> = {
+  Suspended: "This post is from a suspended account.",
+  Protected: "This post is from a protected account.",
+};
+
+/** A tombstone's words as X's rich text, its "Learn more" a URL entity. */
+const richText = (t: Pick<EngineTombstone, "text" | "link">) => ({
+  rtl: false,
+  text: t.text,
+  entities:
+    t.link === null
+      ? []
+      : [
+          {
+            fromIndex: t.link.range[0],
+            toIndex: t.link.range[1],
+            ref: { type: "TimelineUrl", url: t.link.url, urlType: "ExternalUrl" },
+          },
+        ],
+});
+
+/**
+ * One post as X's `Tweet` result, with the nested quote or X's answer in its place.
+ */
 export function encodeTweet(
   p: EnginePost,
   users: ReadonlyMap<string, EngineUser>,
   quoted?: EnginePost,
 ): Json {
+  const sensitive = sensitiveShape(p);
   // X's raw text: the "Replying to" handles first, the media and quote links last.
   const lead = p.replyingTo.map((h) => `@${h} `).join("");
   const mediaLinks = p.media.map((_, i) => `https://t.co/m${p.postId}x${i}`);
@@ -428,9 +501,14 @@ export function encodeTweet(
         },
       },
     })),
-    ...when(quoted !== undefined, () => ({
+    ...when(quoted !== undefined && p.quotedUnavailable === undefined, () => ({
       quoted_status_result: { result: encodeTweet(quoted!, users) },
     })),
+    ...(p.quotedUnavailable === undefined
+      ? {}
+      : {
+          quoted_status_result: { result: encodeGone(p.quotedUnavailable) },
+        }),
     legacy: {
       id_str: p.postId,
       created_at: xDate(p.createdAt),
@@ -448,6 +526,9 @@ export function encodeTweet(
             media_url_https: m.url,
             original_info: { width: m.width, height: m.height },
             ...when(m.altText !== null, () => ({ ext_alt_text: m.altText })),
+            ...when(sensitive.warning !== null, () => ({
+              sensitive_media_warning: sensitive.warning,
+            })),
             ...when(m.kind !== "photo", () => ({
               video_info: {
                 ...when(m.durationMs !== null, () => ({ duration_millis: m.durationMs })),
@@ -465,6 +546,7 @@ export function encodeTweet(
       reply_count: p.metrics.replies,
       quote_count: p.metrics.quotes,
       bookmark_count: p.metrics.bookmarks,
+      ...when(sensitive.possibly, () => ({ possibly_sensitive: true })),
       favorited: p.liked,
       retweeted: p.reposted,
       bookmarked: p.bookmarked,
@@ -532,12 +614,34 @@ function encodeArticleBody(body: EngineArticle): Json {
 interface Encoder {
   readonly users: ReadonlyMap<string, EngineUser>;
   readonly posts: ReadonlyMap<string, EnginePost>;
+  readonly tombstones: ReadonlyMap<string, EngineTombstone>;
 }
 
 /** A timeline item for a post: a repost in its reposter's wrapper, other context as X's line. */
 function tweetItem(p: EnginePost, x: Encoder): Json {
   const quoted = p.quotedId === null ? undefined : x.posts.get(p.quotedId);
-  const tweet = encodeTweet(p, x.users, quoted);
+  const plain = encodeTweet(p, x.users, quoted);
+  // X's notice over the whole post, and X's own blur for its media, ride a visibility wrapper.
+  const notice = x.tombstones.get(p.postId);
+  const interstitial = sensitiveShape(p).interstitial;
+  const tweet =
+    notice?.reveal == null && interstitial === null
+      ? plain
+      : {
+          __typename: "TweetWithVisibilityResults",
+          tweet: plain,
+          ...when(notice?.reveal != null, () => ({
+            tweetInterstitial: {
+              __typename: "ContextualTweetInterstitial",
+              displayType: "EntireTweet",
+              text: richText(notice!),
+              revealText: { rtl: false, text: notice!.reveal, entities: [] },
+            },
+          })),
+          ...when(interstitial !== null, () => ({
+            mediaVisibilityResults: { blurred_image_interstitial: interstitial },
+          })),
+        };
   const reposter =
     p.context?.type === "Retweet"
       ? [...x.users.values()].find((u) => u.handle === p.context!.handle)
@@ -1253,7 +1357,8 @@ const radarTweet = (p: EnginePost, users: ReadonlyMap<string, EngineUser>): Json
 
 function timelineEntries(batch: EngineBatch, users: ReadonlyMap<string, EngineUser>) {
   const posts = new Map(batch.posts.map((p) => [p.postId, p]));
-  const x: Encoder = { users, posts };
+  const tombstones = new Map((batch.tombstones ?? []).map((t) => [t.id, t]));
+  const x: Encoder = { users, posts, tombstones };
   const entries: Array<Json> = [];
   if (batch.top !== null) entries.push(cursorEntry("Top", batch.top));
   if (batch.prompt !== undefined)
@@ -1274,11 +1379,27 @@ function timelineEntries(batch: EngineBatch, users: ReadonlyMap<string, EngineUs
   }
   const inBox = new Set([...boxed.values()].flat().map((p) => p.postId));
   const listed = batch.order.flatMap((id) =>
-    inBox.has(id) ? [] : (posts.get(id) ?? modules.get(id) ?? []),
+    inBox.has(id) ? [] : (posts.get(id) ?? modules.get(id) ?? tombstones.get(id) ?? []),
   );
   for (const run of runs(listed, (e) => ("postId" in e ? (e.conversation?.id ?? null) : null))) {
     const first = run.items[0]!;
-    if (!("postId" in first) && first.userIds.length === 0)
+    if ("reveal" in first)
+      // X's answer in a post's place: by the post's id where X names one, else X's own row.
+      entries.push(
+        /^\d+$/.test(first.id)
+          ? item(`tweet-${first.id}`, {
+              itemType: "TimelineTweet",
+              __typename: "TimelineTweet",
+              tweet_results: { result: encodeGone(first) },
+            })
+          : item(first.id, {
+              itemType: "TimelineTombstone",
+              __typename: "TimelineTombstone",
+              tombstoneDisplayType: "Inline",
+              tombstoneInfo: { text: "", richText: richText(first) },
+            }),
+      );
+    else if (!("postId" in first) && first.userIds.length === 0)
       entries.push(
         moduleEntry(
           first.id,

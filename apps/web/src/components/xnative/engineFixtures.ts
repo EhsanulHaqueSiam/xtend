@@ -3418,9 +3418,78 @@ export function synth(): Readonly<Record<string, Fixture>> {
     ],
   };
 
+  // A post page with X's covers and rows in a post's place: a deleted post above, media the
+  // author flagged, a quote of a suspended account's post, a reply under X's notice, and media X
+  // flags itself. Built last so every other fixture keeps its ids.
+  const deletedParent = "700000000991";
+  const suspendedQuote = "700000000992";
+  const flagged = say(1, "Storm footage from the harbour this morning.", 30, {
+    media: [photo("harbour")],
+    hasMedia: true,
+    isReply: true,
+    replyToId: deletedParent,
+    replyingTo: [PEOPLE[5]!.handle],
+    sensitive: {
+      title: "Content warning: Violence",
+      text: "The post author flagged this post as showing sensitive content.",
+    },
+  });
+  const under = (n: number, text: string, minutes: number, extra: Partial<EnginePost> = {}) =>
+    say(n, text, minutes, {
+      isReply: true,
+      replyToId: flagged.postId,
+      replyingTo: [flagged.author.handle],
+      ...extra,
+    });
+  const quoting = under(4, "Same harbour, an hour earlier.", 20, {
+    quotedId: suspendedQuote,
+    quotedUnavailable: { text: "This post is from a suspended account.", link: null },
+  });
+  const noticed = under(6, "Stay away from the pier today.", 12);
+  const possibly = under(7, "The view from the hill.", 8, {
+    media: [photo("hill")],
+    hasMedia: true,
+    sensitive: {
+      title: "Content warning:",
+      text: "The following may contain sensitive material",
+    },
+  });
+  const rulesNotice = "This post violated the X Rules. Learn more";
+  const sensitive: Fixture = {
+    meta: meta(
+      "sensitive",
+      "A post page with X's sensitive media covers and its rows for unavailable posts",
+      [`/post/${flagged.postId}?h=${flagged.author.handle}`],
+    ),
+    batches: [
+      batch("TweetDetail", flagged.postId, [flagged, quoting, noticed, possibly], {
+        users: PEOPLE,
+        order: [deletedParent, flagged.postId, quoting.postId, noticed.postId, possibly.postId],
+        tombstones: [
+          {
+            id: deletedParent,
+            text: "This post was deleted by the post author. Learn more",
+            link: { range: [42, 52], url: "https://help.x.com/rules-and-policies/notices-on-x" },
+            reveal: null,
+          },
+          {
+            id: noticed.postId,
+            text: rulesNotice,
+            link: {
+              range: [rulesNotice.indexOf("Learn more"), rulesNotice.length],
+              url: "https://help.x.com/rules-and-policies/notices-on-x",
+            },
+            reveal: "View",
+          },
+        ],
+      }),
+    ],
+  };
+
   return {
     home,
     post,
+    sensitive,
     article,
     profile,
     notifications,

@@ -54,8 +54,10 @@ import type {
   EngineSoccerPlayer,
   EngineSoccerSide,
   EngineSpace,
+  EngineSensitive,
   EngineSpacePerson,
   EngineStatLine,
+  EngineTombstone,
   EngineTrend,
   EngineUser,
   EngineViewer,
@@ -453,6 +455,149 @@ function shownText(text: string, replyingTo: ReadonlyArray<string>, hidden: Read
   return shown;
 }
 
+/** X's names for the categories an author flags their media with, in X's order. */
+const WARNINGS = [
+  ["adult_content", "Nudity"],
+  ["graphic_violence", "Violence"],
+  ["other", "Sensitive content"],
+] as const;
+
+/**
+ * X's cover over a post's media (sensitive-media-warnings in X's web client): the categories
+ * the author flagged on any of it, else X's own interstitial, else X's `possibly_sensitive`.
+ * Only media is covered, so a post without any has none.
+ */
+function readSensitive(
+  tweet: Json,
+  legacy: Json,
+  media: ReadonlyArray<unknown>,
+): EngineSensitive | undefined {
+  if (media.length === 0) return undefined;
+  const names = WARNINGS.flatMap(([key, name]) =>
+    media.some((m) => {
+      const warning = record(m).sensitive_media_warning ?? record(m).ext_sensitive_media_warning;
+      return record(warning)[key] === true;
+    })
+      ? [name]
+      : [],
+  );
+  if (names.length > 0)
+    return {
+      title: `Content warning: ${names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`}`,
+      text: "The post author flagged this post as showing sensitive content.",
+    };
+  const blur = record(record(tweet.mediaVisibilityResults).blurred_image_interstitial);
+  const title = asString(record(blur.title).text) ?? asString(blur.title);
+  const text = asString(record(blur.text).text) ?? asString(blur.text);
+  if (title !== undefined || text !== undefined) return { title: title ?? "", text: text ?? "" };
+  return legacy.possibly_sensitive === true
+    ? { title: "Content warning:", text: "The following may contain sensitive material" }
+    : undefined;
+}
+
+/** X's words for a post it answers as TweetUnavailable, by its reason (X's unavailable-message). */
+const UNAVAILABLE: Readonly<Record<string, string>> = {
+  Bounced: "This post violated the X Rules.",
+  BounceDeleted: "This post violated the X Rules.",
+  ExclusiveTweet: "This post is only available to Subscribers.",
+  NsfwLoggedOut: "Log in to view this post.",
+  NsfwViewerHasNoStatedAge: "This post may contain sensitive content.",
+  NsfwViewerIsUnderage: "This post may contain sensitive content.",
+  PremiumTweet: "This post is only available to Subscribers.",
+  Protected: "This post is from a protected account.",
+  Suspended: "This post is from a suspended account.",
+};
+const NOT_AVAILABLE = "This post is unavailable.";
+
+/** A tombstone's words from X's rich text, with its "Learn more" link when X sends one. */
+function tombstoneText(
+  richText: Json,
+  reveal: string | null = null,
+  fallback = NOT_AVAILABLE,
+): Omit<EngineTombstone, "id"> {
+  const text = asString(richText.text) || fallback;
+  for (const entity of arr(richText.entities)) {
+    const { fromIndex: from, toIndex: to, ref } = record(entity);
+    const url = asString(record(ref).url);
+    if (
+      url?.startsWith("https://") &&
+      typeof from === "number" &&
+      Number.isInteger(from) &&
+      typeof to === "number" &&
+      Number.isInteger(to) &&
+      from >= 0 &&
+      to > from &&
+      to <= text.length
+    )
+      return { text, link: { range: [from, to], url }, reveal };
+  }
+  return { text, link: null, reveal };
+}
+
+/** X's row for a post result it sends in a post's place: a TweetTombstone or a TweetUnavailable. */
+function resultTombstone(value: Json): Omit<EngineTombstone, "id"> | undefined {
+  if (value.__typename === "TweetTombstone")
+    return tombstoneText(record(record(value.tombstone).text));
+  if (value.__typename === "TweetUnavailable") {
+    const reason = asString(value.reason) ?? "";
+    return {
+      text: Object.hasOwn(UNAVAILABLE, reason) ? UNAVAILABLE[reason]! : NOT_AVAILABLE,
+      link: null,
+      reveal: null,
+    };
+  }
+  return undefined;
+}
+
+/**
+ * X's row for a timeline entry (or a module's item) in a post's place: its result unavailable,
+ * X's own TimelineTombstone, or X's notice over the whole post with its View. Named by the post
+ * id in X's entry id (`tweet-<id>`, `…-tweet-<id>`), else the entry id.
+ */
+function entryTombstone(entry: Json): EngineTombstone | undefined {
+  const entryId = asString(entry.entryId);
+  if (entryId === undefined) return undefined;
+  const content = record(record(entry.content).itemContent ?? record(entry.item).itemContent);
+  const entryPostId = /(?:^|-)tweet-(\d{1,25})$/.exec(entryId)?.[1] ?? entryId;
+  if (content.itemType === "TimelineTombstone") {
+    // X draws a NonCompliant one as the post itself.
+    if (content.tombstoneDisplayType === "NonCompliant") return undefined;
+    const info = record(content.tombstoneInfo);
+    const nestedId = listedId(record(content.tombstonedTweet));
+    const reveal =
+      nestedId === undefined ? null : asString(record(info.richRevealText).text) || null;
+    return {
+      id: nestedId ?? entryPostId,
+      ...tombstoneText(record(info.richText), reveal, asString(info.text) || NOT_AVAILABLE),
+    };
+  }
+  if (content.itemType !== "TimelineTweet") return undefined;
+  const value = result(content.tweet_results);
+  const gone = resultTombstone(value);
+  if (gone !== undefined) return { id: entryPostId, ...gone };
+  const notice = record(value.tweetInterstitial);
+  const postId = listedId(content);
+  if (notice.displayType !== "EntireTweet" || postId === undefined) return undefined;
+  return {
+    id: postId,
+    ...tombstoneText(record(notice.text), asString(record(notice.revealText).text) || null),
+  };
+}
+
+function directTombstone(op: string, variables: Json, body: Json): EngineTombstone | undefined {
+  if (op !== "TweetDetail" && op !== "TweetResultByRestId") return undefined;
+  if (variables.cursor) return undefined;
+  const id = asString(variables.focalTweetId ?? variables.tweetId);
+  if (id === undefined || !X_ID.test(id)) return undefined;
+  const gone = resultTombstone(result(record(body.data).tweetResult));
+  if (gone !== undefined) return { id, ...gone };
+  // StatusNotFound is X's explicit answer for a missing TweetDetail.
+  const errors = arr(body.errors);
+  return errors.length === 1 && record(errors[0]).code === 144
+    ? { id, text: NOT_AVAILABLE, link: null, reveal: null }
+    : undefined;
+}
+
 function readEnginePost(
   tweet: Json,
   promoted: boolean,
@@ -482,6 +627,8 @@ function readEnginePost(
   const text = shownText(post.text, replyingTo, hidden);
   const styles = readStyles(tweet, post.text, text);
   const edits = readEdits(tweet);
+  const sensitive = readSensitive(tweet, legacy, mediaItems);
+  const quotedGone = resultTombstone(result(tweet.quoted_status_result));
   return {
     ...(styles.length === 0 ? {} : { styles }),
     translation: readTranslation(tweet, replyingTo, hidden),
@@ -511,6 +658,10 @@ function readEnginePost(
       record(record(tweet.content_disclosure).ai_generated_disclosure).has_ai_generated_media ===
       true,
     ...(space === undefined ? {} : { spaceId: space }),
+    ...(sensitive === undefined ? {} : { sensitive }),
+    ...(quotedGone === undefined
+      ? {}
+      : { quotedUnavailable: { text: quotedGone.text, link: quotedGone.link } }),
   };
 }
 
@@ -2780,6 +2931,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   const sections: Array<EnginePeopleSection> = [];
   const order: Array<string> = [];
   const modules: Array<EngineModule> = [];
+  const tombstones = new Map<string, EngineTombstone>();
   const conversations = new Map<string, NonNullable<EnginePost["conversation"]>>();
   const trends: Array<EngineTrend> = [];
   const notifications: Array<EngineNotification> = [];
@@ -2811,6 +2963,12 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     }
     if (!isRecord(node)) continue;
     const type = node.itemType;
+    // Listed before the entry's post, so a post under X's notice is listed in the entry's place.
+    const listedGone = entryTombstone(node);
+    if (listedGone !== undefined && !tombstones.has(listedGone.id)) {
+      tombstones.set(listedGone.id, listedGone);
+      if (!order.includes(listedGone.id)) order.push(listedGone.id);
+    }
     if (type === "TimelineTweet") {
       const id = listedId(node);
       if (id !== undefined && !order.includes(id)) order.push(id);
@@ -2928,6 +3086,11 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     for (let i = values.length - 1; i >= 0; i--)
       stack.push({ node: values[i], group: header ?? group });
   }
+  const missing = directTombstone(op, variables, record(body));
+  if (missing !== undefined && !tombstones.has(missing.id)) {
+    tombstones.set(missing.id, missing);
+    if (!order.includes(missing.id)) order.push(missing.id);
+  }
   // A List's own page names it in its header.
   if (op === "ListByRestId") {
     const list = readList({ list: data.list }, null);
@@ -3020,6 +3183,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     sections,
     order,
     modules,
+    ...(tombstones.size === 0 ? {} : { tombstones: [...tombstones.values()] }),
     trends,
     notifications,
     lists,
@@ -3910,6 +4074,23 @@ export function renderProfileSave(url: string, body: unknown): EngineBatch | nul
   };
 }
 
+/**
+ * X's account settings, which X's page reads on load and answers each change of with (REST, on
+ * x.com's /i/api or api.x.com).
+ */
+export const isAccountSettingsUrl = (url: string) =>
+  /^https:\/\/(?:x\.com\/i\/api|api\.(?:x|twitter)\.com)\/1\.1\/account\/settings\.json(?:\?|$)/.test(
+    url,
+  );
+
+/** The viewer's own X setting for sensitive media, from X's account settings; null for an error. */
+export function renderAccountSettings(body: unknown): EngineBatch | null {
+  const show = record(body).display_sensitive_media;
+  return typeof show === "boolean"
+    ? { ...renderEngineBatch("AccountSettings", {}, {}), showSensitive: show }
+    : null;
+}
+
 /** A batch for X's call `op` that carries nothing a list draws. */
 const bare = (op: string): EngineBatch => ({
   op,
@@ -3965,6 +4146,8 @@ export const hasEngineContent = (b: EngineBatch) =>
   (b.key !== null && (b.op === "CommunitiesSearchQuery" || HUB_SEARCH_POSTS.test(b.op))) ||
   // A profile's people page X answered with nobody (no verified followers): the screen says so.
   (b.key !== null && PEOPLE_PAGES.test(b.op)) ||
+  (b.tombstones?.length ?? 0) > 0 ||
+  b.showSensitive !== undefined ||
   b.homeTabs !== null ||
   b.exploreTabs !== null ||
   b.viewer !== null ||
