@@ -19,6 +19,21 @@ import type { ObservedPost } from "./observation.ts";
  * Owned by the desktop area.
  */
 
+/**
+ * One step of filling X's Article editor (`toSessionParts`): text blocks as one paste of HTML, or
+ * a photo set (or video) or a GIF placed through X's own Insert menu, with X's caption.
+ */
+export const ArticlePart = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("paste"), html: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("media"),
+    paths: Schema.Array(Schema.String),
+    caption: Schema.String,
+  }),
+  Schema.Struct({ kind: Schema.Literal("gif"), gif: PickedGif, caption: Schema.String }),
+]);
+export type ArticlePart = typeof ArticlePart.Type;
+
 export const DesktopCommand = Schema.Union([
   Schema.Struct({ type: Schema.Literal("sessionScreenshot") }),
   /** Drives x.com's own composer in the session view; honoured only when settings.sessionPostingEnabled. */
@@ -56,13 +71,13 @@ export const DesktopCommand = Schema.Union([
   Schema.Struct({ type: Schema.Literal("sessionDm"), userId: XId, text: Schema.String }),
   /**
    * Publishes an Article through X's own editor (same setting as sessionPost): X's create, the
-   * title typed, the cover through X's own upload, the body as one paste (`toPasteHtml`), then X's
-   * Publish and its dialog's, with who can reply and the caption set there.
+   * title typed, the cover through X's own upload, the body's parts in order, then X's Publish and
+   * its dialog's, with who can reply and the caption set there.
    */
   Schema.Struct({
     type: Schema.Literal("sessionArticle"),
     title: Schema.String,
-    html: Schema.String,
+    parts: Schema.Array(ArticlePart),
     coverPath: Schema.optional(Schema.String),
     replySettings: Schema.optional(ReplySettings),
     caption: Schema.optional(Schema.String),
@@ -83,8 +98,9 @@ export const DESKTOP_COMMAND_LIMIT_MS = {
   sessionEditPost: 60_000,
   sessionLike: 30_000,
   sessionDm: 45_000,
-  // X saves an Article's content a few seconds after the last change, and the cover uploads first.
-  sessionArticle: 180_000,
+  // X saves an Article's content a few seconds after the last change; the cover and every photo
+  // set or video in the body upload through X's editor first.
+  sessionArticle: 600_000,
 } satisfies Record<DesktopCommand["type"], number>;
 
 export const DesktopCommandResult = Schema.Union([

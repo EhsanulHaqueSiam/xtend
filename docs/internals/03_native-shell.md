@@ -142,10 +142,14 @@ Articles page (ArticleEntitiesSlice) and its preview (ArticleEntityResultByRestI
 is Draft.js and saves every change a few seconds after it (ArticleEntityUpdateContent), so
 anything typed into it is X's at once: Xtend never edits an X draft. Publish now
 (`articleThroughEditor` in the desktop's commands, for the click) presses X's pen for a fresh
-draft, types the title, puts the cover through X's own file input and crop dialog, and pastes
-the body once as HTML (`toPasteHtml`): X's paste handler keeps paragraphs, Heading, Subheading,
-quotes, lists, bold, italic, strikethrough and links, and drops atomic blocks, which is why a
-body with code, LaTeX, a divider or a post goes out through the API instead. Publish stays off
+draft, types the title, puts the cover through X's own file input and crop dialog, and fills
+the body in order (`toSessionParts`): each run of text pasted as HTML with the caret at the end,
+each photo set and GIF placed there through X's Insert menu (Media's dialog and its own file
+input, or X's GIF search, the tile found again by its id) with X's caption under it. X's paste
+handler keeps paragraphs, Heading, Subheading, quotes, lists, bold, italic, strikethrough and
+links, and drops atomic blocks, which is why a body with code, LaTeX, a divider or a post goes
+out through the API instead. A GIF block keeps the query and id it was picked with for that
+search; the API has no GIF entity, so a GIF goes out only this way. Publish stays off
 until X has saved. X's two Publish buttons have no test id, only X's word. The engine is usually
 narrow, where X draws its compact layout: the crop step and the Publish sheet are whole routes, not
 dialogs, so their parts are found by their own names; the sheet's Publish is pressed only inside a

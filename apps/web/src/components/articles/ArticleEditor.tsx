@@ -1,7 +1,8 @@
 import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   ARTICLE_LIMITS,
-  ARTICLE_MEDIA_BLOCKED,
+  ARTICLE_GIF_REPICK,
+  articleApiMediaBlocker,
   ARTICLE_TITLE_RECOMMENDED,
   type ArticleAssistMode,
   type ArticleBlock,
@@ -699,25 +700,31 @@ function Editor({
   };
 
   const blocker = articleBlocker(title, body);
-  // A link preview goes out as its link, which X's paste and its API both take.
-  const atomic = blocks.some((b) => !isTextBlock(b) && b.kind !== "link");
-  const inlineMedia = blocks.some((b) => b.kind === "media" || b.kind === "gif");
-  const mediaCount =
-    media.filter((m) => m.blockIndex > 0).length + blocks.filter((b) => b.kind === "gif").length;
-  // X's draft and publish requests, and the cover's upload.
+  // A link preview goes out as its link, which X's paste and its API both take; X's Insert menu
+  // places photo sets and GIFs.
+  const atomic = blocks.some(
+    (b) => !isTextBlock(b) && b.kind !== "link" && b.kind !== "media" && b.kind !== "gif",
+  );
+  const bodyMedia = media.filter((m) => m.blockIndex > 0);
+  const mediaCount = bodyMedia.length + blocks.filter((b) => b.kind === "gif").length;
+  const apiMedia = articleApiMediaBlocker(body, media);
+  // X's draft and publish requests, and the uploads of the cover and the body's photos.
   const apiUsd =
     quote === null || rates === null
       ? null
-      : quote.articleUsd * 2 + (cover === undefined ? 0 : mediaCostUsd(rates, cover));
+      : [...(cover === undefined ? [] : [cover]), ...bodyMedia].reduce(
+          (usd, m) => usd + mediaCostUsd(rates, m),
+          quote.articleUsd * 2,
+        );
   // Why X's own editor cannot take it now; then the X API at its price is the way out instead.
   const laneBlock = !isElectron
     ? "Publish now needs X's editor, which runs in the desktop app"
     : !sessionLane
       ? "Session actions are off in Settings, X session"
-      : inlineMedia
-        ? ARTICLE_MEDIA_BLOCKED
-        : atomic
-          ? "Code, Markdown, LaTeX, dividers and posts go out through the X API: X's editor takes them only from its own Insert menu"
+      : atomic
+        ? "Code, Markdown, LaTeX, dividers and posts go out through the X API: X's editor takes them only from its own Insert menu"
+        : blocks.some((b) => b.kind === "gif" && b.pick === null)
+          ? ARTICLE_GIF_REPICK
           : null;
   const upsell = access === false ? "X shows Articles only with Premium: Upgrade to unlock" : null;
   // Why each way out cannot run now; null when it can. Publish now goes through X's own editor.
@@ -729,7 +736,7 @@ function Editor({
       cost: <Cost label="free" />,
       blocked: upsell ?? laneBlock ?? blocker,
     },
-    ...(laneBlock === null || upsell !== null || inlineMedia
+    ...(laneBlock === null || upsell !== null
       ? []
       : [
           {
@@ -737,7 +744,7 @@ function Editor({
             label: "Publish now through the X API",
             detail: "No caption, everyone can reply · X API",
             cost: apiUsd === null ? <Cost label="…" /> : <Cost usd={apiUsd} />,
-            blocked: blocker ?? apiBlock(inlineMedia, replySettings, apiUsd),
+            blocked: blocker ?? apiBlock(apiMedia, replySettings, apiUsd),
           },
         ]),
     {
@@ -748,14 +755,14 @@ function Editor({
           ? "Next free slot · X API"
           : `Next slot, ${fmtWhen(context.nextSlot)} · X API`,
       cost: apiUsd === null ? <Cost label="…" /> : <Cost usd={apiUsd} />,
-      blocked: blocker ?? apiBlock(inlineMedia, replySettings, apiUsd),
+      blocked: blocker ?? apiBlock(apiMedia, replySettings, apiUsd),
     },
     {
       id: "schedule",
       label: "Schedule",
       detail: "Pick a time · X API",
       cost: apiUsd === null ? <Cost label="…" /> : <Cost usd={apiUsd} />,
-      blocked: blocker ?? apiBlock(inlineMedia, replySettings, apiUsd),
+      blocked: blocker ?? apiBlock(apiMedia, replySettings, apiUsd),
     },
   ];
   const titleCount = charCount(title);
@@ -1149,8 +1156,8 @@ function Editor({
       {gifOpen ? (
         <GifPicker
           onClose={() => setGifOpen(false)}
-          onPick={(gif) => {
-            insert({ kind: "gif", url: gif.url, caption: "" });
+          onPick={(gif, query) => {
+            insert({ kind: "gif", url: gif.url, caption: "", pick: { id: gif.id, query } });
             setGifOpen(false);
           }}
         />
@@ -1189,9 +1196,9 @@ const sameOutcome = (o: Outcome, d: Draft | null) => {
   );
 };
 
-const apiBlock = (inlineMedia: boolean, replies: ReplySettings, usd: number | null) =>
-  inlineMedia
-    ? ARTICLE_MEDIA_BLOCKED
+const apiBlock = (media: string | null, replies: ReplySettings, usd: number | null) =>
+  media !== null
+    ? media
     : replies !== "everyone"
       ? "Through the X API everyone can reply: Publish now sets who can reply"
       : usd === null

@@ -1,5 +1,5 @@
 import {
-  ARTICLE_MEDIA_BLOCKED,
+  ARTICLE_GIF_REPICK,
   ComposeError,
   type Draft,
   type DraftMedia,
@@ -152,14 +152,17 @@ it("holds back what X would refuse, in X's words, and what each lane cannot carr
     alt: "",
     position: 0,
   };
+  const photo = { ...cover, id: "m2", blockIndex: 1, path: "/m/desk.png" };
   await using screen = await render(editor("a1"), {
-    service: service(() => [article({ body: "It worked.\n\n---", media: [cover] })]),
+    service: service(() => [
+      article({ body: "It worked.\n\n---\n\n![](media:1)", media: [cover, photo] }),
+    ]),
   });
-  // X's paste drops a divider, so the X API carries it, its cover uploaded at its price.
+  // X's paste drops a divider, so the X API carries it, its cover and photo uploaded at their price.
   await expect.element(screen.getByText(/go out through the X API/).first()).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: /^Publish$/ }));
   const ways = page.getByRole("list", { name: "Ways out" });
-  await expect.element(ways.getByRole("button", { name: /^Queue.*\$0\.025$/ })).toBeEnabled();
+  await expect.element(ways.getByRole("button", { name: /^Queue.*\$0\.04$/ })).toBeEnabled();
 });
 
 it("draws X's media blocks: a GIF, a photo set picked from Insert with its caption, and Delete takes its files", async () => {
@@ -202,9 +205,14 @@ it("draws X's media blocks: a GIF, a photo set picked from Insert with its capti
   });
   const column = page.elementLocator(screen.container.querySelector('[data-x="column"]')!);
   await expect.element(column.getByText("GIF", { exact: true })).toBeVisible();
-  // Neither X's paste nor the X API takes them yet, and the editor says so before a click.
-  await expect.element(screen.getByText(ARTICLE_MEDIA_BLOCKED).first()).toBeVisible();
+  // X's API has no GIF, and X's editor cannot find one saved without its search: both say so.
+  await expect.element(screen.getByText(ARTICLE_GIF_REPICK).first()).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: /^Publish$/ }));
+  await expect
+    .element(page.getByText(/^GIFs in the body go out only through Publish now/).first())
+    .toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Queue", exact: true })).toBeDisabled();
+  await userEvent.keyboard("{Escape}");
 
   await userEvent.click(screen.getByRole("textbox", { name: "Article body" }));
   await userEvent.click(screen.getByRole("button", { name: "Insert" }));

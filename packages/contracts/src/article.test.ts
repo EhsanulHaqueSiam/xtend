@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EngineArticleBlock } from "./desktop.ts";
 
 import {
+  articleApiMediaBlocker,
   articleBlocker,
   articleWords,
   copyLeavesOut,
@@ -11,7 +12,7 @@ import {
   readInline,
   serializeArticle,
   toContentState,
-  toPasteHtml,
+  toSessionParts,
   writeInline,
 } from "./article.ts";
 
@@ -29,7 +30,7 @@ const BODY = [
 describe("article body", () => {
   it("reads and writes every block X's editor makes, back to the same blocks", () => {
     const blocks = parseArticle(
-      `${BODY}\n\n---\n\n\`\`\`ts\nconst a = 1;\n\`\`\`\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n$$\nx^2\n$$\n\nhttps://x.com/jon/status/123\n\n![A [big] chart](media:2)\n\n![](https://media.giphy.com/a.gif)\n\n<https://e.com/a>\n\n\\![not](media:1)`,
+      `${BODY}\n\n---\n\n\`\`\`ts\nconst a = 1;\n\`\`\`\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n$$\nx^2\n$$\n\nhttps://x.com/jon/status/123\n\n![A [big] chart](media:2)\n\n![](https://media.giphy.com/a.gif)\n\n![Ha](https://media.giphy.com/b.gif "giphy_b cats \\"best\\"")\n\n<https://e.com/a>\n\n\\![not](media:1)`,
     );
     expect(blocks.map((b) => b.kind)).toEqual([
       "heading",
@@ -47,13 +48,21 @@ describe("article body", () => {
       "post",
       "media",
       "gif",
+      "gif",
       "link",
       "body",
     ]);
     expect(blocks[7]).toEqual({ kind: "body", text: "# not a heading" });
     expect(blocks.slice(13)).toEqual([
       { kind: "media", set: 2, caption: "A [big] chart" },
-      { kind: "gif", url: "https://media.giphy.com/a.gif", caption: "" },
+      // Saved before Xtend kept X's search with it, so nothing can find it in X's GIF search.
+      { kind: "gif", url: "https://media.giphy.com/a.gif", caption: "", pick: null },
+      {
+        kind: "gif",
+        url: "https://media.giphy.com/b.gif",
+        caption: "Ha",
+        pick: { id: "giphy_b", query: 'cats "best"' },
+      },
       { kind: "link", url: "https://e.com/a" },
       { kind: "body", text: "![not](media:1)" },
     ]);
@@ -137,18 +146,75 @@ describe("article body", () => {
         },
       ],
     });
-    expect(toPasteHtml("a\n\n<https://e.com/?q=1&b=2>")).toBe(
-      '<p>a</p><p><a href="https://e.com/?q=1&amp;b=2">https://e.com/?q=1&amp;b=2</a></p>',
-    );
-    expect(toPasteHtml("a\n\n![](media:1)")).toBeNull();
+    expect(toSessionParts("a\n\n<https://e.com/?q=1&b=2>", [])).toEqual([
+      {
+        kind: "paste",
+        html: '<p>a</p><p><a href="https://e.com/?q=1&amp;b=2">https://e.com/?q=1&amp;b=2</a></p>',
+      },
+    ]);
   });
 
-  it("pastes text blocks as the HTML X's editor keeps, and refuses atomic ones", () => {
-    expect(toPasteHtml("# T\n\n- a\n- b\n\n> q **b**")).toBe(
-      "<h1>T</h1><ul><li>a</li><li>b</li></ul><blockquote>q <strong>b</strong></blockquote>",
+  it("fills X's editor with pastes of text and its Insert menu's media and GIFs, in order", () => {
+    const paste = (html: string) => ({ kind: "paste", html });
+    expect(toSessionParts("# T\n\n- a\n- b\n\n> q **b**", [])).toEqual([
+      paste("<h1>T</h1><ul><li>a</li><li>b</li></ul><blockquote>q <strong>b</strong></blockquote>"),
+    ]);
+    expect(toSessionParts("a <b>&", [])).toEqual([paste("<p>a &lt;b&gt;&amp;</p>")]);
+    // A set's files in their order; the cover (set 0) is not the body's.
+    const media = [
+      { blockIndex: 1, position: 1, path: "/m/b.png" },
+      { blockIndex: 0, position: 0, path: "/m/cover.png" },
+      { blockIndex: 1, position: 0, path: "/m/a.png" },
+    ];
+    expect(
+      toSessionParts(
+        '![Desk](media:1)\n\n- a\n- b\n\n![](https://media.giphy.com/b.gif "giphy_b cats")\n\nend',
+        media,
+      ),
+    ).toEqual([
+      { kind: "media", paths: ["/m/a.png", "/m/b.png"], caption: "Desk" },
+      paste("<ul><li>a</li><li>b</li></ul>"),
+      { kind: "gif", gif: { id: "giphy_b", query: "cats" }, caption: "" },
+      paste("<p>end</p>"),
+    ]);
+    // X's paste drops other atomic blocks, and a GIF without X's search cannot be found again.
+    expect(toSessionParts("a <b>&\n\n---", [])).toBeNull();
+    expect(toSessionParts("![](https://media.giphy.com/a.gif)", [])).toBeNull();
+  });
+
+  it("gives X's API a photo set as its image entity, and refuses GIFs and videos there", () => {
+    const sets = new Map([[1, [{ mediaId: "m1", category: "tweet_image" }]]]);
+    expect(toContentState("![Desk](media:1)", sets)).toEqual({
+      blocks: [
+        {
+          text: " ",
+          type: "atomic",
+          entity_ranges: [{ key: 0, offset: 0, length: 1 }],
+          inline_style_ranges: [],
+        },
+      ],
+      entities: [
+        {
+          key: "0",
+          value: {
+            type: "image",
+            mutability: "immutable",
+            data: {
+              media_items: [{ media_id: "m1", media_category: "tweet_image" }],
+              caption: "Desk",
+            },
+          },
+        },
+      ],
+    });
+    const image = { blockIndex: 1, kind: "image" as const };
+    expect(articleApiMediaBlocker("![](media:1)", [image])).toBeNull();
+    expect(articleApiMediaBlocker("![](media:1)", [{ ...image, kind: "video" }])).toContain(
+      "Videos",
     );
-    expect(toPasteHtml("a <b>&\n\n---")).toBeNull();
-    expect(toPasteHtml("a <b>&")).toBe("<p>a &lt;b&gt;&amp;</p>");
+    expect(
+      articleApiMediaBlocker('![](https://media.giphy.com/b.gif "giphy_b cats")', []),
+    ).toContain("GIFs");
   });
 
   it("copies an X Article's blocks into a draft body", () => {

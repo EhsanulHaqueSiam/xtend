@@ -1,5 +1,5 @@
-import { charCount } from "./compose.ts";
-import type { EngineArticleBlock } from "./desktop.ts";
+import { charCount, type MediaKind, type PickedGif } from "./compose.ts";
+import type { ArticlePart, EngineArticleBlock } from "./desktop.ts";
 
 /**
  * An Xtend article draft's body. The draft stores it as Markdown (`Draft.body`), one block per
@@ -26,8 +26,16 @@ export type ArticleBlock =
    * draft's media whose `blockIndex` is `set` (1 and up; 0 is the cover), in `position` order.
    */
   | { readonly kind: "media"; readonly set: number; readonly caption: string }
-  /** A GIF from X's GIF search, by the URL X's tile showed. */
-  | { readonly kind: "gif"; readonly url: string; readonly caption: string }
+  /**
+   * A GIF from X's GIF search, by the URL X's tile showed, and the search that finds it again in
+   * X's own (null when saved without it).
+   */
+  | {
+      readonly kind: "gif";
+      readonly url: string;
+      readonly caption: string;
+      readonly pick: PickedGif | null;
+    }
   /** A link drawn as its preview card. */
   | { readonly kind: "link"; readonly url: string };
 
@@ -67,18 +75,31 @@ const PREFIX: Readonly<Record<string, string>> = {
 const MARKER = /^(#{1,2} |> |[-*] |\d+\. |```|\$\$|---$|\||\\|!\[|<https?:)/;
 
 const MEDIA_LINE = /^!\[(.*)\]\(media:(\d{1,4})\)$/;
-const GIF_LINE = /^!\[(.*)\]\((https:\/\/[^\s)]+)\)$/;
+// The title holds X's GIF id, then the query it was picked from, its quotes escaped.
+const GIF_LINE = /^!\[(.*)\]\((https:\/\/[^\s)"]+)(?: "(\S+) ((?:[^"\\]|\\.)*)")?\)$/;
 const LINK_LINE = /^<(https?:\/\/[^\s>]+)>$/;
 
-/**
- * Why an Article with images or GIFs in its body cannot go out from Xtend yet: X's editor takes
- * them only from its own Insert menu, and the X API lane uploads no media.
- */
-export const ARTICLE_MEDIA_BLOCKED = "Images and GIFs in the body cannot go out from Xtend yet";
+/** Why X's editor cannot place a GIF saved before Xtend kept the search X finds it in. */
+export const ARTICLE_GIF_REPICK =
+  "Pick the GIF again from Insert: Xtend saved it without X's search, where X's editor finds it";
 
-/** Whether the body has a block only X's own Insert menu can carry: a media set or a GIF. */
-export const hasArticleMedia = (body: string) =>
-  parseArticle(body).some((b) => b.kind === "media" || b.kind === "gif");
+/**
+ * Why X's API cannot take the body's media, or null when it can: its Articles take photo sets
+ * (`image` entities) but have no GIF entity, and name no video.
+ */
+export function articleApiMediaBlocker(
+  body: string,
+  media: ReadonlyArray<{ readonly blockIndex: number; readonly kind: MediaKind }>,
+): string | null {
+  const blocks = parseArticle(body);
+  const gif = blocks.some((b) => b.kind === "gif");
+  const video = blocks.some(
+    (b) => b.kind === "media" && media.some((m) => m.blockIndex === b.set && m.kind !== "image"),
+  );
+  return gif || video
+    ? `${gif && video ? "GIFs and videos" : gif ? "GIFs" : "Videos"} in the body go out only through Publish now: X's API takes photos`
+    : null;
+}
 
 /** The draft body's blocks. Blank lines only separate; unknown Markdown stays body text. */
 export function parseArticle(body: string): Array<ArticleBlock> {
@@ -114,7 +135,13 @@ export function parseArticle(body: string): Array<ArticleBlock> {
     const gif = media === null ? GIF_LINE.exec(line) : null;
     const link = LINK_LINE.exec(line);
     if (media !== null) out.push({ kind: "media", set: Number(media[2]), caption: media[1]! });
-    else if (gif !== null) out.push({ kind: "gif", url: gif[2]!, caption: gif[1]! });
+    else if (gif !== null)
+      out.push({
+        kind: "gif",
+        url: gif[2]!,
+        caption: gif[1]!,
+        pick: gif[3] === undefined ? null : { id: gif[3], query: gif[4]!.replace(/\\(.)/g, "$1") },
+      });
     else if (link !== null) out.push({ kind: "link", url: link[1]! });
     else if (line === "---") out.push({ kind: "divider" });
     else if (embeddedPostId(line) !== null) out.push({ kind: "post", url: line.trim() });
@@ -163,8 +190,11 @@ function blockLine(b: ArticleBlock, n: number): string {
       return b.url;
     case "media":
       return `![${b.caption.replaceAll("\n", " ")}](media:${b.set})`;
-    case "gif":
-      return `![${b.caption.replaceAll("\n", " ")}](${b.url})`;
+    case "gif": {
+      const query = b.pick?.query.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+      const title = b.pick === null ? "" : ` "${b.pick.id} ${query}"`;
+      return `![${b.caption.replaceAll("\n", " ")}](${b.url}${title})`;
+    }
     case "link":
       // An empty one, like an empty post, drops out of the body.
       return b.url.trim() === "" ? "" : `<${b.url.trim()}>`;
@@ -467,21 +497,29 @@ const linkLine = (url: string): InlineText => ({
   links: [{ offset: 0, length: [...url].length, url }],
 });
 
-/** X's API content state for the body: the Draft.js blocks and entities POST /2/articles/draft takes. */
-export function toContentState(body: string) {
+/** An image uploaded through X's API, as an Article's cover or photo set names it. */
+export interface ArticleUpload {
+  readonly mediaId: string;
+  readonly category: string;
+}
+
+/**
+ * X's API content state for the body: the Draft.js blocks and entities POST /2/articles/draft
+ * takes. `sets` holds each photo set's uploads, by set; a set without them is left out.
+ */
+export function toContentState(
+  body: string,
+  sets: ReadonlyMap<number, ReadonlyArray<ArticleUpload>> = new Map(),
+) {
   const entities: Array<{
     readonly key: string;
     readonly value: {
       readonly type: string;
       readonly mutability: "mutable" | "immutable";
-      readonly data: Record<string, string>;
+      readonly data: EntityData;
     };
   }> = [];
-  const entity = (
-    type: string,
-    mutability: "mutable" | "immutable",
-    data: Record<string, string>,
-  ) => {
+  const entity = (type: string, mutability: "mutable" | "immutable", data: EntityData) => {
     entities.push({ key: String(entities.length), value: { type, mutability, data } });
     return entities.length - 1;
   };
@@ -491,9 +529,20 @@ export function toContentState(body: string) {
     entity_ranges: [{ key, offset: 0, length: [...text].length }],
     inline_style_ranges: [],
   });
-  // A link preview goes as its link; media and GIFs never get here (ARTICLE_MEDIA_BLOCKED).
+  // A link preview goes as its link; GIFs never get here (articleApiMediaBlocker).
   const blocks = parseArticle(body).flatMap((b) => {
-    if (b.kind === "media" || b.kind === "gif") return [];
+    if (b.kind === "gif") return [];
+    if (b.kind === "media") {
+      const items = sets.get(b.set) ?? [];
+      return items.length === 0
+        ? []
+        : atomic(
+            entity("image", "immutable", {
+              media_items: items.map((m) => ({ media_id: m.mediaId, media_category: m.category })),
+              ...(b.caption.trim() === "" ? {} : { caption: b.caption }),
+            }),
+          );
+    }
     if (b.kind === "link" || isTextBlock(b)) {
       const inline = b.kind === "link" ? linkLine(b.url) : readInline(b.text);
       return {
@@ -527,6 +576,13 @@ export function toContentState(body: string) {
   });
   return { blocks, entities };
 }
+
+type EntityData = Readonly<
+  Record<
+    string,
+    string | ReadonlyArray<{ readonly media_id: string; readonly media_category: string }>
+  >
+>;
 
 const escapeHtml = (s: string) =>
   s
@@ -573,20 +629,56 @@ export function inlineToHtml(source: string): string {
 }
 
 /**
- * The body as HTML for one paste into X's editor, which keeps from it paragraphs, Heading,
- * Subheading, quotes, both lists, bold, italic, strikethrough and links. Null when the body has
- * an atomic block (code, Markdown, LaTeX, a divider, a post), which X's paste drops.
+ * How X's own editor takes the body, in order: each run of text blocks as one paste, and each
+ * photo set or GIF through its Insert menu at its place. A set's files are `media` on its
+ * `blockIndex`, by `position`. Null when the body has a block neither carries (code, Markdown,
+ * LaTeX, a divider, a post: X's paste drops them) or a GIF saved without X's search.
  */
-export function toPasteHtml(body: string): string | null {
-  const blocks = parseArticle(body);
-  if (!blocks.every((b) => isTextBlock(b) || b.kind === "link")) return null;
+export function toSessionParts(
+  body: string,
+  media: ReadonlyArray<{
+    readonly blockIndex: number;
+    readonly position: number;
+    readonly path: string;
+  }>,
+): Array<ArticlePart> | null {
+  const parts: Array<ArticlePart> = [];
+  let run: Array<PasteBlock> = [];
+  const flush = () => {
+    if (run.length > 0) parts.push({ kind: "paste", html: pasteHtml(run) });
+    run = [];
+  };
+  for (const b of parseArticle(body)) {
+    if (isTextBlock(b) || b.kind === "link") run.push(b);
+    else if (b.kind === "media") {
+      flush();
+      const paths = media
+        .filter((m) => m.blockIndex === b.set)
+        .toSorted((x, y) => x.position - y.position)
+        .map((m) => m.path);
+      if (paths.length > 0) parts.push({ kind: "media", paths, caption: b.caption });
+    } else if (b.kind === "gif" && b.pick !== null) {
+      flush();
+      parts.push({ kind: "gif", gif: b.pick, caption: b.caption });
+    } else return null;
+  }
+  flush();
+  return parts;
+}
+
+type PasteBlock = Extract<ArticleBlock, { readonly kind: (typeof TEXT_KINDS)[number] | "link" }>;
+
+/**
+ * Text blocks as HTML for one paste into X's editor, which keeps from it paragraphs, Heading,
+ * Subheading, quotes, both lists, bold, italic, strikethrough and links.
+ */
+function pasteHtml(blocks: ReadonlyArray<PasteBlock>): string {
   const tag = { body: "p", heading: "h1", subheading: "h2", quote: "blockquote" } as const;
   return blocks
     .map((b, i) => {
       // A link preview goes as its link on a line of its own.
       if (b.kind === "link")
         return `<p><a href="${escapeHtml(b.url)}">${escapeHtml(b.url)}</a></p>`;
-      if (!isTextBlock(b)) return "";
       if (b.kind === "bullet" || b.kind === "number") {
         const list = b.kind === "bullet" ? "ul" : "ol";
         const first = blocks[i - 1]?.kind !== b.kind;

@@ -154,3 +154,70 @@ test("Publish now works in X's compact layout too, the cover through X's own inp
     await c.close();
   }
 });
+
+test("Publish now places a photo set and a GIF at their blocks through X's own Insert menu", async () => {
+  const c = await startEngine({ premium: true, compact: true });
+  try {
+    await c.service.rpc("settings.update", { sessionPostingEnabled: true });
+    // The GIF as Xtend's picker saved it: the URL X's tile showed, and X's search that finds it.
+    const d = await c.service.rpc("compose.draftCreate", {
+      kind: "article",
+      title: "Our desk",
+      body: 'Before\n\n![Our desk](media:1)\n\n![](https://media.giphy.com/media/m1cat/200_d.gif "giphy_m1cat cat")\n\nAfter',
+    });
+    let saved = d;
+    for (const name of ["desk.png", "chair.png"])
+      saved = await c.service.rpc("compose.mediaAdd", {
+        draftId: d.id,
+        blockIndex: 1,
+        kind: "image",
+        name,
+        base64: PNG,
+      });
+    await c.app.reload();
+    await c.app.evaluate((hash) => void (location.hash = hash), `#/articles?draft=${d.id}`);
+    await c.app.getByRole("button", { name: "Publish", exact: true }).click();
+    await c.app
+      .getByRole("list", { name: "Ways out" })
+      .getByRole("button", { name: /Opens X.s Publish dialog/ })
+      .click();
+    await c.app.getByRole("button", { name: /^Publish\s*free$/ }).click();
+    await c.app.getByText("Success! Your Article has been published").waitFor({ timeout: 60_000 });
+
+    const published = c.mock.state.articles.articles.find((a) => a.title === "Our desk")!;
+    const files = saved.media.map((m) => m.path.slice(m.path.lastIndexOf("/") + 1));
+    expect([published.lifecycle, published.blocks]).toEqual([
+      "Published",
+      [
+        { type: "unstyled", text: "Before" },
+        { type: "atomic", text: "", media: { kind: "photos", items: files, caption: "Our desk" } },
+        {
+          type: "atomic",
+          text: "",
+          media: { kind: "gif", items: ["/media/m1cat/200_d.gif"], caption: "" },
+        },
+        { type: "unstyled", text: "After" },
+      ],
+    ]);
+    // X's own controls in X's order: each text run pasted, each block placed through Insert.
+    expect(
+      c.mock.state.presses
+        .filter((p) => p.name.startsWith("article:") || p.name.startsWith("row:"))
+        .map((p) => p.name),
+    ).toEqual([
+      "article:create",
+      "article:paste",
+      "row:Media",
+      "article:insert:media",
+      "article:media",
+      "row:GIF",
+      "article:insert:gif",
+      "article:gif",
+      "article:paste",
+      "article:publish",
+      "article:confirm",
+    ]);
+  } finally {
+    await c.close();
+  }
+});

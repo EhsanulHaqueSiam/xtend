@@ -38,15 +38,16 @@ X's offer, and Upgrade opens X's own page.
 **Articles** (X Premium) is X's long-form editor, drawn by Xtend: X's toolbar, the 5:2 cover,
 the title and the body, with X's limits checked beside it, assist, and your other article
 drafts. **Publish** offers three ways out, each with its price: **Publish now** fills X's own
-editor once and presses X's Publish for your click, free, with who can reply and a caption set in
+editor and presses X's Publish for your click, free, with who can reply and a caption set in
 X's dialog; **Queue** and **Schedule** publish later through the X API ($0.01: a draft and a
-publish request, plus $0.015 to upload a cover). The X API has no reply setting for Articles, and X's editor takes
+publish request, plus $0.015 to upload the cover and each photo). The X API has no reply setting for Articles, and X's editor takes
 code, LaTeX, dividers and embedded posts only from its own Insert menu, so each way out says what
 it cannot carry before you press it; when X's editor cannot take the article, Publish offers the X
 API instead, at its price. Insert also takes Media (a photo set of up to 4, or a video), a GIF from
 X's GIF search (desktop app, session actions on), both with an optional caption, and a link
-preview. A link preview goes out as its link; images and GIFs in the body cannot go out from Xtend
-yet, and the editor says so. Articles you started on x.com are listed and open read-only;
+preview. A link preview goes out as its link. Publish now places each photo set, video and GIF
+where it sits through X's own Insert menu; the X API takes photo sets but no GIFs or videos, so
+an Article with those goes out only through Publish now. Articles you started on x.com are listed and open read-only;
 **Copy to Xtend** makes a draft of one, and says first what it leaves out (the cover, images,
 embedded posts, dividers, LaTeX). Without Premium, Articles shows X's offer, and **Upgrade to
 unlock** opens X's own page. Writing works in a browser too; Publish now needs the desktop app.

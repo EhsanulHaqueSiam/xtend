@@ -14,11 +14,21 @@ const esc = (s: string) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 
+/**
+ * A block placed through X's Insert menu: a photo set (its files' names) or a GIF (its picture's
+ * URL), with X's caption under it.
+ */
+interface MockInsert {
+  readonly kind: "photos" | "gif";
+  readonly items: ReadonlyArray<string>;
+  readonly caption: string;
+}
+
 export interface MockArticle {
   readonly id: string;
   title: string;
-  /** What X's editor holds: its Draft.js blocks' types and text. */
-  blocks: Array<{ readonly type: string; readonly text: string }>;
+  /** What X's editor holds: its Draft.js blocks' types and text, and what Insert placed. */
+  blocks: Array<{ readonly type: string; readonly text: string; readonly media?: MockInsert }>;
   lifecycle: "Draft" | "Published";
   coverMediaId: string | null;
   postId: string | null;
@@ -36,7 +46,13 @@ const TAGS: Readonly<Record<string, string>> = {
 };
 /** The blocks as X's editor draws them, for its page. */
 const html = (blocks: MockArticle["blocks"]) =>
-  blocks.map((b) => `<${TAGS[b.type] ?? "p"}>${esc(b.text)}</${TAGS[b.type] ?? "p"}>`).join("");
+  blocks
+    .map((b) =>
+      b.media === undefined
+        ? `<${TAGS[b.type] ?? "p"}>${esc(b.text)}</${TAGS[b.type] ?? "p"}>`
+        : `<figure contenteditable="false"><figcaption>${esc(b.media.caption)}</figcaption></figure>`,
+    )
+    .join("");
 
 /** X's draft list: one made-up draft the user started on x.com, and one published Article. */
 export function createMockArticles() {
@@ -100,7 +116,8 @@ export function createMockArticles() {
           content_state: {
             blocks: a.blocks.map((b, i) => ({
               key: `b${i}`,
-              ...b,
+              type: b.type,
+              text: b.text,
               inlineStyleRanges: [],
               entityRanges: [],
               data: {},
@@ -248,7 +265,7 @@ export function articlesPage(
       html: `<div data-mock-article="${a.id}"><div class="bar"><span data-save>${a.title === "" ? "" : "Saved"}</span><a href="/compose/articles/edit/${a.id}/preview" role="button">Preview</a><button type="button" data-article-publish aria-disabled="true" disabled>Publish</button></div>
 <div data-article-cover><p class="muted">We recommend an image with a 5:2 aspect ratio for best results.</p><input type="file" accept="image/*"></div>
 <textarea placeholder="Add a title" name="Article Title" maxlength="100">${esc(a.title)}</textarea>
-<div data-testid="composer"><div role="toolbar"><button type="button" aria-label="Bold">B</button><button type="button" aria-label="Italicize">I</button></div><div contenteditable="true" role="textbox" data-placeholder="Start writing">${html(a.blocks)}</div></div></div>`,
+<div data-testid="composer"><div role="toolbar"><button type="button" aria-label="Bold">B</button><button type="button" aria-label="Italicize">I</button><button type="button" aria-haspopup="menu" aria-expanded="false" data-article-insert>Insert</button></div><div contenteditable="true" role="textbox" data-placeholder="Start writing">${html(a.blocks)}</div></div></div>`,
     };
   return {
     title: "Articles / X",
