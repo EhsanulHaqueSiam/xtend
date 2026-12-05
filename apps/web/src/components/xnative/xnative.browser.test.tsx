@@ -91,7 +91,7 @@ const batch = (op: string, posts: ReadonlyArray<EnginePost>) => ({
   viewer: null,
 });
 
-it("draws what the engine received: the post, its video playing muted until a click, and the post it quotes", async () => {
+it("draws what the engine received: the post, its video playing muted and opening in the viewer, and the post it quotes", async () => {
   const bridge = installFakeBridge();
   await using screen = await render(
     <div style={{ height: 800, display: "flex" }}>
@@ -126,8 +126,13 @@ it("draws what the engine received: the post, its video playing muted until a cl
   const video = first.element().querySelector("video")!;
   expect(video.getAttribute("src")).toBe("https://video.twimg.com/high.mp4");
   // As on X: it plays muted on its own while in view, with the player's controls (speed, picture
-  // in picture) already there.
+  // in picture, sound) already there, and a click on it opens the viewer.
   expect(video.muted).toBe(true);
+  await userEvent.click(video);
+  const shown = page.getByRole("dialog", { name: "Media" }).getByLabelText("Video");
+  await expect.element(shown).toHaveAttribute("src", "https://video.twimg.com/high.mp4");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(shown).not.toBeInTheDocument();
   expect(video.controls).toBe(true);
   // The quoted post is inside the first, not a row of its own.
   expect(screen.getByRole("article").elements()).toHaveLength(1);

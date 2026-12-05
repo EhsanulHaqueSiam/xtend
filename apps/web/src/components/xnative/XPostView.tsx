@@ -211,7 +211,8 @@ function MediaItem({
         </span>
       </span>
     );
-  if (m.kind === "video") return <AutoVideo url={m.videoUrl} poster={m.url} fill={fill} />;
+  if (m.kind === "video")
+    return <AutoVideo url={m.videoUrl} poster={m.url} fill={fill} onView={onView} />;
   return (
     <span className={cn("relative block bg-black", fill && "h-full")}>
       <video
@@ -222,18 +223,8 @@ function MediaItem({
         muted
         playsInline
         preload="metadata"
-        className={cn("block w-full bg-black object-cover", fill && "h-full")}
-        // With Autoplay off a GIF waits for a click, as on X.
-        onClick={
-          autoplay
-            ? undefined
-            : (e) => {
-                e.stopPropagation();
-                const gif = e.currentTarget;
-                if (gif.paused) void gif.play().catch(() => {});
-                else gif.pause();
-              }
-        }
+        className={cn("block w-full cursor-zoom-in bg-black object-cover", fill && "h-full")}
+        onClick={onView}
       />
       <span className="absolute bottom-2 left-2 rounded bg-black/70 px-1 text-[11px] font-bold">
         GIF
@@ -277,14 +268,7 @@ function Media({
           key={m.url}
           className={cn("block h-full min-h-0", media.length === 3 && i === 0 && "row-span-2")}
         >
-          <MediaItem
-            m={m}
-            fill
-            still={still}
-            onView={() =>
-              view({ media, index: media.filter((x) => x.kind === "photo").indexOf(m) })
-            }
-          />
+          <MediaItem m={m} fill still={still} onView={() => view({ media, index: i })} />
         </span>
       ))}
     </div>
