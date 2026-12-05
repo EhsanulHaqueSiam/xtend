@@ -106,8 +106,8 @@ it("prices each queued draft as Compose does, asks before posting one now, and r
     },
   );
   const row = (text: string) => screen.getByRole("listitem").filter({ hasText: text });
-  // The quote link makes the first post a link post; the post with media goes through the session.
-  await expect.element(row("Three tips").getByText("$0.2", { exact: true })).toBeVisible();
+  // The quote link makes the first post a link post; the second is a post plus its image upload.
+  await expect.element(row("Three tips").getByText("$0.23", { exact: true })).toBeVisible();
   await expect.element(row("How I ship").getByText("$0.04", { exact: true })).toBeVisible();
   await expect.element(row("broke").getByText("X refused it")).toBeVisible();
   // A failed draft never posts now: X may hold part of it, so it waits for the next slot.
@@ -124,7 +124,7 @@ it("prices each queued draft as Compose does, asks before posting one now, and r
   expect(onDelete).toHaveBeenCalledWith(failed);
 
   await userEvent.click(row("Three tips").getByRole("button", { name: /Post now/ }));
-  await expect.element(page.getByText("Post 2 posts now for $0.2.")).toBeVisible();
+  await expect.element(page.getByText("Post 2 posts now for $0.23.")).toBeVisible();
   await expect.element(page.getByText("Charges your treg balance.")).toBeVisible();
   expect(onRunNow).not.toHaveBeenCalled();
   await userEvent.click(page.getByRole("button", { name: "Confirm and post" }));

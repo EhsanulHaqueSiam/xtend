@@ -98,7 +98,10 @@ traffic; Xtend opens a Space's page itself at most once per Space, and shows X's
 no Space for it); the user is a public listener only
 once X's Start listening is pressed, which the engine does for that click alone. The dock has no
 test ids: its controls are found by X's labels inside the box around its Leave, End or Close
-beside its Collapse. A live Space's captions are the lines of X's own panel there. A recording's
+beside its Collapse. X's Guests view (its Manage Space, where a host invites and removes) takes
+the dock's place, header included, so while it is up the watcher keeps its last read instead of
+taking the Space as left. X's answer for a Space does not carry its requests to speak, so the
+dock reads them from that view's Requests to Speak while People is open and X's dock counts any. A live Space's captions are the lines of X's own panel there. A recording's
 are X's own pages of its recording chat (`/live-chat?…&replay=1`, JSON lines), which X fetches by
 playback time, and only while its captions are on: the capture reads them (once X's page has
 read the body) and hands them to the app page alone, so a transcript fills in as it plays.
@@ -114,8 +117,17 @@ Grok (Explain this post, Compose's Ask Grok) reads the same page: X's own Grok b
 opens X's drawer or Grok page, and the engine then shows X's Grok page, as X's drawer's full page
 button does. X draws Grok's images from blobs of its own page, fetched with grok.com's credentials,
 so X's page makes the copies the app draws.
-The older client has no such hooks, so it, and X's grok.com link prompt (`/i/jf/grok`), show over
-the main area for the user to use in X's own page.
+The older client (`bundle.Grok`) has no such hooks: its history and answers come from X's own
+GraphQL and stream the capture hands the window (`state/grokLegacy.ts`), and its controls are
+found by X's English labels (the model button carries the model's name). Its grok.com REST
+backend, for accounts X has moved there, is not read. X's grok.com link prompt (`/i/jf/grok`)
+shows over the main area for the user to answer in X's own page.
+Imagine (`bundle.Imagine`, X's route `/i/imagine`) is read the same way, by X's words
+(`state/imagine.ts`). Edit profile's Edit with Imagine opens it with the photo and a callback in
+X's route state, which only X's page holds: the engine is never moved onto it, `xEditProfile`
+hands over to Xtend's screen when X goes there, and X's Update Profile hands the picture back to
+X's Edit profile, over the main area for X's Save. X lays its pictures side by side in a clipped
+scroller, so the one X shows is the picture most in view.
 
 Articles are Xtend drafts written in Xtend's editor; X's own drafts are only read, off X's
 Articles page (ArticleEntitiesSlice) and its preview (ArticleEntityResultByRestId). X's editor
@@ -148,6 +160,12 @@ main area with Xtend's bar and its Back. The rail's change log (`xsettings/XSett
 keeps, per account, the last value of each toggle or pick Xtend saw and every flip, so a
 setting changed on the phone shows the next time its page is read; never what the user types.
 
+Search's dropdown is read from X's page too. X's typeahead is a REST call the capture never reads,
+and X keeps recent searches in its own page storage, so the dropdown X draws under its own box is
+the one place both show. As the user types in Search or Explore, `xTypeahead` types the same text
+into X's box on the engine's page and reads X's rows; it presses none of them, and a row picked
+opens Xtend's own Search or profile. X's web has no saved searches.
+
 The read-only benchmark (`apps/desktop/scripts/engine-bench.mjs`) checks every surface against a
 dev desktop on the real account; its only write is a bookmark it removes again.
 
@@ -162,9 +180,11 @@ moves between them with CSS only, never in the DOM, because moving a webview rel
 | a tool, panel on  | the right column, `xPanelWidthAtom` wide (360-760, dragged from its edge) |
 | a tool, panel off | parked under the app at the panel's width, session and scroll intact      |
 
-Parked means under the app, transparent and click-through, never off screen or `invisible`:
-Chromium draws no frames for a frame outside the viewport, and X's infinite scroll and video
-wait on frames, so a hidden engine would never load the next page.
+Parked means under the app, at 1% opacity and click-through, never off screen, `invisible` or
+at opacity 0: Chromium draws no frames for a frame outside the viewport, and skips drawing a
+fully transparent or fully covered one, which then gets one frame a second. X's scroll events,
+its redraw of a virtualized list, its infinite scroll and video all wait on frames, so an
+engine step that scrolls X's page would outrun what X draws.
 
 `⌘\` toggles the panel; from `/x` it returns to the last tool with the panel open. The panel
 bar shows the path and has back, forward, reload, full size (`/x`), open in browser and close.

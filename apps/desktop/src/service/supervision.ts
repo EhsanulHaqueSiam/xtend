@@ -1,6 +1,7 @@
 /** How the desktop keeps a service around. Pure decisions; ServiceSupervisor.ts acts on them. */
+import type { OsSupervisor, ServiceSupervisor } from "@xtend/contracts";
 
-export type ServiceMode = "child" | "launchd" | "remote" | "none";
+export type ServiceMode = ServiceSupervisor | "remote";
 
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 /** A child that stayed up this long starts the backoff ladder over on its next crash. */
@@ -11,15 +12,16 @@ export interface Probe {
   readonly remote: boolean;
   /** GET /api/health answered on the configured URL. */
   readonly reachable: boolean;
-  /** The URL points at this machine; only then may the desktop spawn or expect launchd. */
+  /** The URL points at this machine; only then may the desktop spawn or expect an OS service. */
   readonly loopback: boolean;
-  readonly launchdLoaded: boolean;
+  /** The OS supervisor that has `xtend service install`'s unit loaded, if any. */
+  readonly osService: OsSupervisor | undefined;
 }
 
 /** Which mode the probe puts us in and whether to spawn a child. */
 export const decide = (probe: Probe): { readonly mode: ServiceMode; readonly spawn: boolean } => {
   if (probe.remote || !probe.loopback) return { mode: "remote", spawn: false };
-  if (probe.launchdLoaded) return { mode: "launchd", spawn: false };
+  if (probe.osService !== undefined) return { mode: probe.osService, spawn: false };
   if (probe.reachable) return { mode: "none", spawn: false };
   return { mode: "child", spawn: true };
 };
