@@ -137,7 +137,7 @@ function PostList({
 }) {
   const scroller = useXScrollParent();
   const more = useMore(scroller, surface, items.length);
-  const place = useKeepPlace(list, surface, keepPlace);
+  const place = useKeepPlace(list, scroller, surface, keepPlace);
   if (scroller === null) return null;
   return (
     <Virtuoso
