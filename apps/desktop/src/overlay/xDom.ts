@@ -125,6 +125,15 @@ export const X_COMPOSER = {
   removePoll: '[data-testid="removePollButton"]',
   /** Unconfirmed: the × on an attached image, video or GIF. */
   removeMedia: '[aria-label="Remove media"]',
+  /**
+   * X's image description (Mobbin's "Adding a description"): each attached image's own "Edit"
+   * opens X's media editor, whose "ALT" tab holds the Description box and Save. Unconfirmed: the
+   * attachments' test id and the box being the editor's only textarea.
+   */
+  mediaEdit: '[data-testid="attachments"] :is(button, [role="button"])',
+  altTab: '[role="tab"]',
+  altText: "textarea",
+  altSave: ':is(button, [role="button"])',
   gifButton: 'button[data-testid="gifSearchButton"]',
   /** X's GIF search's own route, in either layout; each query searched there is a history entry. */
   gifRoute: "/i/foundmedia/search",

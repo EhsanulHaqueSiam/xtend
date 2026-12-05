@@ -1,14 +1,20 @@
 import type {
+  EngineAbout,
   EngineAccountAnalytics,
+  EngineActiveFollowers,
+  EngineAudienceRow,
   EngineArticle,
   EngineArticleBlock,
   EngineXArticle,
   EngineRecord,
   EngineBatch,
+  EngineBirthday,
   EngineBookmarkFolder,
   EngineBoxPlayer,
   EngineBoxSide,
+  EngineBroadcastCounts,
   EngineBroadcastRow,
+  EngineBroadcastViews,
   EngineCard,
   EngineCommunity,
   EngineCommunityAdmin,
@@ -35,6 +41,7 @@ import type {
   EnginePoll,
   EnginePost,
   EnginePrompt,
+  EngineReplyMore,
   EngineRadarCount,
   EngineRadarQuery,
   EngineReportCase,
@@ -609,6 +616,7 @@ function readUser(value: unknown): EngineUser | undefined {
   const pinned = arr(record(user.pinned_items).tweet_ids_str ?? legacy.pinned_tweet_ids_str);
   const privacy = record(user.privacy);
   const flag = (a: unknown, b: unknown) => (typeof a === "boolean" ? a : b === true);
+  const canMessage = record(user.dm_permissions).can_dm ?? legacy.can_dm;
   return {
     userId,
     handle: handle.toLowerCase(),
@@ -643,6 +651,27 @@ function readUser(value: unknown): EngineUser | undefined {
     ...(typeof user.super_follow_eligible === "boolean"
       ? { offersSubscriptions: user.super_follow_eligible }
       : {}),
+    ...(typeof user.super_following === "boolean" ? { subscribed: user.super_following } : {}),
+    ...(typeof canMessage === "boolean" ? { canMessage } : {}),
+  };
+}
+
+function readBirthday(value: unknown): EngineBirthday | null {
+  const birthdate = record(value);
+  const { day, month, year } = birthdate;
+  if (typeof month !== "number" || !Number.isInteger(month) || month < 1 || month > 12) return null;
+  const fullYear =
+    typeof year === "number" && Number.isInteger(year) && year >= 1000 && year <= 9999
+      ? year
+      : null;
+  const lastDay = new Date(Date.UTC(fullYear ?? 2000, month, 0)).getUTCDate();
+  if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > lastDay) return null;
+  return {
+    day,
+    month,
+    year: fullYear,
+    visibility: asString(birthdate.visibility) ?? null,
+    yearVisibility: asString(birthdate.year_visibility) ?? null,
   };
 }
 
@@ -666,7 +695,9 @@ function trendUrl(raw: string | undefined, name: string): string {
       : `https://x.com/search?q=${encodeURIComponent(q)}&src=trend_click`;
   }
   const trending = /^twitter:\/\/trending\/(\d{1,25})$/.exec(raw);
-  return trending === null ? fallback : `https://x.com/i/trending/${trending[1]}`;
+  if (trending !== null) return `https://x.com/i/trending/${trending[1]}`;
+  const event = /^twitter:\/\/events\/timeline\/(\d{1,25})$/.exec(raw);
+  return event === null ? fallback : `https://x.com/i/events/${event[1]}`;
 }
 
 function readTrend(item: Json, group: string | null): EngineTrend | undefined {
@@ -679,6 +710,20 @@ function readTrend(item: Json, group: string | null): EngineTrend | undefined {
     context: asString(meta.domain_context) ?? asString(social.text) ?? null,
     url: trendUrl(asString(record(item.trend_url).url) ?? asString(record(meta.url).url), name),
     images: arr(social.contextImageUrls).filter((u) => typeof u === "string"),
+    group,
+  };
+}
+
+/** X's event row (TimelineEventSummary): its title, and the event page its link opens. */
+function readExploreEvent(item: Json, group: string | null): EngineTrend | undefined {
+  const name = asString(item.title);
+  if (name === undefined) return undefined;
+  return {
+    kind: "event",
+    name,
+    context: asString(item.supporting_text) ?? asString(item.time_string) ?? null,
+    url: trendUrl(asString(record(item.url).url), name),
+    images: [],
     group,
   };
 }
@@ -1504,7 +1549,7 @@ function inspirationKey(timelineId: string | undefined): string | null {
 }
 
 /** The search X's Radar page runs for a query's posts: the query, then its own range. */
-const RADAR_POSTS = /^([^]+) -is:retweet since:\d{4}-\d{2}-\d{2}(?: until:\d{4}-\d{2}-\d{2})?$/;
+const RADAR_POSTS = /^([^]+) -is:retweet since:(\d{4}-\d{2}-\d{2})(?: until:\d{4}-\d{2}-\d{2})?$/;
 
 const isoOf = (value: unknown) => {
   const date = typeof value === "number" || typeof value === "string" ? new Date(value) : null;
@@ -1548,19 +1593,42 @@ function radarRule(item: unknown) {
     query,
     createdAt,
     preview: radarCounts(record(rule.preview).counts),
+    alerts: core.notifications_enabled === true,
   };
   return [{ radar, updated: Date.parse(isoOf(core.updated_at) ?? createdAt) }];
 }
 
-/** X's Radar (Relay, Premium): its queries, how many it allows, and a query's daily counts. */
+/**
+ * X's Radar (Relay, Premium): its queries, what it allows, a query's daily counts, and what the
+ * user's click in X's page deleted or changed. X's update answers only the id, so a change is what
+ * the click sent.
+ */
 function readRadar(
   op: string,
+  variables: Record<string, unknown>,
   data: Json,
-): Pick<EngineBatch, "radarQueries" | "radarLimit" | "radarCounts" | "radarDeleted"> {
+): Pick<
+  EngineBatch,
+  "radarQueries" | "radarLimit" | "radarConfig" | "radarCounts" | "radarDeleted" | "radarUpdated"
+> {
   const deleted = record(data.delete_insight_rule_v2);
   const gone = asString(record(deleted.result).rest_id);
   if (op === "deleteInsightButtonMutation" && deleted.__typename === "InsightRuleMutationSuccess")
     return gone === undefined ? {} : { radarDeleted: gone };
+  const updated = record(data.update_insight_rule_v2);
+  const changed = asString(record(updated.result).rest_id);
+  if (updated.__typename === "InsightRuleMutationSuccess" && changed !== undefined) {
+    if (op === "insightProviderUpdateMutation" && typeof variables.title === "string")
+      return {
+        radarUpdated: {
+          id: changed,
+          title: variables.title,
+          alerts: variables.notifications_enabled === true,
+        },
+      };
+    if (op === "toggleAlertNotificationMutation")
+      return { radarUpdated: { id: changed, alerts: variables.notificationsEnabled === true } };
+  }
   const user = result(record(data.viewer_v2).user_results);
   const rules = record(user.insight_rules).items;
   if (op === "insightsListContextQuery" && Array.isArray(rules))
@@ -1575,7 +1643,20 @@ function readRadar(
     return rule === undefined ? {} : { radarQueries: [rule.radar] };
   }
   const limit = record(user.insights_config).saved_query_limit;
-  if (op === "insightsConfigQuery" && typeof limit === "number") return { radarLimit: limit };
+  if (op === "insightsConfigQuery" && typeof limit === "number") {
+    const config = record(user.insights_config);
+    const days = config.time_range_limit_days;
+    return {
+      radarLimit: limit,
+      ...(typeof days === "number" && {
+        radarConfig: {
+          days,
+          hourly: arr(config.allow_granularity).includes("Hour"),
+          alerts: config.allow_alert_notifications === true,
+        },
+      }),
+    };
+  }
   const counts = record(record(user.insight_rule_by_id).matched_post_counts);
   if (op === "usePostCountQuery" && Array.isArray(counts.counts)) {
     const complete = counts.oldest_complete_count;
@@ -1664,9 +1745,12 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
   const s = (k: string) => asString(variables[k]);
   // One list per query; X's picker opens on its empty query.
   if (op === "GifSearch") return `gifs:${s("query") ?? ""}`;
+  if (op === "AboutAccountQuery") return s("screenName")?.toLowerCase() ?? null;
   // X's Articles page lists Drafts and Published apart.
   if (op === "ArticleEntitiesSlice") return `articles:${s("lifecycle") ?? "Draft"}`;
   if (op === "HomeTimeline") return s("tag") === undefined ? null : `tag:${s("tag")}`;
+  // Following sorted Popular is its own list (X's sort menu); Recent is X's chronological one.
+  if (op === "HomeLatestTimeline") return variables.enableRanking === true ? "popular" : null;
   // A search inside a Community, one list per order and query; Top is X's default, by likes.
   if (op === "CommunityTweetSearchModuleQuery")
     return s("communityId") === undefined || s("query") === undefined
@@ -1703,10 +1787,13 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
         ? id
         : `${id}:${mode}`;
   }
+  if (op === "ModeratedTimeline") return s("rootTweetId") ?? null;
   if (op === "UserByScreenName") return s("screen_name")?.toLowerCase() ?? null;
   // A post's reposters and likers (X's Post activity).
   if (op === "Retweeters" || op === "Favoriters") return s("tweetId") ?? null;
   if (op === "TweetActivityQuery") return s("restId") ?? null;
+  // X's Edit History page (bundle.TweetEditHistory) asks by the post's latest version.
+  if (op === "TweetEditHistory") return s("tweetId") ?? null;
   if (op === "AudioSpaceById" || op === "spacesDetailsProviderQuery") return s("id") ?? null;
   // X's list of the user's Spaces, its first page; X's next pages as its own list scrolls.
   if (op === "spacesOverviewProviderQuery") return s("cursor") === undefined ? "spaces" : null;
@@ -1714,6 +1801,22 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
   if (op === "liveOverviewProviderQuery")
     return variables.cursor === null || variables.cursor === undefined ? "live" : null;
   if (op === "liveDetailsQuery") return s("broadcastId") ?? null;
+  // A broadcast's hours for X's range: its days from the broadcast's start.
+  if (op === "liveDetailsTimeSeriesQuery") {
+    const id = s("broadcastId");
+    const days = (Number(variables.endTime) - Number(variables.startTime)) / 86_400_000;
+    return id === undefined || !Number.isFinite(days) ? null : `${id}:${Math.round(days)}`;
+  }
+  if (op === "activeFollowersTileQuery") return s("window") ?? null;
+  // A video's own page on X's All time, which it opens on (no start); X's other ranges are not read.
+  if (op === "videoDetailsProviderQuery")
+    return (variables.start_time_ms ?? null) === null ? (s("id") ?? null) : null;
+  if (op === "videoDetailsProviderMediaPostsQuery") return s("id") ?? null;
+  if (op === "postDetailsProviderMetricsTotalQuery" || op === "postDetailsProviderAudienceQuery")
+    return s("rest_id") ?? null;
+  // X's realtime chart asks for the last hour by the minute and three by the hour: Xtend reads the minutes.
+  if (op === "postDetailsProviderRealtimeDataQuery")
+    return s("granularity") === "OneMinute" ? (s("restId") ?? null) : null;
   const accountAnalytics = accountAnalyticsKey(op, variables);
   if (accountAnalytics !== undefined) return accountAnalytics;
   // A news story's page asks for it by its trend id.
@@ -1748,14 +1851,21 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
     return s("gameId") ?? null;
   // A bookmark folder's posts, by the folder.
   if (op === "BookmarkFolderTimeline") return s("bookmark_collection_id") ?? null;
-  // X's Radar: its one list, a query's own page and counts by its id, and a query's posts per tab.
+  // X's Radar: its one list, a query's own page and counts by its id (its 1D's hours apart), and
+  // a query's posts per tab and range.
   if (op === "insightsListContextQuery") return "radar";
-  if (op === "insightProviderGetQuery" || op === "usePostCountQuery") return s("id") ?? null;
+  if (op === "insightProviderGetQuery") return s("id") ?? null;
+  if (op === "usePostCountQuery")
+    return s("id") === undefined
+      ? null
+      : s("granularity") === "Hour"
+        ? `${s("id")}:Hour`
+        : s("id")!;
   if (op === "postListQuery") {
-    const query = RADAR_POSTS.exec(s("query") ?? "")?.[1];
+    const [, query, since] = RADAR_POSTS.exec(s("query") ?? "") ?? [];
     return query === undefined || s("product") === undefined
       ? null
-      : `radar:${s("product")}:${query}`;
+      : `radar:${s("product")}:${since}:${query}`;
   }
   return s("userId") ?? null;
 }
@@ -1826,8 +1936,15 @@ function readSpace(op: string, data: Json): EngineSpace | undefined {
   };
 }
 
-/** X's Space analytics (bundle.AccountAnalytics): the user's Spaces, and one Space's numbers. */
-function readSpaceAnalytics(op: string, data: Json): Pick<EngineBatch, "spaceAnalytics"> {
+/**
+ * X's Space analytics (bundle.AccountAnalytics): a page of the user's Spaces, X's next ones asked
+ * with its `cursor` as its list scrolls, and one Space's numbers.
+ */
+function readSpaceAnalytics(
+  op: string,
+  variables: Json,
+  data: Json,
+): Pick<EngineBatch, "spaceAnalytics"> {
   const ms = (value: unknown) =>
     typeof value === "number" && value > 0 ? new Date(value).toISOString() : null;
   if (op === "spacesOverviewProviderQuery") {
@@ -1836,6 +1953,9 @@ function readSpaceAnalytics(op: string, data: Json): Pick<EngineBatch, "spaceAna
     return {
       spaceAnalytics: {
         kind: "list",
+        first: asString(variables.cursor) === undefined,
+        // X's page pages on while its answer carries a next cursor.
+        more: Boolean(asString(record(slice.slice_info).next_cursor)),
         spaces: slice.items.flatMap((item) => {
           const space = record(item);
           const meta = record(space.metadata);
@@ -1898,16 +2018,27 @@ function readSpaceAnalytics(op: string, data: Json): Pick<EngineBatch, "spaceAna
   };
 }
 
-/** One of X's broadcasts as its Live analytics answer it; X sends counts that may be strings. */
+/** One of X's broadcast counts, which X may send as a string; 0 for none, as X's page reads it. */
+const broadcastCount = (value: unknown) => {
+  const count = Number(value ?? 0);
+  return Number.isFinite(count) ? count : 0;
+};
+
+/** One of X's columns of a broadcast's counts (`total_counts`, `live_counts`, `replay_counts`). */
+const readBroadcastCounts = (value: unknown): EngineBroadcastCounts => {
+  const counts = record(value);
+  return {
+    views: broadcastCount(counts.views),
+    viewers: broadcastCount(counts.unique_viewers),
+    minutesWatched: broadcastCount(counts.minutes_watched),
+  };
+};
+
+/** One of X's broadcasts as its Live analytics answer it. */
 function readBroadcast(b: Json): EngineBroadcastRow | undefined {
   const broadcastId = asString(b.broadcast_id);
   // Broadcasts and Spaces share Periscope's ids.
   if (broadcastId === undefined || !SPACE_ID.test(broadcastId)) return undefined;
-  const totals = record(record(b.counts).total_counts);
-  const n = (value: unknown) => {
-    const count = Number(value ?? 0);
-    return Number.isFinite(count) ? count : 0;
-  };
   return {
     broadcastId,
     title: asString(b.status) ?? "",
@@ -1916,15 +2047,21 @@ function readBroadcast(b: Json): EngineBroadcastRow | undefined {
     endedAt: spaceTime(b.end_time),
     scheduledStart: spaceTime(b.scheduled_start_time),
     imageUrl: asString(b.image_url) ?? null,
-    views: n(totals.views),
-    viewers: n(totals.unique_viewers),
-    minutesWatched: n(totals.minutes_watched),
+    ...readBroadcastCounts(record(b.counts).total_counts),
   };
 }
 
+/** X's views by country or device: `{ key, value }` pairs, a pair without its key left out. */
+const readBroadcastViews = (value: unknown): Array<EngineBroadcastViews> =>
+  arr(value).flatMap((v) => {
+    const key = asString(record(v).key);
+    return key === undefined ? [] : [{ key, views: broadcastCount(record(v).value) }];
+  });
+
 /**
- * X's Live analytics (bundle.AccountAnalytics): the first page of the user's broadcasts and
- * whether X has more, one broadcast's numbers, or one X answered with none.
+ * X's Live analytics (bundle.AccountAnalytics): a page of the user's broadcasts (X's next ones
+ * asked with its `{ offset }` cursor as its list scrolls) and whether X has more, one broadcast's
+ * numbers, one X answered with none, or a broadcast's hours for X's range.
  */
 function readLiveAnalytics(
   op: string,
@@ -1933,8 +2070,8 @@ function readLiveAnalytics(
 ): Pick<EngineBatch, "liveAnalytics"> {
   if (op === "liveOverviewProviderQuery") {
     const user = result(record(data.viewer_v2).user_results);
-    // An error alone carries no user; Xtend reads X's first page only.
-    if (user.__typename !== "User" || (variables.cursor ?? null) !== null) return {};
+    // An error alone carries no user.
+    if (user.__typename !== "User") return {};
     // X's page reads the user's answer without its list as no broadcasts, and no more.
     const listed = record(user.broadcasts);
     const list = Array.isArray(listed.broadcasts) ? listed.broadcasts : null;
@@ -1942,8 +2079,32 @@ function readLiveAnalytics(
       liveAnalytics: {
         kind: "list",
         broadcasts: (list ?? []).flatMap((b) => readBroadcast(record(b)) ?? []),
+        first: (variables.cursor ?? null) === null,
         // X's empty offset is its end.
         more: list !== null && (asString(record(listed.cursor).offset) ?? "") !== "",
+      },
+    };
+  }
+  if (op === "liveDetailsTimeSeriesQuery") {
+    const broadcastId = asString(variables.broadcastId);
+    const from = spaceTime(variables.startTime);
+    const to = spaceTime(variables.endTime);
+    if (broadcastId === undefined || from === null || to === null) return {};
+    // X's page draws an answer without hours, or an error, as none.
+    const series = arr(record(data.broadcast_by_rest_id).counts_time_series);
+    return {
+      liveAnalytics: {
+        kind: "hours",
+        broadcastId,
+        from,
+        days: Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000),
+        hours: series.flatMap((h) => {
+          const at = spaceTime(record(h).timestamp);
+          const counts = readBroadcastCounts(record(h).total_counts);
+          return at === null
+            ? []
+            : [{ at, views: counts.views, minutesWatched: counts.minutesWatched }];
+        }),
       },
     };
   }
@@ -1954,6 +2115,7 @@ function readLiveAnalytics(
     return { liveAnalytics: { kind: "unavailable", broadcastId: asked } };
   const b = record(data.broadcast_by_rest_id);
   const broadcast = readBroadcast(b);
+  const demographics = record(record(b.demographic_counts).total_demographic_counts);
   return broadcast === undefined
     ? {}
     : {
@@ -1964,6 +2126,10 @@ function readLiveAnalytics(
             concurrent: arr(b.concurrent_viewers_time_series).flatMap((v) =>
               typeof v === "number" ? [v] : [],
             ),
+            live: readBroadcastCounts(record(b.counts).live_counts),
+            replay: readBroadcastCounts(record(b.counts).replay_counts),
+            countries: readBroadcastViews(demographics.views_by_country),
+            devices: readBroadcastViews(demographics.views_by_device),
           },
         },
       };
@@ -2041,6 +2207,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   const nhl = NHL_GAME_CALLS.test(op);
   if (nhl) for (const game of readNhlGames(op, variables, data)) games.set(game.gameId, game);
   let prompt: EnginePrompt | undefined;
+  const replyMore: Array<EngineReplyMore> = [];
   let top: string | null = null;
   let bottom: string | null = null;
   const explore = op === "ExplorePage" || op === "GenericTimelineById";
@@ -2105,6 +2272,9 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     } else if (type === "TimelineTrend") {
       const trend = readTrend(node, group);
       if (trend !== undefined) trends.push(trend);
+    } else if (explore && type === "TimelineEventSummary") {
+      const event = readExploreEvent(node, group);
+      if (event !== undefined) trends.push(event);
     } else if (type === "TimelineNotification") {
       const n = readNotification(node);
       if (n !== undefined) notifications.push(n);
@@ -2145,6 +2315,15 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
       if (game !== undefined) games.set(game.gameId, game);
     } else if (type === "TimelineMessagePrompt") {
       prompt ??= readPrompt(node);
+    } else if (
+      op === "TweetDetail" &&
+      (node.cursorType === "ShowMoreThreads" || node.cursorType === "ShowMoreThreadsPrompt")
+    ) {
+      // X's prompt draws its line beside a plain "Show": the line is what names the button.
+      const treatment = record(node.displayTreatment);
+      const label = asString(treatment.labelText) ?? asString(treatment.actionText);
+      const cursor = asString(node.value);
+      if (label !== undefined && cursor !== undefined) replyMore.push({ cursor, label });
     } else if (node.cursorType === "Top" || node.cursorType === "Bottom") {
       const value = asString(node.value) ?? null;
       if (node.cursorType === "Top") top ??= value;
@@ -2181,9 +2360,11 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   if (gifSlice !== null) bottom = asString(record(gifSlice.slice_info).next_cursor) ?? null;
   const folders = readFolderChange(op, variables, data);
   const claims = readClaims(op, data);
+  const chatUnread = op === "ViewerBadgeCounts" ? readChatUnread(data) : undefined;
   const articles = walkTweets(body, readArticle);
   const space = readSpace(op, data);
   const asked = asString(variables.id);
+  const about = readAbout(op, data);
   const spaceUnavailable =
     op === "AudioSpaceById" && space === undefined && asked !== undefined && SPACE_ID.test(asked)
       ? asked
@@ -2238,7 +2419,11 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
             const conversation = conversations.get(p.postId);
             return conversation === undefined ? p : { ...p, conversation };
           }),
-    users: readUsers(body),
+    // X's About names its person without bio, counts or follow state; its rows go in `about`.
+    users:
+      op === "AboutAccountQuery"
+        ? []
+        : readUsers(body, op === "UserByScreenName" ? result(data.user) : undefined),
     people,
     sections,
     order,
@@ -2259,19 +2444,25 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
         : {}),
     ...(gifSlice === null ? {} : { gifs: arr(gifSlice.items).flatMap(readGif) }),
     ...(prompt === undefined ? {} : { prompt }),
+    ...(replyMore.length === 0 ? {} : { replyMore }),
     ...readAnalytics(op, data),
     ...readAccountAnalytics(op, variables, data),
     ...readStoryAndLeague(op, data),
     ...(folders === undefined ? {} : { bookmarkFolders: folders }),
     ...(claims === undefined ? {} : { claims }),
-    ...readRadar(op, data),
+    ...(chatUnread === undefined ? {} : { chatUnread }),
+    ...readRadar(op, variables, data),
     ...readXArticles(op, data),
     ...(listDeleted === undefined ? {} : { listDeleted }),
     ...(pinnedLists === undefined ? {} : { pinnedLists }),
     ...(space === undefined ? {} : { spaces: [space] }),
-    ...readSpaceAnalytics(op, data),
+    ...readSpaceAnalytics(op, variables, data),
     ...readLiveAnalytics(op, variables, data),
+    ...readActiveFollowers(op, variables, data),
+    ...readVideoAnalytics(op, variables, data),
+    ...readPostAnalytics(op, variables, data),
     ...(spaceUnavailable === undefined ? {} : { spaceUnavailable }),
+    ...(about === undefined ? {} : { about }),
     ...(communityAdmin.size === 0 ? {} : { communityAdmin: [...communityAdmin.values()] }),
     ...readCommunityCreate(op, data),
     ...readModeration(op, variables, data),
@@ -2279,6 +2470,13 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
 }
 
 const DAY_MS = 86_400_000;
+
+function readChatUnread(data: Json) {
+  const counts = record(result(record(data.viewer_v2).user_results).badge_counts);
+  const valid = (n: unknown): n is number =>
+    typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  return [counts.xchat_unread_count, counts.dm_unread_count].find(valid);
+}
 /** Milliseconds from a number, or from an ISO time or X's `{ iso8601_time }`; NaN for neither. */
 const msOf = (value: unknown) =>
   typeof value === "number"
@@ -2296,6 +2494,10 @@ const ACCOUNT_ANALYTICS: Readonly<
   Record<string, (v: Json) => { kind: EngineAccountAnalytics["kind"]; days: number | null }>
 > = {
   accountOverviewDailyQuery: (v) => ({
+    kind: "overview",
+    days: spanDays(v.current_from, v.current_to),
+  }),
+  accountOverviewHourlyQuery: (v) => ({
     kind: "overview",
     days: spanDays(v.current_from, v.current_to),
   }),
@@ -2381,6 +2583,62 @@ const followsOf = (counts: Readonly<Record<string, number>>) => ({
 });
 
 const MEDIA_KEY = /^(7|13)_(\d{1,20})$/;
+const HOUR_MS = 3_600_000;
+
+/** Adds each metric of `list` up. */
+const sumMetrics = (list: ReadonlyArray<Readonly<Record<string, number>>>) => {
+  const out: Record<string, number> = {};
+  for (const m of list) for (const [k, v] of Object.entries(m)) out[k] = (out[k] ?? 0) + v;
+  return out;
+};
+
+/** X's `{ active_count, is_approximate }`; null when X's answer carries none. */
+const activeOf = (value: unknown): EngineActiveFollowers | null => {
+  const active = record(value);
+  const count = asCount(active.active_count);
+  return count === null ? null : { count, approximate: active.is_approximate === true };
+};
+
+/** What X's overview answers say beside their series, whichever granularity X asked for. */
+const overviewTotals = (viewer: Json) => {
+  const previousFollows = [...followsByDay(viewer.legacy_previous_metrics).values()];
+  // X sends it as a string ("6").
+  const verified = Number(viewer.verified_follower_count ?? Number.NaN);
+  return {
+    previous: {
+      ...countRows(arr(viewer.previous_totals)),
+      Follows: previousFollows.reduce((n, d) => n + (d.Follows ?? 0), 0),
+      Unfollows: previousFollows.reduce((n, d) => n + (d.Unfollows ?? 0), 0),
+    },
+    followers: asNumber(record(viewer.relationship_counts).followers),
+    verifiedFollowers: Number.isFinite(verified) ? verified : null,
+    activeFollowers: activeOf(viewer.realtime_active_followers),
+  };
+};
+
+/** X's audience rows (its breakdown by age, gender, app and following, then by country). */
+const readAudienceRows = (rows: unknown, countries: unknown): Array<EngineAudienceRow> => {
+  const text = (value: unknown) => asString(value) ?? null;
+  return [...arr(rows), ...arr(countries)]
+    .map((value) => {
+      const r = record(value);
+      const network = text(r.is_in_network);
+      return {
+        type: asString(r.engagement_type) ?? "",
+        count: Number(r.count ?? 0),
+        age: text(r.age),
+        gender: text(r.gender),
+        app:
+          r.client_app_id === undefined || r.client_app_id === null
+            ? null
+            : String(r.client_app_id),
+        country: text(r.country),
+        // X's page counts "true" as followers and any other value it sends as not.
+        inNetwork: network === null || network === "" ? null : network === "true",
+      };
+    })
+    .filter((r) => r.type !== "");
+};
 
 /**
  * X's account analytics answers, read as X's page reads them.
@@ -2411,9 +2669,6 @@ function readAccountAnalytics(
         if (hours !== undefined) daily[i] = countRows(hours);
       }
       const follows = followsByDay(viewer.legacy_current_metrics);
-      const previousFollows = [...followsByDay(viewer.legacy_previous_metrics).values()];
-      // X sends it as a string ("6").
-      const verified = Number(viewer.verified_follower_count ?? Number.NaN);
       return {
         accountAnalytics: {
           kind: "overview",
@@ -2423,13 +2678,31 @@ function readAccountAnalytics(
             const day = follows.get(from + i * DAY_MS);
             return day === undefined ? counts : { ...counts, ...followsOf(day) };
           }),
-          previous: {
-            ...countRows(arr(viewer.previous_totals)),
-            Follows: previousFollows.reduce((n, d) => n + (d.Follows ?? 0), 0),
-            Unfollows: previousFollows.reduce((n, d) => n + (d.Unfollows ?? 0), 0),
-          },
-          followers: asNumber(record(viewer.relationship_counts).followers),
-          verifiedFollowers: Number.isFinite(verified) ? verified : null,
+          hours: null,
+          ...overviewTotals(viewer),
+        },
+      };
+    }
+    case "accountOverviewHourlyQuery": {
+      // X asks from the local midnight of its range's first day, by the hour.
+      const from = msOf(variables.current_from);
+      const byHour = rowsByDay(viewer.current_time_series);
+      const follows = followsByDay(viewer.legacy_current_metrics);
+      const hours = Array.from({ length: days * 24 }, (_, i) => {
+        const counts = countRows(byHour.get(from + i * HOUR_MS) ?? []);
+        const hour = follows.get(from + i * HOUR_MS);
+        return hour === undefined ? counts : { ...counts, ...followsOf(hour) };
+      });
+      return {
+        accountAnalytics: {
+          kind: "overview",
+          days,
+          from: new Date(from).toISOString(),
+          daily: Array.from({ length: days }, (_, d) =>
+            sumMetrics(hours.slice(d * 24, d * 24 + 24)),
+          ),
+          hours,
+          ...overviewTotals(viewer),
         },
       };
     }
@@ -2461,12 +2734,24 @@ function readAccountAnalytics(
     case "mediaMetricsQuery": {
       // X counts the range only, from its first day; the rows before are the range before it.
       const start = msOf(variables.to_timestamp) + 1 - days * DAY_MS;
-      const totals: Record<string, number> = {};
-      for (const point of arr(record(viewer.media_metrics_time_series_for_publisher).metric_values))
-        if (msOf(record(point).timestamp) >= start)
+      const daily: Array<Record<string, number>> = Array.from({ length: days }, () => ({}));
+      for (const point of arr(
+        record(viewer.media_metrics_time_series_for_publisher).metric_values,
+      )) {
+        const day = daily[Math.floor((msOf(record(point).timestamp) - start) / DAY_MS)];
+        if (day !== undefined)
           for (const [metric, value] of Object.entries(metricValues(record(point).metric_values)))
-            totals[metric] = (totals[metric] ?? 0) + value;
-      return { accountAnalytics: { kind: "video", days, totals } };
+            day[metric] = (day[metric] ?? 0) + value;
+      }
+      return {
+        accountAnalytics: {
+          kind: "video",
+          days,
+          totals: sumMetrics(daily),
+          from: new Date(start).toISOString(),
+          daily,
+        },
+      };
     }
     case "videoListProviderQuery": {
       const seen = new Set<string>();
@@ -2478,11 +2763,6 @@ function readAccountAnalytics(
         seen.add(mediaKey);
         const info = record(media.media_info);
         const views = record(media.video_view_count).total;
-        // shortcut: the first post X lists carries the video; X picks its earliest, which needs
-        // the post's date X's Relay resolver reads. Upgrade if a video lists several posts.
-        const postId = arr(media.get_media_posts_results)
-          .map((p) => asString(record(p).rest_id))
-          .find((p) => p !== undefined && X_ID.test(p));
         return [
           {
             mediaKey,
@@ -2490,7 +2770,6 @@ function readAccountAnalytics(
             views: typeof views === "number" ? views : asNumber(media.public_video_view_count),
             durationMs: asNumber(info.duration_millis),
             previewUrl: asString(record(info.preview_image).original_img_url) ?? null,
-            postId: postId ?? null,
             // A media id is a snowflake: its time is in its upper bits, as X's page reads it.
             createdAt: new Date(Number((BigInt(id) >> 22n) + 1_288_834_974_657n)).toISOString(),
           },
@@ -2504,33 +2783,14 @@ function readAccountAnalytics(
       };
     }
     case "audienceOverviewDataQuery": {
-      const text = (value: unknown) => asString(value) ?? null;
-      const row = (r: Json) => {
-        const network = text(r.is_in_network);
-        return {
-          type: asString(r.engagement_type) ?? "",
-          count: Number(r.count ?? 0),
-          age: text(r.age),
-          gender: text(r.gender),
-          app:
-            r.client_app_id === undefined || r.client_app_id === null
-              ? null
-              : String(r.client_app_id),
-          country: text(r.country),
-          // X's page counts "true" as followers and any other value it sends as not.
-          inNetwork: network === null || network === "" ? null : network === "true",
-        };
-      };
       return {
         accountAnalytics: {
           kind: "audience",
           days,
-          rows: [
-            ...arr(viewer.uec_metrics_daily_time_series_count),
-            ...arr(viewer.uec_country_metrics_daily_time_series_count),
-          ]
-            .map((r) => row(record(r)))
-            .filter((r) => r.type !== ""),
+          rows: readAudienceRows(
+            viewer.uec_metrics_daily_time_series_count,
+            viewer.uec_country_metrics_daily_time_series_count,
+          ),
           activeMetric: asString(arr(variables.requested_metrics)[0]) ?? null,
           // X's heatmap sums each hour's values.
           active: arr(viewer.organic_metrics_time_series).flatMap((point) => {
@@ -2540,6 +2800,170 @@ function readAccountAnalytics(
               ? [{ at: new Date(at).toISOString(), count: values.reduce((a, b) => a + b, 0) }]
               : [];
           }),
+        },
+      };
+    }
+    default:
+      return {};
+  }
+}
+
+/** X's Active followers tile for the window it asked about (activeFollowersTileQuery). */
+function readActiveFollowers(
+  op: string,
+  variables: Json,
+  data: Json,
+): Pick<EngineBatch, "activeFollowers"> {
+  const window = asString(variables.window);
+  if (op !== "activeFollowersTileQuery" || window === undefined) return {};
+  const active = activeOf(result(record(data.viewer_v2).user_results).realtime_active_followers);
+  return active === null ? {} : { activeFollowers: { window, ...active } };
+}
+
+/** X's `[{ name, value }]` shares, in percent. */
+const sharesOf = (value: unknown) =>
+  arr(value).flatMap((d) => {
+    const name = asString(record(d).name);
+    const share = Number(record(d).value);
+    return name === undefined || !Number.isFinite(share) ? [] : [{ name, share }];
+  });
+
+/**
+ * A video's own page of X's analytics (bundle.AccountAnalytics): its numbers for all time
+ * (videoDetailsProviderQuery) and the posts that carry it (videoDetailsProviderMediaPostsQuery).
+ */
+function readVideoAnalytics(
+  op: string,
+  variables: Json,
+  data: Json,
+): Pick<EngineBatch, "videoAnalytics"> {
+  const media = record(data.api_media_v2);
+  const mediaKey = asString(media.media_key);
+  if (mediaKey === undefined || !MEDIA_KEY.test(mediaKey)) return {};
+  // X counts views and watch time as digit strings.
+  const n = (value: unknown) => asCount(value) ?? 0;
+  if (op === "videoDetailsProviderMediaPostsQuery")
+    return {
+      videoAnalytics: {
+        kind: "posts",
+        mediaKey,
+        posts: arr(media.get_media_posts_results).flatMap((entry) => {
+          const tweet = result(entry);
+          const postId = asString(tweet.rest_id);
+          const details = record(tweet.details);
+          if (postId === undefined || !X_ID.test(postId)) return [];
+          const range = arr(details.display_text_range);
+          const text = [...(asString(details.full_text) ?? "")];
+          const counts = record(tweet.counts);
+          return [
+            {
+              postId,
+              text: text.slice(asNumber(range[0]), asNumber(range[1]) || undefined).join(""),
+              createdAt: new Date(asNumber(details.created_at_ms)).toISOString(),
+              reply: false,
+              community: false,
+              metrics: {
+                Impressions: n(record(tweet.views).count),
+                Likes: n(counts.favorite_count),
+                Replies: n(counts.reply_count),
+                Retweets: n(counts.retweet_count),
+              },
+            },
+          ];
+        }),
+      },
+    };
+  if (op !== "videoDetailsProviderQuery" || (variables.start_time_ms ?? null) !== null) return {};
+  const counts = (c: unknown) => ({
+    views: n(record(c).video_views),
+    watchMs: n(record(c).watch_time_ms),
+  });
+  const info = record(media.media_info);
+  return {
+    videoAnalytics: {
+      kind: "video",
+      video: {
+        mediaKey,
+        name: asString(media.video_media_name) ?? "",
+        previewUrl: asString(record(info.preview_image).original_img_url) ?? null,
+        views: n(record(media.total_views).total),
+        completionRate: Number(record(media.video_completion_rate).total ?? 0) || 0,
+        averageWatchMs: Number(media.average_watch_time_for_video ?? 0) || 0,
+        quartiles: arr(media.video_quartile_views).map((q) => ({
+          stage: asString(record(q).stage) ?? "",
+          views: n(record(q).total),
+        })),
+        series: arr(record(media.video_detail_time_series).timeseries).flatMap((point) => {
+          const at = Number(record(point).timestamp_ms);
+          const organic = counts(record(point).organic_media_counts);
+          const promoted = counts(record(point).promoted_media_counts);
+          return Number.isFinite(at)
+            ? [
+                {
+                  at: new Date(at).toISOString(),
+                  views: organic.views + promoted.views,
+                  watchMs: organic.watchMs + promoted.watchMs,
+                },
+              ]
+            : [];
+        }),
+        countries: sharesOf(media.get_country_distribution_for_video),
+        devices: sharesOf(media.get_client_distribution_for_video),
+      },
+    },
+  };
+}
+
+/**
+ * A post's page of X's account analytics (x.com/i/account_analytics/content/<id>): X's totals for
+ * it, who engaged with it, and its engagements by the minute, which X's page asks for again every
+ * ten seconds while it shows.
+ */
+function readPostAnalytics(
+  op: string,
+  variables: Json,
+  data: Json,
+): Pick<EngineBatch, "postAnalytics"> {
+  const tweet = result(data.tweet_result_by_rest_id);
+  const postId = asString(tweet.rest_id);
+  if (tweet.__typename !== "Tweet" || postId === undefined || !X_ID.test(postId)) return {};
+  switch (op) {
+    case "postDetailsProviderMetricsTotalQuery":
+      return {
+        postAnalytics: {
+          kind: "totals",
+          postId,
+          metrics: metricValues(tweet.organic_metrics_total),
+        },
+      };
+    case "postDetailsProviderAudienceQuery":
+      return {
+        postAnalytics: {
+          kind: "audience",
+          postId,
+          rows: readAudienceRows(
+            tweet.uec_metrics_daily_time_series_count,
+            tweet.uec_country_metrics_daily_time_series_count,
+          ),
+        },
+      };
+    case "postDetailsProviderRealtimeDataQuery": {
+      const to = Number(variables.toTimestamp);
+      if (variables.granularity !== "OneMinute" || !Number.isFinite(to)) return {};
+      return {
+        postAnalytics: {
+          kind: "realtime",
+          postId,
+          realtime: {
+            to: new Date(to).toISOString(),
+            minutes: arr(record(tweet.uec_instant_refresh).items).flatMap((item) => {
+              const at = Number(record(item).timestamp);
+              const type = asString(record(item).engagement_type);
+              return Number.isFinite(at) && type !== undefined
+                ? [{ at: new Date(at).toISOString(), type, count: Number(record(item).count ?? 0) }]
+                : [];
+            }),
+          },
         },
       };
     }
@@ -2750,7 +3174,7 @@ function readClaims(op: string, data: Json): ReadonlyArray<string> | undefined {
 }
 
 /** Everyone a response names, in either user shape, first sighting per id. */
-function readUsers(body: unknown): ReadonlyArray<EngineUser> {
+function readUsers(body: unknown, profile?: Json): ReadonlyArray<EngineUser> {
   const found = new Map<string, EngineUser>();
   const stack: Array<unknown> = [body];
   while (stack.length > 0) {
@@ -2766,7 +3190,20 @@ function readUsers(body: unknown): ReadonlyArray<EngineUser> {
       !found.has(node.rest_id)
     ) {
       const user = readUser(node);
-      if (user !== undefined) found.set(user.userId, user);
+      if (user === undefined) continue;
+      found.set(
+        user.userId,
+        node === profile
+          ? {
+              ...user,
+              profileDetails: {
+                category:
+                  asString(record(arr(record(node.professional).category)[0]).name)?.trim() || null,
+                birthday: readBirthday(record(node.legacy_extended_profile).birthdate),
+              },
+            }
+          : user,
+      );
     }
     const values = Object.values(node);
     for (let i = values.length - 1; i >= 0; i--) stack.push(values[i]);
@@ -2782,6 +3219,49 @@ function readViewer(value: unknown): EngineViewer | null {
 }
 
 /** X's REST call, on each profile load, for the people the viewer follows who follow that profile. */
+/** X's milliseconds, which it sends as a string of digits, as ISO. */
+const msecIso = (value: unknown) =>
+  isoOf(typeof value === "string" && /^\d{1,15}$/.test(value) ? Number(value) : value) ?? null;
+
+/**
+ * X's About this account (AboutAccountQuery), in the fields X's own About page reads: undefined
+ * for an answer that is not one (an error), null when X answered with no account.
+ */
+function readAbout(op: string, data: Json): EngineAbout | null | undefined {
+  if (op !== "AboutAccountQuery" || !isRecord(data.user_result_by_screen_name)) return undefined;
+  const value = result(data.user_result_by_screen_name);
+  const user = readUser(value);
+  if (user === undefined) return null;
+  const about = record(value.about_profile);
+  const changes = record(about.username_changes);
+  const count = Number.parseInt(asString(changes.count) ?? "", 10);
+  const lastAt = msecIso(changes.last_changed_at_msec);
+  const affiliate = asString(about.affiliate_username);
+  const label = record(record(value.identity_profile_labels_highlighted_label).label);
+  return {
+    userId: user.userId,
+    handle: user.handle,
+    name: user.name,
+    avatarUrl: user.avatarUrl,
+    avatarShape: user.avatarShape,
+    verified: user.verified || record(value.verification).is_blue_verified === true,
+    verifiedType: user.verifiedType,
+    joinedAt: msecIso(record(value.core).created_at_ms) ?? user.joinedAt,
+    joinedIn: asString(about.created_country) ?? null,
+    joinedInAccurate: about.created_country_accurate !== false,
+    basedIn: asString(about.account_based_in) ?? null,
+    basedInAccurate: about.location_accurate !== false,
+    verifiedSince: msecIso(record(record(value.verification_info).reason).verified_since_msec),
+    idVerified: record(value.verification_info).is_identity_verified === true,
+    affiliate:
+      affiliate === undefined || !X_HANDLE.test(affiliate)
+        ? null
+        : { handle: affiliate, badgeUrl: asString(record(label.badge).url) ?? null },
+    usernameChanges: count > 0 && lastAt !== null ? { count, lastAt } : null,
+    connectedVia: asString(about.source) ?? null,
+  };
+}
+
 export const isKnownFollowersUrl = (url: string) =>
   url.includes("/i/api/1.1/friends/following/list.json");
 
@@ -2791,13 +3271,20 @@ export const isKnownFollowersUrl = (url: string) =>
  */
 export function renderKnownFollowers(url: string, body: unknown): EngineBatch | null {
   const userId = URL.canParse(url) ? new URL(url).searchParams.get("user_id") : null;
-  const count = record(body).total_count;
+  const response = record(body);
+  const count = response.total_count;
   if (userId === null || !X_ID.test(userId) || !Number.isSafeInteger(count) || Number(count) < 0)
     return null;
   return {
     ...renderEngineBatch("FriendsFollowingList", {}, {}),
     key: userId,
     knownFollowers: Number(count),
+    knownFollowerPreview: arr(response.users)
+      .slice(0, 3)
+      .flatMap((value) => {
+        const legacy = record(value);
+        return miniUser({ rest_id: legacy.id_str, legacy });
+      }),
   };
 }
 
@@ -2831,9 +3318,9 @@ export function renderProfileSave(url: string, body: unknown): EngineBatch | nul
   };
 }
 
-/** A batch that only names the signed-in account, as X's nav shows it. */
-export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
-  op: "ViewerFromNav",
+/** A batch for X's call `op` that carries nothing a list draws. */
+const bare = (op: string): EngineBatch => ({
+  op,
   key: null,
   cursor: null,
   top: null,
@@ -2850,8 +3337,27 @@ export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
   communities: [],
   homeTabs: null,
   exploreTabs: null,
+  viewer: null,
+});
+
+/** A batch that only names the signed-in account, as X's nav shows it. */
+export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
+  ...bare("ViewerFromNav"),
   viewer,
 });
+
+/** X answered `op` with 429: its `x-rate-limit-reset` (epoch seconds), else X's 15-minute window. */
+export const rateLimitBatch = (
+  op: string,
+  headers: Readonly<Record<string, unknown>>,
+  now = Date.now(),
+): EngineBatch => {
+  const reset = Number(
+    Object.entries(headers).find(([name]) => name.toLowerCase() === "x-rate-limit-reset")?.[1],
+  );
+  const until = reset * 1000 > now ? reset * 1000 : now + 15 * 60_000;
+  return { ...bare(op), rateLimitedUntil: new Date(until).toISOString() };
+};
 
 /** Whether a batch carries anything a screen draws; X's many housekeeping calls carry nothing. */
 export const hasEngineContent = (b: EngineBatch) =>
@@ -2877,12 +3383,17 @@ export const hasEngineContent = (b: EngineBatch) =>
   b.prompt !== undefined ||
   b.analytics !== undefined ||
   b.knownFollowers !== undefined ||
+  b.about !== undefined ||
   b.accountAnalytics !== undefined ||
+  b.activeFollowers !== undefined ||
+  b.videoAnalytics !== undefined ||
+  b.postAnalytics !== undefined ||
   b.story !== undefined ||
   b.standings !== undefined ||
   b.leaders !== undefined ||
   b.bookmarkFolders !== undefined ||
   b.claims !== undefined ||
+  b.chatUnread !== undefined ||
   // A folder, or Bookmarks, X answered with no posts: the screen says it is empty.
   (b.key !== null && (b.op === "BookmarkFolderTimeline" || b.op === "Bookmarks")) ||
   // X's Radar: an empty list or a query X found no posts for still reaches its screen.
@@ -2890,6 +3401,7 @@ export const hasEngineContent = (b: EngineBatch) =>
   b.radarLimit !== undefined ||
   b.radarCounts !== undefined ||
   b.radarDeleted !== undefined ||
+  b.radarUpdated !== undefined ||
   b.listDeleted !== undefined ||
   b.spaces !== undefined ||
   b.spaceCaptions !== undefined ||

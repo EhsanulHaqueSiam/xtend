@@ -14,7 +14,8 @@ J and K move between posts, Enter opens one, L likes, S saves to Library. Like, 
 bookmark press X's own buttons; quote opens Compose with the post. On your own posts the views
 count (or "..." > View post analytics) opens X's Post Analytics: impressions, engagements,
 detail expands, profile visits and link clicks, free. Videos play in
-Xtend's player, with fullscreen and picture in picture. Search takes X's operators
+Xtend's player, one at a time, with speed, fullscreen and picture in picture even while muted.
+A click on a photo, video or GIF opens it full window, as on X. Search takes X's operators
 (`from:`, `min_faves:`, `filter:media`), or writes them for you: the sliders button beside the
 search box (or **Advanced search** in the command palette) opens X's advanced search form,
 filled from the search you have open.
@@ -24,8 +25,8 @@ click Home (or the tab you are on) again, press `.`, or pull down at the top wit
 with none waiting, X loads the feed fresh. ⌘R or F5 always reloads it from X. Back on Home after
 ten minutes or more away, Xtend asks X quietly and keeps your place. In the desktop app, go back
 from a post by swiping right with two fingers (as set in System Settings > Trackpad > Swipe
-between pages), the mouse's back button, or ⌘[ (Alt+← on Windows and Linux); you land on the
-same post.
+between pages), the mouse's back button, or ⌘[ (Alt+← on Windows and Linux); on any list you land
+where you left it. Post ages ("4m") move on each minute while a list sits open.
 
 Bookmark folders are X Premium's. With Premium, click the Bookmarks title for your folders;
 Create Folder, Edit Folder and Delete Folder open X's own dialogs, and a post's share menu has
@@ -37,10 +38,13 @@ the title and the body, with X's limits checked beside it, assist, and your othe
 drafts. **Publish** offers three ways out, each with its price: **Publish now** fills X's own
 editor once and presses X's Publish for your click, free, with who can reply and a caption set in
 X's dialog; **Queue** and **Schedule** publish later through the X API ($0.01: a draft and a
-publish request). The X API cannot carry a cover or a reply setting yet, and X's editor takes
+publish request, plus $0.015 to upload a cover). The X API has no reply setting for Articles, and X's editor takes
 code, LaTeX, dividers and embedded posts only from its own Insert menu, so each way out says what
 it cannot carry before you press it; when X's editor cannot take the article, Publish offers the X
-API instead, at its price. Articles you started on x.com are listed and open read-only;
+API instead, at its price. Insert also takes Media (a photo set of up to 4, or a video), a GIF from
+X's GIF search (desktop app, session actions on), both with an optional caption, and a link
+preview. A link preview goes out as its link; images and GIFs in the body cannot go out from Xtend
+yet, and the editor says so. Articles you started on x.com are listed and open read-only;
 **Copy to Xtend** makes a draft of one, and says first what it leaves out (the cover, images,
 embedded posts, dividers, LaTeX). Without Premium, Articles shows X's offer, and **Upgrade to
 unlock** opens X's own page. Writing works in a browser too; Publish now needs the desktop app.
@@ -66,10 +70,16 @@ The box at the top of Home is X's composer: images or a video, a GIF, a poll, wh
 emoji (the system picker, on macOS and Windows) and @mentions suggested from people Xtend has
 already seen on X. Post goes through your session, free, and X's own composer sets the GIF, the
 poll and who can reply. GIFs come from X's own GIF search, so the GIF button shows only while
-session actions are on in the desktop app, and Compose cannot take a GIF. With session actions
+session actions are on in the desktop app, and a GIF does not move to Compose. With session actions
 off, in a browser without the desktop app, or over your limit, the box moves to Compose as a
 draft, where the price is shown. The limit is 280 characters, or 25,000 once X's composer shows
 your account Premium's longer posts.
+
+**+** adds another post under the first, and **Post all** sends the thread through your session,
+each post a reply to the one before. If one fails, the thread opens in Compose, which carries on
+after the posts already on X. The calendar schedules the box: pick a date and time in your
+account's time zone, and Plan posts it through the X API then, at the price **Confirm** shows.
+Media, a GIF, bold or italic and a Community post need your click, so they cannot be scheduled.
 
 **Choose audience** (it reads "Everyone") posts to one of your Communities instead, as on X: the
 list is X's own, in X's order, and once you pick one, "Also share with followers" shares it beyond
@@ -96,7 +106,13 @@ the people you reply under). Opening it joins nothing. **Start listening** joins
 on X; the Space then plays in X's own player while you move between Xtend's screens, until you
 press **Leave**. Asking to speak, your mic, reactions, captions and sharing are X's own controls,
 and X asks for the microphone when you speak. **Start a Space** in the palette opens X's own
-Create your Space; as host, **End** asks in X's own confirm. All free, through your session.
+Create your Space; as host, **End** asks in X's own confirm. While you host or co-host, each guest
+under **People** has X's own Manage rows: invite a listener to speak, mute a speaker, invite a
+speaker to co-host, move someone off the speakers or co-hosts, or remove them. When listeners ask
+to speak, X's **Requested** count shows in the dock; it opens **Requests to Speak**, where you
+**Approve** or **Deny** each one. X's web app invites only people already in the Space. A scheduled Space has **Set reminder**,
+which X turns into **Reminder set** (press it again to drop the reminder). All free, through your
+session.
 A recorded Space's **Play recording** opens it as a transcript: a row for each thing said, from
 X's own captions, with X's player under it (seek, 15 seconds back or ahead, speed). X sends a
 recording's captions as it plays with captions on, so rows fill in as you listen; click one to
@@ -121,15 +137,21 @@ where Pin, Rename and Delete are X's own, and Delete asks to confirm beside the 
 Under it, the people Grok named show with your Leads stage and Track. A post's Grok button,
 Explain this post, is X's own: Grok answers beside the screen, and the arrow opens the full page.
 In Compose, Ask Grok puts your post into Grok's box for you to send, and Insert puts Grok's answer
-into the post. Grok's images show in its answers and in History's Media tab when X has it. To edit
-your profile photo with Grok, use X's Edit your photo with Imagine in Edit profile. If X still
-serves your account its older Grok page, X's page shows instead. Grok needs the desktop app. Chat reads your conversations from X's own page and opens one
+into the post. Grok's images show in its answers and in History's Media tab when X has it.
+Imagine, in Grok's right column or the command palette, is X's own: Grok makes pictures from your
+words, each counting toward your X limits, and Compose post hands one to X's composer. In Edit
+profile, X's Edit with Imagine opens it with your photo; Update Profile hands the picture back to
+X's Edit profile, where X's Save keeps it. If X still
+serves your account its older Grok page, Xtend draws that one too, with its model, Private, Focus Mode, and Rename and Delete under a chat's More; Delete there is at once, as in X. Grok needs the desktop app. Chat reads your conversations from X's own page and opens one
 only when you click it, since X then marks it read. What you write, react, edit or delete there
 goes through X's own controls in your session, free; what X asks next (a delete's confirm, the
 forward picker, a request's Delete) shows X's page for you to answer; so does the first message
 of a new chat. More in a conversation
-opens X's page about it, for nicknames, disappearing messages, calls, the safety number and
-blocking. When X asks for your chat passcode, X's page shows for you to type it. A Community's Join presses
+opens its info: set a nickname, disappearing messages, check the safety number, or block
+messages, each through X's own controls. Voice and Video calls stay X's own: X's info shows for
+you to start one there. When X asks you to create or enter
+your chat passcode, Chat shows X's screen and each key goes straight into X's own field; Xtend
+never keeps it. Session actions in Settings must be on. A Community's Join presses
 X's own button; one that asks first opens X's own rules dialog, where you agree and ask. Its Pin
 presses X's Pin too; the Community shows as a tab on Home once X's Home loads again (⌘R there).
 In a Community you moderate, the gear opens X's Admin tools, with what waits on you; General
@@ -232,11 +254,10 @@ What you click can go through your own session, free. **Act through X for what I
   session, one at a time at a human pace: at least 8 seconds apart and at most 30 an hour. A
   click the session cannot take right then offers **Try again**, free, or the API now at its
   price. Off, they go through the X API at the price on the button.
-- Posts with media always go through your session, since the API path has no media upload. A
-  queued one waits at its time for your **Post now**; with the switch off it says session
-  actions are off.
+- A post with media you send now goes through your session too, free; with the switch off it
+  goes through the X API, which uploads the media at its price.
 
-Queued posts without media go through the X API at its price. Automations and agents never use
+Queued posts go through the X API at its price, media uploads included. Automations and agents never use
 the session.
 
 ## Links

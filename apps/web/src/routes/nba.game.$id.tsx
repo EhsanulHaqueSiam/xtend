@@ -169,6 +169,7 @@ function GameScreen() {
   return (
     <Timeline
       surface={gameSurface(id, tab)}
+      keepPlace
       header={header}
       top={top}
       empty="Loading the game from X."
