@@ -19,6 +19,7 @@ import { Route as PlanRouteImport } from './routes/plan'
 import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as LibraryRouteImport } from './routes/library'
 import { Route as LeadsRouteImport } from './routes/leads'
+import { Route as ImagineRouteImport } from './routes/imagine'
 import { Route as HomeRouteImport } from './routes/home'
 import { Route as GrokRouteImport } from './routes/grok'
 import { Route as FollowRouteImport } from './routes/follow'
@@ -42,6 +43,8 @@ import { Route as ListsIdRouteImport } from './routes/lists.$id'
 import { Route as CommunitiesIdRouteImport } from './routes/communities.$id'
 import { Route as ArticleIdRouteImport } from './routes/article.$id'
 import { Route as UHandlePeopleRouteImport } from './routes/u.$handle_.people'
+import { Route as UHandleAboutRouteImport } from './routes/u.$handle_.about'
+import { Route as PostIdHiddenRouteImport } from './routes/post.$id_.hidden'
 import { Route as PostIdAnalyticsRouteImport } from './routes/post.$id_.analytics'
 import { Route as PostIdActivityRouteImport } from './routes/post.$id_.activity'
 import { Route as NbaGameIdRouteImport } from './routes/nba.game.$id'
@@ -98,6 +101,11 @@ const LibraryRoute = LibraryRouteImport.update({
 const LeadsRoute = LeadsRouteImport.update({
   id: '/leads',
   path: '/leads',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ImagineRoute = ImagineRouteImport.update({
+  id: '/imagine',
+  path: '/imagine',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HomeRoute = HomeRouteImport.update({
@@ -215,6 +223,16 @@ const UHandlePeopleRoute = UHandlePeopleRouteImport.update({
   path: '/u/$handle/people',
   getParentRoute: () => rootRouteImport,
 } as any)
+const UHandleAboutRoute = UHandleAboutRouteImport.update({
+  id: '/u/$handle_/about',
+  path: '/u/$handle/about',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PostIdHiddenRoute = PostIdHiddenRouteImport.update({
+  id: '/post/$id_/hidden',
+  path: '/post/$id/hidden',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PostIdAnalyticsRoute = PostIdAnalyticsRouteImport.update({
   id: '/post/$id_/analytics',
   path: '/post/$id/analytics',
@@ -266,6 +284,7 @@ export interface FileRoutesByFullPath {
   '/follow': typeof FollowRoute
   '/grok': typeof GrokRoute
   '/home': typeof HomeRoute
+  '/imagine': typeof ImagineRoute
   '/leads': typeof LeadsRoute
   '/library': typeof LibraryRoute
   '/notifications': typeof NotificationsRoute
@@ -291,6 +310,8 @@ export interface FileRoutesByFullPath {
   '/nba/game/$id': typeof NbaGameIdRoute
   '/post/$id/activity': typeof PostIdActivityRoute
   '/post/$id/analytics': typeof PostIdAnalyticsRoute
+  '/post/$id/hidden': typeof PostIdHiddenRoute
+  '/u/$handle/about': typeof UHandleAboutRoute
   '/u/$handle/people': typeof UHandlePeopleRoute
   '/communities/$id/moderation/$queue': typeof CommunitiesIdModerationQueueRoute
   '/communities/$id/tools/settings': typeof CommunitiesIdToolsSettingsRoute
@@ -308,6 +329,7 @@ export interface FileRoutesByTo {
   '/follow': typeof FollowRoute
   '/grok': typeof GrokRoute
   '/home': typeof HomeRoute
+  '/imagine': typeof ImagineRoute
   '/leads': typeof LeadsRoute
   '/library': typeof LibraryRoute
   '/notifications': typeof NotificationsRoute
@@ -333,6 +355,8 @@ export interface FileRoutesByTo {
   '/nba/game/$id': typeof NbaGameIdRoute
   '/post/$id/activity': typeof PostIdActivityRoute
   '/post/$id/analytics': typeof PostIdAnalyticsRoute
+  '/post/$id/hidden': typeof PostIdHiddenRoute
+  '/u/$handle/about': typeof UHandleAboutRoute
   '/u/$handle/people': typeof UHandlePeopleRoute
   '/communities/$id/moderation/$queue': typeof CommunitiesIdModerationQueueRoute
   '/communities/$id/tools/settings': typeof CommunitiesIdToolsSettingsRoute
@@ -351,6 +375,7 @@ export interface FileRoutesById {
   '/follow': typeof FollowRoute
   '/grok': typeof GrokRoute
   '/home': typeof HomeRoute
+  '/imagine': typeof ImagineRoute
   '/leads': typeof LeadsRoute
   '/library': typeof LibraryRoute
   '/notifications': typeof NotificationsRoute
@@ -376,6 +401,8 @@ export interface FileRoutesById {
   '/nba/game/$id': typeof NbaGameIdRoute
   '/post/$id_/activity': typeof PostIdActivityRoute
   '/post/$id_/analytics': typeof PostIdAnalyticsRoute
+  '/post/$id_/hidden': typeof PostIdHiddenRoute
+  '/u/$handle_/about': typeof UHandleAboutRoute
   '/u/$handle_/people': typeof UHandlePeopleRoute
   '/communities/$id_/moderation/$queue': typeof CommunitiesIdModerationQueueRoute
   '/communities/$id_/tools_/settings': typeof CommunitiesIdToolsSettingsRoute
@@ -395,6 +422,7 @@ export interface FileRouteTypes {
     | '/follow'
     | '/grok'
     | '/home'
+    | '/imagine'
     | '/leads'
     | '/library'
     | '/notifications'
@@ -420,6 +448,8 @@ export interface FileRouteTypes {
     | '/nba/game/$id'
     | '/post/$id/activity'
     | '/post/$id/analytics'
+    | '/post/$id/hidden'
+    | '/u/$handle/about'
     | '/u/$handle/people'
     | '/communities/$id/moderation/$queue'
     | '/communities/$id/tools/settings'
@@ -437,6 +467,7 @@ export interface FileRouteTypes {
     | '/follow'
     | '/grok'
     | '/home'
+    | '/imagine'
     | '/leads'
     | '/library'
     | '/notifications'
@@ -462,6 +493,8 @@ export interface FileRouteTypes {
     | '/nba/game/$id'
     | '/post/$id/activity'
     | '/post/$id/analytics'
+    | '/post/$id/hidden'
+    | '/u/$handle/about'
     | '/u/$handle/people'
     | '/communities/$id/moderation/$queue'
     | '/communities/$id/tools/settings'
@@ -479,6 +512,7 @@ export interface FileRouteTypes {
     | '/follow'
     | '/grok'
     | '/home'
+    | '/imagine'
     | '/leads'
     | '/library'
     | '/notifications'
@@ -504,6 +538,8 @@ export interface FileRouteTypes {
     | '/nba/game/$id'
     | '/post/$id_/activity'
     | '/post/$id_/analytics'
+    | '/post/$id_/hidden'
+    | '/u/$handle_/about'
     | '/u/$handle_/people'
     | '/communities/$id_/moderation/$queue'
     | '/communities/$id_/tools_/settings'
@@ -522,6 +558,7 @@ export interface RootRouteChildren {
   FollowRoute: typeof FollowRoute
   GrokRoute: typeof GrokRoute
   HomeRoute: typeof HomeRoute
+  ImagineRoute: typeof ImagineRoute
   LeadsRoute: typeof LeadsRoute
   LibraryRoute: typeof LibraryRoute
   NotificationsRoute: typeof NotificationsRoute
@@ -547,6 +584,8 @@ export interface RootRouteChildren {
   NbaGameIdRoute: typeof NbaGameIdRoute
   PostIdActivityRoute: typeof PostIdActivityRoute
   PostIdAnalyticsRoute: typeof PostIdAnalyticsRoute
+  PostIdHiddenRoute: typeof PostIdHiddenRoute
+  UHandleAboutRoute: typeof UHandleAboutRoute
   UHandlePeopleRoute: typeof UHandlePeopleRoute
   CommunitiesIdModerationQueueRoute: typeof CommunitiesIdModerationQueueRoute
   CommunitiesIdToolsSettingsRoute: typeof CommunitiesIdToolsSettingsRoute
@@ -622,6 +661,13 @@ declare module '@tanstack/react-router' {
       path: '/leads'
       fullPath: '/leads'
       preLoaderRoute: typeof LeadsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/imagine': {
+      id: '/imagine'
+      path: '/imagine'
+      fullPath: '/imagine'
+      preLoaderRoute: typeof ImagineRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/home': {
@@ -785,6 +831,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof UHandlePeopleRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/u/$handle_/about': {
+      id: '/u/$handle_/about'
+      path: '/u/$handle/about'
+      fullPath: '/u/$handle/about'
+      preLoaderRoute: typeof UHandleAboutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/post/$id_/hidden': {
+      id: '/post/$id_/hidden'
+      path: '/post/$id/hidden'
+      fullPath: '/post/$id/hidden'
+      preLoaderRoute: typeof PostIdHiddenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/post/$id_/analytics': {
       id: '/post/$id_/analytics'
       path: '/post/$id/analytics'
@@ -850,6 +910,7 @@ const rootRouteChildren: RootRouteChildren = {
   FollowRoute: FollowRoute,
   GrokRoute: GrokRoute,
   HomeRoute: HomeRoute,
+  ImagineRoute: ImagineRoute,
   LeadsRoute: LeadsRoute,
   LibraryRoute: LibraryRoute,
   NotificationsRoute: NotificationsRoute,
@@ -875,6 +936,8 @@ const rootRouteChildren: RootRouteChildren = {
   NbaGameIdRoute: NbaGameIdRoute,
   PostIdActivityRoute: PostIdActivityRoute,
   PostIdAnalyticsRoute: PostIdAnalyticsRoute,
+  PostIdHiddenRoute: PostIdHiddenRoute,
+  UHandleAboutRoute: UHandleAboutRoute,
   UHandlePeopleRoute: UHandlePeopleRoute,
   CommunitiesIdModerationQueueRoute: CommunitiesIdModerationQueueRoute,
   CommunitiesIdToolsSettingsRoute: CommunitiesIdToolsSettingsRoute,

@@ -48,6 +48,7 @@ function StoryScreen() {
   return (
     <Timeline
       surface={`explore:${tab?.timelineId ?? ""}`}
+      keepPlace
       header={
         <XTitle
           title="News"

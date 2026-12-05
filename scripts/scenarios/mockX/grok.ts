@@ -48,8 +48,11 @@ const ANSWERS = [
   `<p>Replies split between people sharing their own failed rollbacks and people defending Friday deploys.</p>`,
 ];
 
-/** What mock X's Grok holds: made-up conversations, X's pick of model, Private, and its limit. */
-export function createMockGrok(limited: boolean, compact: boolean) {
+/**
+ * What mock X's Grok holds: made-up conversations, X's pick of model, Private, and its limit.
+ * `legacy`: X serves its older client (bundle.Grok), which lists history through GraphQL.
+ */
+export function createMockGrok(limited: boolean, compact: boolean, legacy = false) {
   const conversations: Array<MockGrokConversation> = [
     {
       id: "c-recap",
@@ -134,6 +137,19 @@ export function createMockGrok(limited: boolean, compact: boolean) {
     ],
     /** X's compact layout (a narrow window): History is X's own page, not a panel. */
     compact,
+    legacy,
+    /** X's older client's GrokHistory answer, newest first. */
+    history: () => ({
+      data: {
+        grok_conversation_history: {
+          items: conversations.map((c, i) => ({
+            grokConversation: { rest_id: c.id },
+            title: c.title,
+            created_at_ms: 1_800_000_000_000 - i * 60_000,
+          })),
+        },
+      },
+    }),
     get model() {
       return model;
     },
@@ -345,5 +361,42 @@ export function grokHistoryPage(grok: MockGrok) {
   return {
     title: "Grok / X",
     html: `${panel}<template data-mock-grok-history>${historyPanel(grok, null)}</template>`,
+  };
+}
+
+/**
+ * Mock X's older Grok page (bundle.Grok) at /i/grok, by the labels and roles X's own code gives
+ * its header, its box (the model button named for the model, X's "Private" mark), its model menu
+ * and "Models" submenu, and its History drawer whose rows hold X's More: Rename and Delete.
+ */
+export function grokLegacyPage(grok: MockGrok, conversation: string | null) {
+  const header = `<div class="grok-header"><button type="button" aria-label="Focus Mode" data-mock-legacy="focus">⤢</button><button type="button" aria-label="Chat history" data-mock-legacy="history">◷</button>${conversation === null ? `<button type="button" aria-label="Private" data-mock-legacy="private">◌</button>` : ""}<button type="button" aria-label="New Chat">✎</button></div>`;
+  const mark = grok.temporary ? `<div><svg></svg><span>Private</span></div>` : "";
+  const box = `<div class="grok-box"><textarea placeholder="Ask anything"></textarea><div><button type="button" aria-label="${esc(grok.model)}" data-mock-legacy="models"><span>${esc(grok.model)}</span><svg></svg></button>${mark}<button type="button" aria-label="Grok something">↑</button></div></div>`;
+  const item = (m: (typeof MODES)[number]) => {
+    const body = `<div><span>${esc(m.title)}</span></div><div><span>${esc(m.description)}</span></div>`;
+    return m.availability === "available"
+      ? `<div role="menuitem" data-mock-legacy-model="${esc(m.title)}">${body}</div>`
+      : `<a role="menuitem" href="/i/premium_sign_up">${body}</a>`;
+  };
+  // X lists some models under its "Models" submenu (showInSubDropdown).
+  const sub = MODES.filter((m) => m.title === "Expert");
+  const models = `<div role="menu" data-mock-legacy-menu>${MODES.filter((m) => m.title !== "Expert")
+    .map(item)
+    .join(
+      "",
+    )}<div role="menuitem" data-mock-legacy="models-more"><span>Models</span></div><div role="menuitem"><span>Go to grok.com</span></div></div>`;
+  const more = `<div role="menu" data-mock-legacy-menu>${sub.map(item).join("")}</div>`;
+  const rows = grok.conversations
+    .map(
+      (c) =>
+        `<div data-mock-legacy-slot="${esc(c.id)}"><a href="/i/grok?conversation=${esc(c.id)}"><span>${esc(c.title)}</span><div><div role="button">☆</div><button type="button" aria-label="More" data-mock-legacy="row-more">…</button></div></a></div>`,
+    )
+    .join("");
+  const drawer = `<div role="dialog" data-mock-legacy-drawer class="dialog"><div><h2>History</h2><button type="button" aria-label="Close" data-mock-legacy="close">✕</button></div><div>${rows}</div></div>`;
+  const rowMenu = `<div role="menu" data-mock-legacy-menu><div role="menuitem" data-mock-legacy="rename"><span>Rename</span></div><div role="menuitem" data-mock-legacy="delete"><span>Delete</span></div></div>`;
+  return {
+    title: "Grok / X",
+    html: `${header}<div data-mock-legacy-transcript></div>${box}<template data-mock-legacy-models>${models}</template><template data-mock-legacy-more>${more}</template><template data-mock-legacy-history>${drawer}</template><template data-mock-legacy-row>${rowMenu}</template>`,
   };
 }
