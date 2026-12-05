@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import { expect, it, vi } from "vite-plus/test";
 
 import type { UpdateState } from "./ipc/channels.ts";
-import { devUpdateFeed, startUpdates, type Updater } from "./updates.ts";
+import { developerIdSigned, devUpdateFeed, startUpdates, type Updater } from "./updates.ts";
 
 /**
  * electron-updater's surface, driven by hand: `emit` plays its events, and with `hold` the next
@@ -42,7 +42,7 @@ const fakeUpdater = () => {
   };
 };
 
-const start = (version: string, platform: NodeJS.Platform, fake = fakeUpdater()) => {
+const start = (version: string, canInstall = true, fake = fakeUpdater()) => {
   const seen: Array<UpdateState> = [];
   const channelFile = NodePath.join(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "xtend-updates-")),
@@ -51,7 +51,7 @@ const start = (version: string, platform: NodeJS.Platform, fake = fakeUpdater())
   const updates = startUpdates({
     updater: fake.updater,
     version,
-    platform,
+    canInstall,
     channelFile,
     broadcast: (s) => seen.push(s),
     log: () => {},
@@ -60,7 +60,7 @@ const start = (version: string, platform: NodeJS.Platform, fake = fakeUpdater())
 };
 
 it("follows the build's own channel, downloads on Linux and restarts only once ready", () => {
-  const run = start("0.0.3-nightly.20261030.7", "linux");
+  const run = start("0.0.3-nightly.20261030.7");
   expect(run.updater.channel).toBe("nightly");
   expect(run.updater.allowPrerelease).toBe(true);
   expect(run.checks()).toBe(1);
@@ -78,7 +78,14 @@ it("follows the build's own channel, downloads on Linux and restarts only once r
 });
 
 it("links unsigned macOS builds to the release instead of downloading", () => {
-  const run = start("0.0.2", "darwin");
+  // codesign's word on an ad-hoc signed app, and on a Developer ID one.
+  expect(developerIdSigned("Signature=adhoc\nTeamIdentifier=not set")).toBe(false);
+  expect(
+    developerIdSigned(
+      "Authority=Developer ID Application: Example (TEAM123)\nAuthority=Developer ID Certification Authority",
+    ),
+  ).toBe(true);
+  const run = start("0.0.2", false);
   expect(run.updater.channel).toBe("latest");
   expect(run.updater.autoDownload).toBe(false);
   run.emit("update-available", { version: "0.0.3" });
@@ -90,7 +97,7 @@ it("links unsigned macOS builds to the release instead of downloading", () => {
 });
 
 it("saves a channel switch, allows the step down to stable, and checks again", async () => {
-  const run = start("0.0.3-nightly.20261030.7", "linux");
+  const run = start("0.0.3-nightly.20261030.7");
   run.updates.setChannel("stable");
   await vi.waitFor(() => expect(run.checks()).toBe(2));
   expect(run.updater.channel).toBe("latest");
@@ -102,7 +109,7 @@ it("saves a channel switch, allows the step down to stable, and checks again", a
 it("drops what a running check finds for the old channel and switches once it settles", async () => {
   const fake = fakeUpdater();
   fake.hold();
-  const run = start("0.0.3", "linux", fake);
+  const run = start("0.0.3", true, fake);
   run.updates.setChannel("nightly");
   run.emit("update-available", { version: "0.0.4" });
   expect(run.updates.state.status).toBe("idle");
@@ -115,7 +122,7 @@ it("drops what a running check finds for the old channel and switches once it se
 });
 
 it("never readies a nightly that was downloading when the user switched to stable", async () => {
-  const run = start("0.0.3", "linux");
+  const run = start("0.0.3");
   run.updates.setChannel("nightly");
   await vi.waitFor(() => expect(run.checks()).toBe(2));
   run.hold();

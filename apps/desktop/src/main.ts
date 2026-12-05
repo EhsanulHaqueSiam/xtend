@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -29,7 +30,7 @@ import { superviseService } from "./service/ServiceSupervisor.ts";
 import { deepLinkToRoute, type ServiceMode } from "./service/supervision.ts";
 import { logLoadsAndCrashes, makeDesktopLog } from "./desktopLog.ts";
 import { createTray } from "./tray.ts";
-import { defaultChannel, devUpdateFeed, startUpdates } from "./updates.ts";
+import { defaultChannel, developerIdSigned, devUpdateFeed, startUpdates } from "./updates.ts";
 import { createMainWindow } from "./window/MainWindow.ts";
 import { mockXOrigin } from "./window/mockX.ts";
 import { keepPreviousAppImage, PREVIOUS_APPIMAGE } from "./rollback.ts";
@@ -314,7 +315,14 @@ void app.whenReady().then(async () => {
       ? startUpdates({
           updater: autoUpdater,
           version,
-          platform: process.platform,
+          canInstall:
+            process.platform !== "darwin" ||
+            developerIdSigned(
+              NodeChildProcess.spawnSync("codesign", [
+                "-dvv",
+                NodePath.resolve(app.getPath("exe"), "../../.."),
+              ]).stderr?.toString() ?? "",
+            ),
           channelFile: NodePath.join(app.getPath("userData"), "updates.json"),
           broadcast: (state: UpdateState) => main?.appContents.send(UPDATE_STATE_CHANNEL, state),
           log,

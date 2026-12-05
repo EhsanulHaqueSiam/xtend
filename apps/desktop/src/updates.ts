@@ -55,25 +55,27 @@ export const devUpdateFeed = (value: string | undefined): string | null => {
 
 const HOUR_MS = 60 * 60 * 1000;
 
+/** Whether `codesign -dvv` (its stderr) names a Developer ID signature, which Squirrel.Mac needs. */
+export const developerIdSigned = (codesign: string) =>
+  /^Authority=Developer ID Application:/m.test(codesign);
+
 /**
  * Background updates, the way T3 Code's desktop does them: a stable and a nightly channel off
  * GitHub Releases, a check at start and every hour, and the app shows "Restart to update" once a
- * build is downloaded. macOS builds are unsigned, and Squirrel.Mac refuses to install into an
- * unsigned app, so there the app links to the release instead of downloading.
+ * build is downloaded. Squirrel.Mac installs only into an app signed with a Developer ID, so an
+ * unsigned macOS build (`canInstall` false) links to the release instead of downloading.
  */
 export function startUpdates(options: {
   readonly updater: Updater;
   readonly version: string;
-  readonly platform: NodeJS.Platform;
+  readonly canInstall: boolean;
   readonly channelFile: string;
   readonly broadcast: (state: UpdateState) => void;
   readonly log: (message: string, detail?: unknown) => void;
   /** Runs once a build is downloaded, before anything can install it. */
   readonly beforeInstall?: () => void;
 }) {
-  const { updater, version } = options;
-  // shortcut: macOS stays on "Download" until the build is signed; drop this once CSC_LINK is set.
-  const canInstall = options.platform !== "darwin";
+  const { updater, version, canInstall } = options;
   let channel = readChannel(options.channelFile, version);
   let state: UpdateState = { channel, version, status: "idle" };
   const set = (next: UpdateStatus) => {
