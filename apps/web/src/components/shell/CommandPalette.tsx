@@ -6,6 +6,7 @@ import {
   AtSign,
   Bot,
   Gauge,
+  Keyboard,
   Mic,
   Search,
   Settings,
@@ -20,7 +21,7 @@ import { cn } from "../../lib/utils";
 import { useQuoteLabel, useRates } from "../../state/costs";
 import { engineAtom, moderates, roleIn } from "../../state/engine";
 import { agentsAtom, peopleAtom, runAgentAtom } from "../../state/leads";
-import { paletteOpenAtom } from "../../state/shell";
+import { paletteOpenAtom, shortcutsOpenAtom } from "../../state/shell";
 import { toastAtom } from "../ui/toast";
 import { isXRoute, lastToolRoute, xNavigate, xPanelOpenAtom } from "../../state/x";
 import { agentRunCost } from "../leads/ui";
@@ -92,6 +93,7 @@ function PaletteBody({
   const [cursor, setCursor] = useState(0);
   const list = useRef<HTMLUListElement>(null);
   const startSpace = useSpaceStart();
+  const setShortcuts = useAtomSet(shortcutsOpenAtom);
 
   const commands = useMemo((): ReadonlyArray<Command> => {
     const to = (href: string) => () => go(href);
@@ -174,6 +176,14 @@ function PaletteBody({
         label: "New draft",
         icon: SquarePen,
         run: to("/compose?new=true"),
+      },
+      {
+        id: "shortcuts",
+        group: "Actions" as const,
+        label: "Keyboard shortcuts",
+        hint: "?",
+        icon: Keyboard,
+        run: () => setShortcuts(true),
       },
       {
         id: "new-article",
@@ -265,6 +275,7 @@ function PaletteBody({
     running,
     search,
     setPanel,
+    setShortcuts,
     startSpace,
   ]);
 
