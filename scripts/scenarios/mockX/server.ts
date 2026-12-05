@@ -62,6 +62,8 @@ const WRITES = new Set([
   "RemoveTweetFromBookmarkFolder",
   "createInsightInputMutation",
   "deleteInsightButtonMutation",
+  "insightProviderUpdateMutation",
+  "toggleAlertNotificationMutation",
   "ArticleEntityDraftCreate",
   "ArticleEntityUpdateTitle",
   "ArticleEntityUpdateContent",

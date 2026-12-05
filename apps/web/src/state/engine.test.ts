@@ -1692,6 +1692,7 @@ it("keeps X's Radar: its list in X's order, a query's days as X finishes countin
     query: `q${id}`,
     createdAt: "2026-10-28T09:00:00.000Z",
     preview: [],
+    alerts: false,
   });
   const day = (d: string, count: number | null) => ({ at: `2026-11-0${d}T00:00:00.000Z`, count });
   const listed = mergeBatch(
@@ -1700,7 +1701,10 @@ it("keeps X's Radar: its list in X's order, a query's days as X finishes countin
   );
   // X still counted the oldest day; its next answer for those days fills it in.
   const counted = [
-    batch("insightsConfigQuery", [], { radarLimit: 3 }),
+    batch("insightsConfigQuery", [], {
+      radarLimit: 3,
+      radarConfig: { days: 30, hourly: true, alerts: true },
+    }),
     batch("usePostCountQuery", [], { key: "1", radarCounts: [day("1", null), day("2", 7)] }),
     batch("usePostCountQuery", [], { key: "1", radarCounts: [day("1", 9), day("2", null)] }),
   ].reduce(mergeBatch, listed);
@@ -1713,31 +1717,48 @@ it("keeps X's Radar: its list in X's order, a query's days as X finishes countin
     counted,
     batch("deleteInsightButtonMutation", [], { radarDeleted: "2" }),
   );
+  // A rename and an alerts toggle X took change the query in place; an alerts toggle keeps its title.
+  const changed = [
+    batch("insightProviderUpdateMutation", [], {
+      radarUpdated: { id: "1", title: "Crypto", alerts: false },
+    }),
+    batch("toggleAlertNotificationMutation", [], { radarUpdated: { id: "1", alerts: true } }),
+  ].reduce(mergeBatch, counted);
   expect([
+    changed.radar.queries.get("1"),
+    counted.radar.config,
     deleted.radar.list,
     counted.radar.list,
     counted.radar.limit,
     counted.radar.counts.get("1"),
     nextDay.radar.counts.get("1"),
-  ]).toEqual([["1"], ["2", "1"], 3, [day("1", 9), day("2", 7)], [day("2", 8), day("3", 2)]]);
+  ]).toEqual([
+    { ...query("1"), title: "Crypto", alerts: true },
+    { days: 30, hourly: true, alerts: true },
+    ["1"],
+    ["2", "1"],
+    3,
+    [day("1", 9), day("2", 7)],
+    [day("2", 8), day("3", 2)],
+  ]);
 
   // A new visit's first page is X's ranking now, not one behind a pill.
-  const surface = radarSurface("q1");
+  const surface = radarSurface("q1", "Top", "2026-10-27");
   const first = mergeBatch(
     emptyEngine,
-    batch("postListQuery", [post("5", "2026-11-01T00:00:00Z")], { key: "radar:Top:q1" }),
+    batch("postListQuery", [post("5", "2026-11-01T00:00:00Z")], { key: "radar:Top:2026-10-27:q1" }),
   );
   const again = mergeBatch(
     first,
     batch("postListQuery", [post("6", "2026-11-02T00:00:00Z"), post("5", "2026-11-01T00:00:00Z")], {
-      key: "radar:Top:q1",
+      key: "radar:Top:2026-10-27:q1",
     }),
   );
   const liked = { ...post("7", "2026-11-01T00:00:00Z"), liked: true };
   const home = mergeBatch(emptyEngine, batch("HomeTimeline", [liked]));
   const radar = mergeBatch(
     home,
-    batch("postListQuery", [post("7", "2026-11-01T00:00:00Z")], { key: "radar:Top:q1" }),
+    batch("postListQuery", [post("7", "2026-11-01T00:00:00Z")], { key: "radar:Top:2026-10-27:q1" }),
   );
   expect([
     at(first.lists, surface),

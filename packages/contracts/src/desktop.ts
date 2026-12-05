@@ -780,6 +780,18 @@ export interface EngineRadarQuery {
   readonly createdAt: string;
   /** X's daily counts its list draws as the row's sparkline, oldest first; empty when X sent none. */
   readonly preview: ReadonlyArray<EngineRadarCount>;
+  /** X's Radar Alerts for it: a notification every Monday on how its trend changed. */
+  readonly alerts: boolean;
+}
+
+/** What X's Radar lets this account do beyond its query limit (insightsConfigQuery). */
+export interface EngineRadarConfig {
+  /** How far back X's page may look: its 1D, 7D and 30D up to this (time_range_limit_days). */
+  readonly days: number;
+  /** Whether X counts by the hour (allow_granularity), which its 1D needs. */
+  readonly hourly: boolean;
+  /** Whether X offers Radar Alerts on a query (allow_alert_notifications). */
+  readonly alerts: boolean;
 }
 
 /**
@@ -944,10 +956,17 @@ export interface EngineBatch {
   readonly radarQueries?: ReadonlyArray<EngineRadarQuery>;
   /** How many Radar queries X lets this account keep (insightsConfigQuery's saved_query_limit). */
   readonly radarLimit?: number;
+  readonly radarConfig?: EngineRadarConfig;
   /** X's daily post counts for the Radar query `key` names (usePostCountQuery), oldest first. */
   readonly radarCounts?: ReadonlyArray<EngineRadarCount>;
   /** The Radar query X deleted for the user's confirm in X's dialog (deleteInsightButtonMutation). */
   readonly radarDeleted?: string;
+  /**
+   * A query X changed for the user's click in X's page: its new title (insightProviderUpdateMutation)
+   * or its alerts (toggleAlertNotificationMutation, which sends no title).
+   */
+  readonly radarUpdated?: Pick<EngineRadarQuery, "id" | "alerts"> &
+    Partial<Pick<EngineRadarQuery, "title">>;
   /** The List X deleted for the user's confirm in X's Edit List (DeleteList). */
   readonly listDeleted?: string;
   /**

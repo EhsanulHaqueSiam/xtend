@@ -430,9 +430,10 @@ const routeDialog = (title: string, body: string, compact = false) =>
 /**
  * X's Radar pages (ondemand.Insights): without Premium, X's upsell and no call, as on x.com. With
  * it, the list (or, for an account X allows one query, that query's page), a query's page with
- * its Posts count and Top posts, and the new-query form, whose Delete and Submit client.ts drives.
+ * its Posts count, its range and its Top or Latest posts (`tab`, "30:Latest", which client.ts
+ * keeps while the page shows), and the new-query form. client.ts drives the buttons.
  */
-function radarPage(state: MockState, page: string | undefined): Route {
+function radarPage(state: MockState, page: string | undefined, tab: string): Route {
   const radar = state.radar;
   if (!radar.premium)
     return {
@@ -451,14 +452,25 @@ function radarPage(state: MockState, page: string | undefined): Route {
           .join("")}</div>`,
     };
   const r = (op: string, variables: Record<string, unknown>): GraphqlRequest => ({ op, variables });
-  const { from, to, since } = radarRange();
-  const counts = (id: string) =>
+  const [, picked = "7", product = "Top"] = /^(\d+):(Top|Latest)$/.exec(tab) ?? [];
+  const days = Number(picked);
+  const { from, to, since } = radarRange(days);
+  // X's ranges as its page offers them: 1D (by the hour) and 30D only when X allows them, or a
+  // plain "7 Days" when that leaves one.
+  const ranges = [1, 7, 30].filter((d) => d <= radar.days && (d > 1 || radar.hourly));
+  const rangeButtons = (ranges.length > 1 ? ranges : [Math.min(7, radar.days)])
+    .map(
+      (d) =>
+        `<button type="button" data-radar-range="${d}"${d === days ? ' style="font-weight:700"' : ""}><div>${ranges.length > 1 ? `${d}D` : `${d} Days`}</div></button>`,
+    )
+    .join("");
+  const counts = (id: string, at = { from, to }, granularity = days === 1 ? "Hour" : "Day") =>
     r("usePostCountQuery", {
-      from_time: from,
-      granularity: "Day",
+      from_time: at.from,
+      granularity,
       id,
       timezone_offset: 0,
-      to_time: to,
+      to_time: at.to,
       include_unique_users: false,
       include_impressions: false,
       include_total_posts: false,
@@ -482,7 +494,7 @@ function radarPage(state: MockState, page: string | undefined): Route {
           : [
               r("postListQuery", {
                 cursor: null,
-                product: "Top",
+                product,
                 query: `${q.query} -is:retweet since:${since}`,
               }),
             ]),
@@ -490,7 +502,24 @@ function radarPage(state: MockState, page: string | undefined): Route {
       render: ([, , c, posts]) =>
         q === undefined
           ? `${bar}<div class="empty">Insight rule not found</div>`
-          : `${bar}<h2>${title(q)}</h2><div>${esc(q.query)}</div><div data-radar-count>Posts <span>${total(c)}</span></div><button type="button">Top</button><button type="button">Latest</button><section data-list>${postsOf(posts ?? null, state)}</section>`,
+          : `${bar}${
+              // X's title is a button with its pencil, "Edit title", on a plan of more queries.
+              radar.limit > 1
+                ? `<div data-radar-title="${q.id}" data-title="${esc(q.title)}" data-query="${esc(q.query)}" data-alerts="${q.alerts}"><button type="button">${title(q)}</button><button type="button" aria-label="Edit title"><svg></svg></button></div>`
+                : `<h2>${title(q)}</h2>`
+            }${
+              radar.alerts
+                ? `<button type="button" aria-label="Radar Alerts" aria-pressed="${q.alerts}" data-radar-alerts="${q.id}" data-query="${esc(q.query)}"><svg></svg></button><button type="button" aria-label="Radar Alerts"><svg></svg></button>`
+                : ""
+            }<div>${rangeButtons}</div><div>${esc(q.query)}</div><div data-radar-count>Posts <span>${total(c)}</span></div>${[
+              "Top",
+              "Latest",
+            ]
+              .map(
+                (t) =>
+                  `<button type="button" data-radar-tab="${t}"${t === product ? ' style="font-weight:700"' : ""}><div>${t}</div></button>`,
+              )
+              .join("")}<section data-list>${postsOf(posts ?? null, state)}</section>`,
     };
   };
   const form = (count: number) =>
@@ -513,7 +542,7 @@ function radarPage(state: MockState, page: string | undefined): Route {
   }
   return {
     title: "Radar / X",
-    requests: [config, list, ...radar.queries.map((q) => counts(q.id))],
+    requests: [config, list, ...radar.queries.map((q) => counts(q.id, radarRange(), "Day"))],
     render: ([, , ...days]) =>
       `${bar}${radar.queries
         .map(
@@ -549,7 +578,8 @@ export function route(
   const r = (op: string, variables: Record<string, unknown>): GraphqlRequest => ({ op, variables });
   const lower = first.toLowerCase();
 
-  if (lower === "i" && second === "radar" && fourth === undefined) return radarPage(state, third);
+  if (lower === "i" && second === "radar" && fourth === undefined)
+    return radarPage(state, third, homeTab);
   // X's reply intent (the desktop's way into a reply) opens the composer on the post it names.
   if (lower === "intent" && second === "post")
     return { title: "X", requests: [], redirect: `/compose/post${url.search}`, render: () => "" };

@@ -3759,7 +3759,11 @@ describe("renderEngineBatch for X's Radar", () => {
       viewer({
         insight_rules: {
           items: [
-            rule("1801", { title: "Bitcoin", advanced_query: "bitcoin min_faves:50" }),
+            rule("1801", {
+              title: "Bitcoin",
+              advanced_query: "bitcoin min_faves:50",
+              notifications_enabled: true,
+            }),
             // X's older queries name tags, which its page searches joined by OR.
             rule(
               "1802",
@@ -3785,7 +3789,9 @@ describe("renderEngineBatch for X's Radar", () => {
         insights_config: {
           __typename: "InsightsConfigSuccess",
           saved_query_limit: 3,
-          time_range_limit_days: 3,
+          time_range_limit_days: 30,
+          allow_granularity: ["Hour", "Day"],
+          allow_alert_notifications: true,
         },
       }),
     );
@@ -3809,6 +3815,13 @@ describe("renderEngineBatch for X's Radar", () => {
         },
       }),
     );
+    // X's 1D counts by the hour: its own series beside the days.
+    const hourly = renderEngineBatch(
+      "usePostCountQuery",
+      { id: "1801", granularity: "Hour", from_time: 1_793_577_600, to_time: 1_793_664_000 },
+      viewer({ insight_rule_by_id: { matched_post_counts: { counts: [] } } }),
+    );
+    expect(hourly.key).toBe("1801:Hour");
     const empty = renderEngineBatch(
       "insightsListContextQuery",
       { previewsEnabled: false },
@@ -3826,6 +3839,7 @@ describe("renderEngineBatch for X's Radar", () => {
             { at: "2026-11-01T00:00:00.000Z", count: 40 },
             { at: "2026-11-02T00:00:00.000Z", count: 12 },
           ],
+          alerts: false,
         },
         {
           id: "1801",
@@ -3833,11 +3847,13 @@ describe("renderEngineBatch for X's Radar", () => {
           query: "bitcoin min_faves:50",
           createdAt: "2026-10-28T09:00:00.000Z",
           preview: [],
+          alerts: true,
         },
       ],
     ]);
-    expect([config.radarLimit, counts.key, counts.radarCounts]).toEqual([
+    expect([config.radarLimit, config.radarConfig, counts.key, counts.radarCounts]).toEqual([
       3,
+      { days: 30, hourly: true, alerts: true },
       "1801",
       [
         { at: "2026-10-31T00:00:00.000Z", count: null },
@@ -3865,7 +3881,39 @@ describe("renderEngineBatch for X's Radar", () => {
     expect([done.radarDeleted, hasEngineContent(failed)]).toEqual(["1801", false]);
   });
 
-  it("reads a query's posts in X's newer post shape, keyed by the query and tab without X's range", () => {
+  it("reads a rename and an alerts toggle X took from what the user's click sent", () => {
+    const updated = (op: string, variables: Record<string, unknown>, __typename: string) =>
+      renderEngineBatch(op, variables, {
+        data: {
+          update_insight_rule_v2: {
+            __typename,
+            result: { rest_id: "1801", id: "SW5zaWdodFJ1bGU6MTgwMQ==" },
+          },
+        },
+      });
+    const renamed = updated(
+      "insightProviderUpdateMutation",
+      { id: "1801", title: "Crypto", advanced_query: "bitcoin", notifications_enabled: false },
+      "InsightRuleMutationSuccess",
+    );
+    const alerted = updated(
+      "toggleAlertNotificationMutation",
+      { id: "1801", advancedQuery: "bitcoin", notificationsEnabled: true },
+      "InsightRuleMutationSuccess",
+    );
+    const refused = updated(
+      "toggleAlertNotificationMutation",
+      { id: "1801", advancedQuery: "bitcoin", notificationsEnabled: true },
+      "InsightRuleFailure",
+    );
+    expect([renamed.radarUpdated, alerted.radarUpdated, hasEngineContent(refused)]).toEqual([
+      { id: "1801", title: "Crypto", alerts: false },
+      { id: "1801", alerts: true },
+      false,
+    ]);
+  });
+
+  it("reads a query's posts in X's newer post shape, keyed by the tab, the range's start and the query", () => {
     const post = {
       __typename: "Tweet",
       rest_id: "1900",
@@ -3954,7 +4002,7 @@ describe("renderEngineBatch for X's Radar", () => {
       body,
     );
     expect([top.key, top.posts.length, hasEngineContent(top)]).toEqual([
-      "radar:Top:$GOOGL (buy OR sell)",
+      "radar:Top:2026-10-27:$GOOGL (buy OR sell)",
       1,
       true,
     ]);
@@ -3979,7 +4027,8 @@ describe("renderEngineBatch for X's Radar", () => {
         cashtags: [{ tag: "GOOGL", indices: [0, 6] }],
       },
     });
-    // Latest is its own list; a range ending at until: is still the same query.
+    // Latest is its own list, and each range its own (by X's since:); a range ending at until: is
+    // still the same query.
     expect(
       renderEngineBatch(
         "postListQuery",
@@ -3990,7 +4039,7 @@ describe("renderEngineBatch for X's Radar", () => {
         },
         body,
       ).key,
-    ).toBe("radar:Latest:$GOOGL (buy OR sell)");
+    ).toBe("radar:Latest:2026-10-27:$GOOGL (buy OR sell)");
   });
 });
 

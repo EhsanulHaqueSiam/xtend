@@ -1229,7 +1229,7 @@ test("A team's profile shows X's schedule, a card opens its game, and Latest is 
   ).toEqual([]);
 });
 
-test("Library's Radar is X's: its intro without Premium, then X's queries, a query's days and posts, and a new query and a delete through X's own form and dialog", async () => {
+test("Library's Radar is X's: its intro without Premium, then X's queries, a query's days and posts, its range, tab, alerts and title through X's own controls, and a new query and a delete through X's own form and dialog", async () => {
   const radar = e.mock.state.radar;
   const earlier = presses().length;
   const rows = () => e.app.locator("main li").allTextContents();
@@ -1240,9 +1240,9 @@ test("Library's Radar is X's: its intro without Premium, then X's queries, a que
         ...new Set(as.map((a) => a.getAttribute("href")!.split("/status/")[1])),
       ]);
   const { from, to, since } = radarRange();
-  const total = (id: string) =>
+  const total = (id: string, range = { from, to }) =>
     e.mock.state
-      .batchFor("usePostCountQuery", { id, from_time: from, to_time: to })!
+      .batchFor("usePostCountQuery", { id, from_time: range.from, to_time: range.to })!
       .radarCounts!.reduce((n, d) => n + (d.count ?? 0), 0)
       .toLocaleString("en");
 
@@ -1253,6 +1253,8 @@ test("Library's Radar is X's: its intro without Premium, then X's queries, a que
   expect(e.mock.reads.filter((r) => /^(insight|usePostCount|postList)/.test(r.op))).toEqual([]);
 
   radar.premium = true;
+  // An account X gives 30 days, hours and Radar Alerts.
+  Object.assign(radar, { days: 30, hourly: true, alerts: true });
   await go("/home");
   await expect.poll(enginePath).toBe("/home");
   await go("/library?tab=radar");
@@ -1274,6 +1276,29 @@ test("Library's Radar is X's: its intro without Premium, then X's queries, a que
   await expect.poll(cards).toEqual(top);
   await e.app.getByText(total("1801"), { exact: true }).waitFor();
 
+  // 30D and Latest press X's own buttons there; Xtend shows X's answer for 30 days, then Latest.
+  const month = radarRange(30);
+  await e.app.getByRole("tablist", { name: "Range" }).getByRole("tab", { name: "30D" }).click();
+  await e.app.getByText(total("1801", month), { exact: true }).waitFor();
+  await e.app.getByRole("tablist", { name: "Posts" }).getByRole("tab", { name: "Latest" }).click();
+  const latest = { cursor: null, query: `growth OR ads -is:retweet since:${month.since}` };
+  await expect
+    .poll(cards)
+    .toEqual(e.mock.state.batchFor("postListQuery", { ...latest, product: "Latest" })!.order);
+  expect(
+    e.mock.reads.filter((r) => r.op === "postListQuery").map((r) => r.variables.product),
+  ).toEqual(["Top", "Top", "Latest"]);
+
+  // X's Radar Alerts toggle and X's own title field: X's answers change the query in Xtend.
+  await e.app.getByRole("button", { name: "Radar Alerts" }).click();
+  await expect
+    .poll(() => e.app.getByRole("button", { name: "Radar Alerts" }).getAttribute("aria-pressed"))
+    .toBe("true");
+  await e.app.getByRole("button", { name: "Edit title" }).click();
+  await e.app.getByRole("textbox", { name: "Title" }).fill("Growth loops");
+  await e.app.getByRole("button", { name: "Save title" }).click();
+  await e.app.getByRole("heading", { name: "Growth loops" }).waitFor();
+
   // A new query goes into X's own form and X's own Submit; X opens its page, and so does Xtend.
   await e.app.getByRole("button", { name: "All queries" }).click();
   await e.app.getByRole("button", { name: "New query" }).click();
@@ -1287,7 +1312,7 @@ test("Library's Radar is X's: its intro without Premium, then X's queries, a que
   // takes the row off.
   await e.app.getByRole("button", { name: "All queries" }).click();
   await expect.poll(async () => (await rows()).length).toBe(3);
-  await e.app.getByRole("button", { name: "Delete Growth" }).click();
+  await e.app.getByRole("button", { name: "Delete Growth loops" }).click();
   await expect.poll(() => engineHas('#layers [role="dialog"]')).toBe(true);
   await expect.poll(pane).toBe("main");
   await e.engine(
@@ -1303,8 +1328,14 @@ test("Library's Radar is X's: its intro without Premium, then X's queries, a que
   expect(
     presses()
       .slice(earlier)
-      .filter((p) => /radar|Insight|dialog:/.test(p)),
+      .filter((p) => /radar|[Ii]nsight|Alert|dialog:/.test(p)),
   ).toEqual([
+    "press radar:30D",
+    "press radar:Latest",
+    "press radar:Radar Alerts 1801",
+    "write toggleAlertNotificationMutation 1801",
+    "press radar:Edit title 1801",
+    "write insightProviderUpdateMutation 1801",
     "press radar:Submit",
     "write createInsightInputMutation",
     "press radar:Delete 1801",

@@ -1222,7 +1222,7 @@ function inspirationKey(timelineId: string | undefined): string | null {
 }
 
 /** The search X's Radar page runs for a query's posts: the query, then its own range. */
-const RADAR_POSTS = /^([^]+) -is:retweet since:\d{4}-\d{2}-\d{2}(?: until:\d{4}-\d{2}-\d{2})?$/;
+const RADAR_POSTS = /^([^]+) -is:retweet since:(\d{4}-\d{2}-\d{2})(?: until:\d{4}-\d{2}-\d{2})?$/;
 
 const isoOf = (value: unknown) => {
   const date = typeof value === "number" || typeof value === "string" ? new Date(value) : null;
@@ -1266,19 +1266,42 @@ function radarRule(item: unknown) {
     query,
     createdAt,
     preview: radarCounts(record(rule.preview).counts),
+    alerts: core.notifications_enabled === true,
   };
   return [{ radar, updated: Date.parse(isoOf(core.updated_at) ?? createdAt) }];
 }
 
-/** X's Radar (Relay, Premium): its queries, how many it allows, and a query's daily counts. */
+/**
+ * X's Radar (Relay, Premium): its queries, what it allows, a query's daily counts, and what the
+ * user's click in X's page deleted or changed. X's update answers only the id, so a change is what
+ * the click sent.
+ */
 function readRadar(
   op: string,
+  variables: Record<string, unknown>,
   data: Json,
-): Pick<EngineBatch, "radarQueries" | "radarLimit" | "radarCounts" | "radarDeleted"> {
+): Pick<
+  EngineBatch,
+  "radarQueries" | "radarLimit" | "radarConfig" | "radarCounts" | "radarDeleted" | "radarUpdated"
+> {
   const deleted = record(data.delete_insight_rule_v2);
   const gone = asString(record(deleted.result).rest_id);
   if (op === "deleteInsightButtonMutation" && deleted.__typename === "InsightRuleMutationSuccess")
     return gone === undefined ? {} : { radarDeleted: gone };
+  const updated = record(data.update_insight_rule_v2);
+  const changed = asString(record(updated.result).rest_id);
+  if (updated.__typename === "InsightRuleMutationSuccess" && changed !== undefined) {
+    if (op === "insightProviderUpdateMutation" && typeof variables.title === "string")
+      return {
+        radarUpdated: {
+          id: changed,
+          title: variables.title,
+          alerts: variables.notifications_enabled === true,
+        },
+      };
+    if (op === "toggleAlertNotificationMutation")
+      return { radarUpdated: { id: changed, alerts: variables.notificationsEnabled === true } };
+  }
   const user = result(record(data.viewer_v2).user_results);
   const rules = record(user.insight_rules).items;
   if (op === "insightsListContextQuery" && Array.isArray(rules))
@@ -1293,7 +1316,20 @@ function readRadar(
     return rule === undefined ? {} : { radarQueries: [rule.radar] };
   }
   const limit = record(user.insights_config).saved_query_limit;
-  if (op === "insightsConfigQuery" && typeof limit === "number") return { radarLimit: limit };
+  if (op === "insightsConfigQuery" && typeof limit === "number") {
+    const config = record(user.insights_config);
+    const days = config.time_range_limit_days;
+    return {
+      radarLimit: limit,
+      ...(typeof days === "number" && {
+        radarConfig: {
+          days,
+          hourly: arr(config.allow_granularity).includes("Hour"),
+          alerts: config.allow_alert_notifications === true,
+        },
+      }),
+    };
+  }
   const counts = record(record(user.insight_rule_by_id).matched_post_counts);
   if (op === "usePostCountQuery" && Array.isArray(counts.counts)) {
     const complete = counts.oldest_complete_count;
@@ -1482,14 +1518,21 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
     return s("gameId") ?? null;
   // A bookmark folder's posts, by the folder.
   if (op === "BookmarkFolderTimeline") return s("bookmark_collection_id") ?? null;
-  // X's Radar: its one list, a query's own page and counts by its id, and a query's posts per tab.
+  // X's Radar: its one list, a query's own page and counts by its id (its 1D's hours apart), and
+  // a query's posts per tab and range.
   if (op === "insightsListContextQuery") return "radar";
-  if (op === "insightProviderGetQuery" || op === "usePostCountQuery") return s("id") ?? null;
+  if (op === "insightProviderGetQuery") return s("id") ?? null;
+  if (op === "usePostCountQuery")
+    return s("id") === undefined
+      ? null
+      : s("granularity") === "Hour"
+        ? `${s("id")}:Hour`
+        : s("id")!;
   if (op === "postListQuery") {
-    const query = RADAR_POSTS.exec(s("query") ?? "")?.[1];
+    const [, query, since] = RADAR_POSTS.exec(s("query") ?? "") ?? [];
     return query === undefined || s("product") === undefined
       ? null
-      : `radar:${s("product")}:${query}`;
+      : `radar:${s("product")}:${since}:${query}`;
   }
   return s("userId") ?? null;
 }
@@ -2063,7 +2106,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     ...(folders === undefined ? {} : { bookmarkFolders: folders }),
     ...(claims === undefined ? {} : { claims }),
     ...(chatUnread === undefined ? {} : { chatUnread }),
-    ...readRadar(op, data),
+    ...readRadar(op, variables, data),
     ...readXArticles(op, data),
     ...(listDeleted === undefined ? {} : { listDeleted }),
     ...(pinnedLists === undefined ? {} : { pinnedLists }),
@@ -3012,6 +3055,7 @@ export const hasEngineContent = (b: EngineBatch) =>
   b.radarLimit !== undefined ||
   b.radarCounts !== undefined ||
   b.radarDeleted !== undefined ||
+  b.radarUpdated !== undefined ||
   b.listDeleted !== undefined ||
   b.spaces !== undefined ||
   b.spaceCaptions !== undefined ||
