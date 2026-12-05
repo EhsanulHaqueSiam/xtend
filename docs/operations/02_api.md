@@ -53,6 +53,9 @@ xtend post "<text>"        create a draft from the text and post it now (paid)
 xtend queue                drafts waiting in the queue
 xtend report <handle>      score report as JSON
 xtend spend                this month's spend against the budget
+xtend saved-searches list  the current account's saved searches as JSON
+xtend saved-searches save "<query>"
+xtend saved-searches unsave "<query>"
 xtend agents run <name>    run a signal agent by name
 xtend methods [m|prefix]   every method with its cost; a full name prints its payload schema
 xtend call <m> [json]      run any method; a paid one prints its price and needs --yes
@@ -95,15 +98,18 @@ server:
 }
 ```
 
-| tool             | arguments                          | rpc                                     |
-| ---------------- | ---------------------------------- | --------------------------------------- |
-| `draft_post`     | `text`                             | `compose.draftCreate`                   |
-| `queue_post`     | `text`                             | `compose.draftCreate` then `plan.queue` |
-| `report_handle`  | `handle`                           | `scores.report`                         |
-| `search_library` | `query`, `mode?` (`top`, `latest`) | `library.search` (paid unless cached)   |
-| `spend_summary`  |                                    | `spend.summary`                         |
-| `methods`        | `prefix?`, `method?`               | lists methods, or one's payload schema  |
-| `call`           | `method`, `payload?`, `confirm?`   | any method                              |
+| tool                  | arguments                          | rpc                                     |
+| --------------------- | ---------------------------------- | --------------------------------------- |
+| `draft_post`          | `text`                             | `compose.draftCreate`                   |
+| `queue_post`          | `text`                             | `compose.draftCreate` then `plan.queue` |
+| `report_handle`       | `handle`                           | `scores.report`                         |
+| `search_library`      | `query`, `mode?` (`top`, `latest`) | `library.search` (paid unless cached)   |
+| `spend_summary`       |                                    | `spend.summary`                         |
+| `list_saved_searches` |                                    | `search.savedList`                      |
+| `save_search`         | `query`                            | `search.save`                           |
+| `unsave_search`       | `query`                            | `search.unsave`                         |
+| `methods`             | `prefix?`, `method?`               | lists methods, or one's payload schema  |
+| `call`                | `method`, `payload?`, `confirm?`   | any method                              |
 
 `methods` and `call` cover every rpc. What each costs an agent lives in one exhaustive table,
 `apps/server/src/cli/methods.ts` (typed over `WsRpcGroup`, so a new rpc must say whether it is

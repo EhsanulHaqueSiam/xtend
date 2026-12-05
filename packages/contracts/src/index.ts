@@ -11,6 +11,7 @@ export * from "./plan.ts";
 export * from "./analyze.ts";
 export * from "./scores.ts";
 export * from "./library.ts";
+export * from "./search.ts";
 export * from "./engage.ts";
 export * from "./leads.ts";
 export * from "./automate.ts";

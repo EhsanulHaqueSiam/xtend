@@ -129,6 +129,10 @@ const ACCESS: { readonly [M in Method]: Access } = {
   ),
   "library.forYou": free,
 
+  "search.savedList": free,
+  "search.save": free,
+  "search.unsave": free,
+
   "engage.targets": paid("one search per keyword (costs.quote kind engageTargets)", "refresh"),
   "engage.draftReply": model,
   "engage.readPost": model,
