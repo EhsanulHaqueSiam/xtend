@@ -1623,6 +1623,49 @@ export function route(
         )}</nav><section data-list>${postsOf(batches.find((b) => b?.op === "SportsGameTopTimeline" || b?.op === "SportsGameLatestTimeline") ?? null, state)}</section></div>`,
     };
   }
+  // X's football game page (NFL and NCAAFB share it): the game, the season's schedule for the
+  // strip, the live poll while it is on, and odds until it is final.
+  if (
+    lower === "i" &&
+    (second === "nfl" || second === "ncaafb") &&
+    third === "game" &&
+    fourth !== undefined
+  ) {
+    const id = fourth;
+    const league = second === "nfl" ? "NFL" : "NCAAFB";
+    const game = state.batchFor(`${league}GameHydrate`, { rest_id: id })?.games?.[0];
+    if (game === undefined)
+      return { title: "Game / X", requests: [], render: () => header("Game") };
+    const tab = GAME_TABS.find((name) => name === homeTab) ?? "Top";
+    const year = new Date(game.startsAt ?? 0).getFullYear();
+    return {
+      title: "Game / X",
+      requests: [
+        r(`${league}GameHydrate`, { includeRecentGames: false, rest_id: id }),
+        r(`${league}Schedule`, {
+          start_time: String(Date.UTC(year, 7, 1)),
+          end_time: String(Date.UTC(year + 1, 1, 1)),
+        }),
+        ...(game.status === "IN_PROGRESS" ? [r(`${league}LiveGame`, { rest_id: id })] : []),
+        ...(game.status === "COMPLETED" ? [] : [r(`${league}GameOdds`, { rest_id: id })]),
+        ...(["Top", "Latest"].includes(tab)
+          ? [
+              r(tab === "Top" ? "SportsGameTopTimeline" : "SportsGameLatestTimeline", {
+                gameId: id,
+                count: 20,
+              }),
+            ]
+          : []),
+      ],
+      render: (batches) =>
+        `${header("Game")}<div data-testid="footballGameRoot"><div data-testid="footballGameHeader">${esc(game.away.name ?? "")} ${game.away.points ?? ""} - ${game.home.points ?? ""} ${esc(game.home.name ?? "")}</div><nav role="tablist" aria-label="Game" class="tabs">${GAME_TABS.map(
+          (name) =>
+            `<button role="tab" data-home-tab="${name}" aria-selected="${name === tab}">${name}</button>`,
+        ).join(
+          "",
+        )}</nav><section data-list>${postsOf(batches.find((b) => b?.op === "SportsGameTopTimeline" || b?.op === "SportsGameLatestTimeline") ?? null, state)}</section></div>`,
+    };
+  }
   if (lower === "i" && second === "nba" && third === "game" && fourth !== undefined) {
     const id = fourth;
     const tab = GAME_TABS.find((t) => t === homeTab) ?? "Top";

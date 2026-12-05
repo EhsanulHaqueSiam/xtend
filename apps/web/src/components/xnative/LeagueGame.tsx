@@ -27,6 +27,8 @@ const START: Record<NonNullable<EngineGame["league"]>, string> = {
   nhl: "puck drop",
   mlb: "first pitch",
   epl: "kickoff",
+  nfl: "kickoff",
+  ncaafb: "kickoff",
 };
 
 /** A league's game page: X's header and tabs, with the league's own Stats and live context. */

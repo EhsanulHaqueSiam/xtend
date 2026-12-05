@@ -49,6 +49,8 @@ it("opens x.com posts, Articles, profiles, searches, the Follow page and Communi
   expect(xtendRoute("https://x.com/i/mlb/game/61?s=20")).toBe("/mlb/game/61");
   expect(xtendRoute("https://x.com/i/mlb/game/61/other")).toBeNull();
   expect(xtendRoute("https://x.com/i/epl/game/41?s=20")).toBe("/epl/game/41");
+  expect(xtendRoute("https://x.com/i/nfl/game/61?s=20")).toBe("/nfl/game/61");
+  expect(xtendRoute("https://x.com/i/ncaafb/game/63")).toBe("/ncaafb/game/63");
   expect(xtendRoute("https://x.com/i/nba/media")).toBeNull();
   // X's own pages Xtend does not draw, and other sites, open in the browser.
   expect(xtendRoute("https://x.com/i/spaces/1")).toBeNull();

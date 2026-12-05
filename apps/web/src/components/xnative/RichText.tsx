@@ -55,7 +55,7 @@ export function xtendRoute(href: string): string | null {
   }
   if (
     first === "i" &&
-    (second === "nhl" || second === "mlb" || second === "epl") &&
+    ["nhl", "mlb", "epl", "nfl", "ncaafb"].includes(second ?? "") &&
     third === "game" &&
     fourth !== undefined &&
     /^\d{1,25}$/.test(fourth) &&

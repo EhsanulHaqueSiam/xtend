@@ -8,6 +8,7 @@ import type {
   EngineBatch,
   EngineBoxPlayer,
   EngineCard,
+  EngineFootballPlayer,
   EngineCommunity,
   EngineEntities,
   EngineGame,
@@ -2299,6 +2300,358 @@ export function synth(): Readonly<Record<string, Fixture>> {
       ),
     ],
   };
+  // NFL and NCAAFB share X's football page. A live NFL game in week 9 with a poll and odds, a
+  // week 8 final and a week 9 game to come for the strip, and an NCAAFB final in overtime.
+  const footballSide = (n: number, abbreviation: string, name: string, points: number | null) => ({
+    teamId: String(900_000_520_000 + n),
+    abbreviation,
+    name,
+    points,
+    timeouts: null,
+    bonus: null,
+  });
+  const footballPlayer = (
+    n: number,
+    name: string,
+    position: string,
+    stats: EngineFootballPlayer["stats"],
+  ): EngineFootballPlayer => ({
+    playerId: String(900_000_520_100 + n),
+    name,
+    position,
+    jersey: String(n + 1),
+    stats,
+  });
+  const quarters = (scores: ReadonlyArray<readonly [number, number]>) =>
+    scores.map(([away, home], i) => ({
+      period: i + 1,
+      periodType: i < 4 ? "QUARTER" : "OVERTIME",
+      away,
+      home,
+    }));
+  const footballBase = {
+    ...game(
+      51,
+      "IN_PROGRESS",
+      0,
+      footballSide(1, "KBY", "Kestrel Bay", 17),
+      footballSide(2, "IRV", "Ironvale", 20),
+    ),
+    league: "nfl",
+    venue: { name: "Ironvale Field", city: null },
+    footballWeek: { season: "regular", week: 9 },
+  } as const;
+  const footballLive: EngineGame = {
+    ...footballBase,
+    away: { ...footballBase.away, timeouts: 2 },
+    home: { ...footballBase.home, timeouts: 1 },
+    period: 4,
+    periodType: "QUARTER",
+    clock: "06:41",
+    lastPlay: { kind: "pass", description: "T.Rook pass deep left to M.Sato for 24 yards" },
+    lineScore: quarters([
+      [3, 7],
+      [7, 6],
+      [0, 7],
+      [7, 0],
+    ]),
+    footballSituation: {
+      down: 3,
+      yardsToFirst: 4,
+      yardline: 38,
+      yardlineTeam: "IRV",
+      possession: "away",
+    },
+    football: {
+      away: {
+        stats: {
+          first_downs: { total: 19 },
+          thirddown: { attempts: 11, successes: 5 },
+          fumbles: { lost_fumbles: 0 },
+          passing: { interceptions: 1, net_yards: 254, yards: 268 },
+          penalties: { penalties: 5, yards: 40 },
+          rushing: { yards: 86 },
+          summary: { time_of_possession_seconds: 1574, total_yards: 340, turnovers: 1 },
+        },
+        players: [
+          footballPlayer(0, "Tova Rook", "QB", {
+            passing: {
+              attempts: 31,
+              completions: 22,
+              yards: 268,
+              avg_yards: 8.6,
+              touchdowns: 2,
+              interceptions: 1,
+              sacks: 2,
+              sack_yards: 14,
+              rating: 101.3,
+            },
+            rushing: { attempts: 3, yards: 12, avg_yards: 4, touchdowns: 0, longest: 7 },
+          }),
+          footballPlayer(1, "Ade Moss", "RB", {
+            rushing: { attempts: 18, yards: 74, avg_yards: 4.1, touchdowns: 1, longest: 15 },
+            receiving: {
+              receptions: 3,
+              targets: 4,
+              yards: 21,
+              avg_yards: 7,
+              touchdowns: 0,
+              longest: 11,
+            },
+          }),
+          footballPlayer(2, "Mika Sato", "WR", {
+            receiving: {
+              receptions: 7,
+              targets: 10,
+              yards: 112,
+              avg_yards: 16,
+              touchdowns: 1,
+              longest: 38,
+            },
+            kick_returns: { returns: 2, yards: 46, avg_yards: 23, longest: 28, touchdowns: 0 },
+          }),
+          footballPlayer(3, "Ren Kato", "LB", {
+            defense: {
+              combined: 9,
+              tackles: 6,
+              sacks: 1.5,
+              tloss: 2,
+              interceptions: 0,
+              passes_defended: 1,
+              forced_fumbles: 0,
+            },
+          }),
+          footballPlayer(4, "Juno Pell", "K", {
+            field_goals: { attempts: 1, made: 1, longest: 44 },
+            extra_points: { attempts: 2, made: 2 },
+          }),
+        ],
+      },
+      home: {
+        stats: {
+          first_downs: { total: 17 },
+          thirddown: { attempts: 12, successes: 4 },
+          fumbles: { lost_fumbles: 1 },
+          passing: { interceptions: 0, net_yards: 215, yards: 231 },
+          penalties: { penalties: 7, yards: 55 },
+          rushing: { yards: 104 },
+          summary: { time_of_possession_seconds: 1667, total_yards: 319, turnovers: 1 },
+        },
+        players: [
+          footballPlayer(10, "Cal Brandt", "QB", {
+            passing: {
+              attempts: 28,
+              completions: 19,
+              yards: 231,
+              avg_yards: 8.3,
+              touchdowns: 2,
+              interceptions: 0,
+              sacks: 1,
+              sack_yards: 6,
+              rating: 112.4,
+            },
+          }),
+          footballPlayer(11, "Noor Hale", "RB", {
+            rushing: { attempts: 21, yards: 96, avg_yards: 4.6, touchdowns: 0, longest: 22 },
+          }),
+          footballPlayer(12, "Lio Penn", "WR", {
+            receiving: {
+              receptions: 6,
+              targets: 8,
+              yards: 88,
+              avg_yards: 14.7,
+              touchdowns: 2,
+              longest: 31,
+            },
+          }),
+          footballPlayer(13, "Bo Varga", "DE", {
+            defense: {
+              combined: 5,
+              tackles: 4,
+              sacks: 2,
+              tloss: 2,
+              interceptions: 0,
+              passes_defended: 0,
+              forced_fumbles: 1,
+            },
+          }),
+        ],
+      },
+    },
+  };
+  // X's live poll names the score, the down and the newest play; the rest stays.
+  const footballPoll: EngineGame = {
+    ...game(51, "IN_PROGRESS", 0, { ...footballLive.away, points: 24 }, footballLive.home),
+    league: "nfl",
+    startsAt: null,
+    period: 4,
+    periodType: "QUARTER",
+    clock: "02:15",
+    lastPlay: { kind: "pass", description: "M.Sato 9 yard pass from T.Rook (J.Pell kick)" },
+    lineScore: quarters([
+      [3, 7],
+      [7, 6],
+      [0, 7],
+      [14, 0],
+    ]),
+    footballSituation: {
+      down: 1,
+      yardsToFirst: 10,
+      yardline: 25,
+      yardlineTeam: "IRV",
+      possession: "home",
+    },
+  };
+  const footballPast: EngineGame = {
+    ...game(
+      50,
+      "COMPLETED",
+      -7,
+      footballSide(3, "LNP", "Lanport", 13),
+      footballSide(4, "CVH", "Corvid Hills", 20),
+    ),
+    league: "nfl",
+    footballWeek: { season: "regular", week: 8 },
+  };
+  const footballNext: EngineGame = {
+    ...game(
+      52,
+      "SCHEDULED",
+      0,
+      footballSide(5, "OKM", "Oakmere", null),
+      footballSide(6, "SLT", "Saltby", null),
+    ),
+    startsAt: new Date(Date.parse(SYNTH_AT) + 3 * 3_600_000).toISOString(),
+    league: "nfl",
+    footballWeek: { season: "regular", week: 9 },
+  };
+  const collegeBase = {
+    ...game(
+      53,
+      "COMPLETED",
+      0,
+      footballSide(7, "ASG", "Ashgrove State", 31),
+      footballSide(8, "LRK", "Larkmoor", 28),
+    ),
+    league: "ncaafb",
+    venue: { name: "Larkmoor Bowl", city: null },
+    footballWeek: { season: "regular", week: 10 },
+  } as const;
+  const college: EngineGame = {
+    ...collegeBase,
+    period: 5,
+    periodType: "OVERTIME",
+    lineScore: quarters([
+      [7, 7],
+      [10, 7],
+      [0, 7],
+      [7, 7],
+      [7, 0],
+    ]),
+    footballSituation: null,
+    football: {
+      away: {
+        stats: { first_downs: { total: 22 }, passing: { yards: 244 }, rushing: { yards: 151 } },
+        players: [
+          footballPlayer(20, "Eli Fenn", "QB", {
+            passing: {
+              attempts: 30,
+              completions: 21,
+              yards: 244,
+              avg_yards: 8.1,
+              touchdowns: 3,
+              interceptions: 0,
+              sacks: 0,
+              sack_yards: 0,
+              rating: 148.2,
+            },
+          }),
+        ],
+      },
+      home: {
+        stats: { first_downs: { total: 18 }, passing: { yards: 210 }, rushing: { yards: 120 } },
+        players: [
+          footballPlayer(30, "Rio Dane", "QB", {
+            passing: {
+              attempts: 26,
+              completions: 17,
+              yards: 210,
+              avg_yards: 8.1,
+              touchdowns: 2,
+              interceptions: 1,
+              sacks: 2,
+              sack_yards: 11,
+              rating: 132,
+            },
+          }),
+        ],
+      },
+    },
+  };
+  const footballOdds = {
+    ...game(51, "IN_PROGRESS", 0, footballSide(1, "", "", null), footballSide(2, "", "", null)),
+    league: "nfl",
+    status: null,
+    startsAt: null,
+    halftime: null,
+    away: { abbreviation: null, name: null, points: null, timeouts: null, bonus: null },
+    home: { abbreviation: null, name: null, points: null, timeouts: null, bonus: null },
+    odds: {
+      away: {
+        spread: { title: "+2.5", subTitle: "-110" },
+        total: { title: "O 44.5", subTitle: "-110" },
+        moneyLine: { title: null, subTitle: "+120" },
+      },
+      home: {
+        spread: { title: "-2.5", subTitle: "-110" },
+        total: { title: "U 44.5", subTitle: "-110" },
+        moneyLine: { title: null, subTitle: "-140" },
+      },
+      url: null,
+    },
+  } as const;
+  const footballFixture: Fixture = {
+    meta: meta("football", "A live NFL game with odds, and an NCAAFB final in overtime", [
+      `/nfl/game/${footballLive.gameId}?tab=stats`,
+      `/ncaafb/game/${college.gameId}?tab=stats`,
+    ]),
+    batches: [
+      batch("NFLGameHydrate", footballLive.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [footballLive],
+      }),
+      batch("NFLSchedule", null, [], {
+        top: null,
+        bottom: null,
+        games: [footballPast, footballBase, footballNext],
+      }),
+      batch("NFLLiveGame", footballLive.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [footballPoll],
+      }),
+      batch("NFLGameOdds", footballLive.gameId, [], {
+        top: null,
+        bottom: null,
+        games: [footballOdds],
+      }),
+      batch("NCAAFBGameHydrate", college.gameId, [], { top: null, bottom: null, games: [college] }),
+      batch("NCAAFBSchedule", null, [], { top: null, bottom: null, games: [collegeBase] }),
+      batch(
+        "SportsGameTopTimeline",
+        footballLive.gameId,
+        [
+          {
+            ...fans[0]!,
+            postId: "700000000951",
+            text: "Kestrel Bay go deep and Sato hauls it in.",
+          },
+        ],
+        { users: PEOPLE },
+      ),
+    ],
+  };
   const sports: Fixture = {
     meta: meta("sports", "A team's schedule, live NBA game stats, and a pregame matchup", [
       `/u/${team.handle}`,
@@ -2653,6 +3006,7 @@ export function synth(): Readonly<Record<string, Fixture>> {
     nhl,
     mlb,
     epl,
+    football: footballFixture,
     spaces,
   };
 }

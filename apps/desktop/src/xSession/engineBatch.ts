@@ -41,6 +41,9 @@ import type {
   EngineRadarCount,
   EngineRadarQuery,
   EngineReportCase,
+  EngineFootballPlayer,
+  EngineFootballSide,
+  EngineFootballTeamGroup,
   EngineSoccerPlayer,
   EngineSoccerSide,
   EngineSpace,
@@ -1408,6 +1411,279 @@ function readSoccerGames(op: string, variables: Json, data: Json): ReadonlyArray
     : [];
 }
 
+/** NFL and NCAAFB share X's football game page, each with its own calls in the same shape. */
+const FOOTBALL_CALLS = /^(NFL|NCAAFB)(GameHydrate|LiveGame|GameOdds|Schedule)$/;
+
+/** X's football statuses ("Inprogress", "Closed") in the other leagues' words. */
+function footballStatus(value: unknown): string | null {
+  const raw = asString(value)
+    ?.replace(/[^A-Za-z]/g, "")
+    .toLowerCase();
+  switch (raw) {
+    case undefined:
+    case "":
+      return null;
+    case "closed":
+    case "complete":
+    case "final":
+      return "COMPLETED";
+    case "inprogress":
+    case "live":
+    case "halftime":
+      return "IN_PROGRESS";
+    case "cancelled":
+    case "delayed":
+    case "postponed":
+    case "suspended":
+      return raw.toUpperCase();
+    default:
+      return "SCHEDULED";
+  }
+}
+
+/** X's football clock: "00:08:12" shows as "08:12", anything past a quarter as "15:00". */
+function footballClock(value: unknown): string | null {
+  const clock = nonblank(value);
+  const parts = clock?.split(":");
+  if (clock === null || parts?.length !== 3) return clock;
+  const [hours, minutes] = parts.map(Number);
+  return (hours ?? 0) > 0 || (minutes ?? 0) > 15 ? "15:00" : parts.slice(1).join(":");
+}
+
+/** X's start: milliseconds, or a date it can parse. */
+const footballDate = (value: unknown) => {
+  const ms = sportsDate(value);
+  if (ms !== null) return ms;
+  const parsed = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(parsed) ? new Date(parsed) : null;
+};
+
+const FOOTBALL_SEASON: Readonly<Record<string, "pre" | "regular" | "post">> = {
+  Preseason: "pre",
+  RegularSeason: "regular",
+  Postseason: "post",
+  pre: "pre",
+  regular: "regular",
+  post: "post",
+};
+
+const FOOTBALL_GROUPS = [
+  "passing",
+  "rushing",
+  "receiving",
+  "kick_returns",
+  "punt_returns",
+  "int_returns",
+  "defense",
+  "field_goals",
+  "extra_points",
+  "punts",
+] as const;
+
+function readFootballSide(side: Json): EngineFootballSide {
+  const stats = record(side.game_stats);
+  const groups = {
+    first_downs: statLine(stats.first_downs),
+    thirddown: statLine(record(stats.efficiency).thirddown),
+    fumbles: statLine(stats.fumbles),
+    passing: statLine(stats.passing),
+    penalties: statLine(stats.penalties),
+    rushing: statLine(stats.rushing),
+    summary: statLine(stats.summary),
+  };
+  const sent = Object.entries(groups).filter(
+    (kv): kv is [EngineFootballTeamGroup, EngineStatLine] => kv[1] !== null,
+  );
+  return {
+    stats: sent.length === 0 ? null : Object.fromEntries(sent),
+    players: arr(side.players)
+      .filter(isRecord)
+      .flatMap((row): ReadonlyArray<EngineFootballPlayer> => {
+        const player = record(row.player);
+        const info = record(player.player_information);
+        const meta = record(player.player_metadata);
+        const playerId = asString(player.rest_id);
+        // X names a player by full name, else short name.
+        const name = nonblank(info.name) ?? nonblank(info.short_name);
+        if (playerId === undefined || !X_ID.test(playerId) || name === null) return [];
+        const lines = FOOTBALL_GROUPS.flatMap((group) => {
+          const line = statLine(row[group]);
+          return line === null ? [] : [[group, line] as const];
+        });
+        return [
+          {
+            playerId,
+            name,
+            position: nonblank(meta.position),
+            jersey: nonblank(meta.jersey),
+            stats: Object.fromEntries(lines),
+          },
+        ];
+      }),
+  };
+}
+
+/**
+ * A football game from X's NFL or NCAAFB calls: the game's own, or one in the schedule. X names
+ * its sides by the score's summaries and finds each in `basic_data.teams`.
+ */
+function readFootballGame(
+  game: Json,
+  gameId: string,
+  league: "nfl" | "ncaafb",
+  scheduled = false,
+): EngineGame {
+  const basic = record(game.basic_data);
+  const score = record(game.score);
+  const summaries = record(score.team_score_summaries);
+  // X's teams: `basic_data`'s, plus any only the score's summaries name.
+  const scored = [summaries.away_team, summaries.home_team].map((t) => record(record(t).team));
+  const listed = arr(basic.teams).filter(isRecord);
+  const teams = [
+    ...listed,
+    ...scored.filter(
+      (t) =>
+        Object.keys(t).length > 0 &&
+        !listed.some((l) => t.rest_id != null && l.rest_id === t.rest_id),
+    ),
+  ];
+  const byId = (id: unknown) =>
+    id == null || id === "" ? undefined : teams.find((t) => t.rest_id === id);
+  const [awayFound, homeFound] = scored.map((t) => byId(t.rest_id));
+  const away = awayFound ?? teams.find((t) => t !== homeFound);
+  const home = homeFound ?? teams.find((t) => t !== away);
+  const side = (team: Json | undefined, at: "away_team" | "home_team"): EngineGameTeam => {
+    const info = record(team?.team_information);
+    const teamId = asString(team?.rest_id);
+    const summary = record(summaries[at]);
+    return {
+      ...(teamId !== undefined && X_ID.test(teamId) ? { teamId } : {}),
+      abbreviation: nonblank(info.abbreviation),
+      name: nonblank(info.short_name) ?? nonblank(info.team_name),
+      points: asCount(summary.points),
+      timeouts: asCount(summary.remaining_timeouts),
+      bonus: null,
+    };
+  };
+  const status = footballStatus(score.status);
+  const quarter = asCount(score.quarter);
+  const clock = footballClock(score.clock);
+  const periods = arr(score.period_score_summaries)
+    .filter(isRecord)
+    .toSorted((a, b) => (asCount(a.sequence) ?? 0) - (asCount(b.sequence) ?? 0));
+  const overtimes = periods.filter((p) => p.period_type === "Overtime");
+  const situation = record(score.situation);
+  const sideOf = (teamId: unknown) =>
+    teamId == null
+      ? null
+      : teamId === away?.rest_id
+        ? "away"
+        : teamId === home?.rest_id
+          ? "home"
+          : null;
+  const lastPlay = record(game.recent_play);
+  const description = nonblank(lastPlay.description);
+  const venue = nonblank(basic.venue);
+  const season = FOOTBALL_SEASON[asString(basic.season_type) ?? ""] ?? "regular";
+  const week = asCount(basic.season_week);
+  const stats = record(game.stats);
+  const tbd =
+    league === "ncaafb" && (score.status === "FlexSchedule" || score.status === "TimeTbd");
+  return {
+    ...unknownGame(gameId),
+    league,
+    status,
+    startsAt: tbd ? null : (footballDate(basic.start_time)?.toISOString() ?? null),
+    away: side(away, "away_team"),
+    home: side(home, "home_team"),
+    period: quarter,
+    periodType:
+      quarter === null ? null : quarter > 4 || overtimes.length > 0 ? "OVERTIME" : "QUARTER",
+    clock,
+    // X's halftime: its status, or the second quarter's clock run out.
+    halftime:
+      status === null
+        ? null
+        : score.status === "Halftime" || (quarter === 2 && clock !== null && /^[0:]+$/.test(clock)),
+    lastPlay:
+      description === null ? null : { kind: nonblank(lastPlay.play_type) ?? "", description },
+    lineScore: Array.isArray(score.period_score_summaries)
+      ? [
+          ...periods.flatMap((p) => {
+            const period = asCount(p.quarter_number);
+            return p.period_type !== "Quarter" || period === null
+              ? []
+              : [
+                  {
+                    period,
+                    periodType: "QUARTER",
+                    away: asCount(p.away_points),
+                    home: asCount(p.home_points),
+                  },
+                ];
+          }),
+          ...overtimes.map((p, i) => ({
+            period: 5 + i,
+            periodType: "OVERTIME",
+            away: asCount(p.away_points),
+            home: asCount(p.home_points),
+          })),
+        ]
+      : null,
+    venue: venue === null ? null : { name: venue, city: null },
+    // A schedule's score may leave the down out; only the game's own calls clear it.
+    ...(isRecord(game.score) && (!scheduled || isRecord(score.situation))
+      ? {
+          footballSituation: [situation.down, situation.yfd, situation.yardline].every(
+            (v) => v == null,
+          )
+            ? null
+            : {
+                down: asCount(situation.down),
+                yardsToFirst: asCount(situation.yfd),
+                yardline: asCount(situation.yardline),
+                yardlineTeam: nonblank(
+                  record(byId(record(situation.yardline_team).rest_id)?.team_information)
+                    .abbreviation,
+                ),
+                possession: sideOf(record(situation.possession_team).rest_id),
+              },
+        }
+      : {}),
+    ...(week === null || week < 1 ? {} : { footballWeek: { season, week } }),
+    ...(isRecord(game.stats)
+      ? {
+          football: {
+            away: readFootballSide(record(stats.away_team_stats)),
+            home: readFootballSide(record(stats.home_team_stats)),
+          },
+        }
+      : {}),
+  };
+}
+
+function readFootballGames(op: string, variables: Json, data: Json): ReadonlyArray<EngineGame> {
+  const league = op.startsWith("NCAAFB") ? "ncaafb" : "nfl";
+  if (op.endsWith("Schedule"))
+    return arr(record(data[`${league}_schedule`]).games)
+      .filter(isRecord)
+      .flatMap((game) => {
+        const id = asString(game.rest_id);
+        return id !== undefined && X_ID.test(id) ? [readFootballGame(game, id, league, true)] : [];
+      });
+  const id = asString(variables.rest_id);
+  if (id === undefined || !X_ID.test(id)) return [];
+  const game = record(data[`${league}_game`]);
+  if (game.rest_id != null && game.rest_id !== id) return [];
+  if (op.endsWith("GameOdds")) {
+    const odds = readOdds(game.betting_odds);
+    return odds === null ? [] : [{ ...unknownGame(id), league, odds }];
+  }
+  return [game.basic_data, game.score, game.stats, game.recent_play].some(isRecord)
+    ? [readFootballGame(game, id, league)]
+    : [];
+}
+
 /** The values of a stat line X sends, by X's own names; nothing else rides along. */
 const statLine = (value: unknown): EngineStatLine | null => {
   if (!isRecord(value)) return null;
@@ -2048,7 +2324,8 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
     (op !== "NHLSchedule" && NHL_GAME_CALLS.test(op)) ||
     (op !== "MLBSchedule" && MLB_GAME_CALLS.test(op)) ||
     op === "SoccerGame" ||
-    op === "SoccerGameOdds"
+    op === "SoccerGameOdds" ||
+    (FOOTBALL_CALLS.test(op) && !op.endsWith("Schedule"))
   )
     return s("rest_id") ?? null;
   if (op === "SportsGameTopTimeline" || op === "SportsGameLatestTimeline")
@@ -2349,6 +2626,8 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
   if (nhl) for (const game of readNhlGames(op, variables, data)) games.set(game.gameId, game);
   if (MLB_GAME_CALLS.test(op))
     for (const game of readMlbGames(op, variables, data)) games.set(game.gameId, game);
+  if (FOOTBALL_CALLS.test(op))
+    for (const game of readFootballGames(op, variables, data)) games.set(game.gameId, game);
   if (SOCCER_CALLS.test(op))
     for (const game of readSoccerGames(op, variables, data)) games.set(game.gameId, game);
   let prompt: EnginePrompt | undefined;

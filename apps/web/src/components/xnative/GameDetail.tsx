@@ -45,10 +45,21 @@ const lineScoreColumns = (game: EngineGame) => {
   for (let n = 1; n <= regulation; n++)
     if (!played.some((p) => p.period === n))
       periods.push({ period: n, periodType: null, away: null, home: null });
+  // X's football overtimes read "OT", or "OT1", "OT2" once there is more than one.
+  const overtimes = played.filter((p) => p.periodType === "OVERTIME").length;
+  const football = game.league === "nfl" || game.league === "ncaafb";
+  const label = (p: EngineGamePeriod) =>
+    game.league === "mlb"
+      ? String(p.period)
+      : football && p.periodType === "OVERTIME"
+        ? overtimes === 1
+          ? "OT"
+          : `OT${p.period - regulation}`
+        : periodLabel(p, regulation);
   const columns = periods
     .sort((a, b) => a.period - b.period)
     .map((p) => ({
-      label: game.league === "mlb" ? String(p.period) : periodLabel(p, regulation),
+      label: label(p),
       away: p.away,
       home: p.home,
     }));
