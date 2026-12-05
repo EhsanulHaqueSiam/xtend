@@ -528,3 +528,35 @@ export const xSpacesUpsell = async (loaded: Promise<unknown>, signal: AbortSigna
   );
   return typeof seen === "boolean" ? seen : null;
 };
+
+/**
+ * Asks X's Space analytics page for its next page of the user's Spaces, as X's own list does when
+ * its end comes into view: scrolls the box X lists them in to its end until X adds a row (each has
+ * X's "View Space Analytics" button) or gives up, then puts the box back where it was, so X asks
+ * for no more by itself. X loading anew or `signal` ends it.
+ */
+export const xMoreSpaces = (signal: AbortSignal) =>
+  xRunHeld(
+    `(async () => {
+    const here = () => location.pathname === ${JSON.stringify(SPACES_ANALYTICS)};
+    const rows = () => document.querySelectorAll('button[title="View Space Analytics"]');
+    const last = rows()[rows().length - 1];
+    if (!here() || last === undefined) return false;
+    let box = last.parentElement;
+    while (box !== null && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    box ??= document.scrollingElement;
+    const before = rows().length;
+    const from = box.scrollTop;
+    try {
+      for (let i = 0; i < 40 && here(); i++) {
+        box.scrollTop = box.scrollHeight;
+        await new Promise((r) => setTimeout(r, 150));
+        if (rows().length > before) return true;
+      }
+      return false;
+    } finally {
+      box.scrollTop = from;
+    }
+  })()`,
+    signal,
+  );

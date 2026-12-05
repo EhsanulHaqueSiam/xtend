@@ -3592,6 +3592,8 @@ describe("renderEngineBatch for X's Spaces", () => {
     expect(list.key).toBe("spaces");
     expect(list.spaceAnalytics).toEqual({
       kind: "list",
+      first: true,
+      more: true,
       spaces: [
         {
           spaceId: "1YqKDqWqdPLGV",
@@ -3613,8 +3615,32 @@ describe("renderEngineBatch for X's Spaces", () => {
         }),
       ],
     });
-    // X's next pages, as its own list scrolls, are no first page.
-    expect(renderEngineBatch("spacesOverviewProviderQuery", { cursor: "c2" }, {}).key).toBeNull();
+    // X's next pages, as its own list scrolls, are no first page; the last carries no cursor.
+    const next = renderEngineBatch(
+      "spacesOverviewProviderQuery",
+      { cursor: "c2", limit: 30 },
+      {
+        data: {
+          viewer_v2: {
+            user_results: {
+              result: {
+                __typename: "User",
+                created_spaces_slice: {
+                  slice_info: {},
+                  items: [{ rest_id: "1vOxwjaWkDXJB", state: "Ended", metadata: {} }],
+                },
+              },
+            },
+          },
+        },
+      },
+    );
+    expect(next.key).toBeNull();
+    expect(next.spaceAnalytics).toMatchObject({
+      first: false,
+      more: false,
+      spaces: [{ spaceId: "1vOxwjaWkDXJB" }],
+    });
 
     const one = renderEngineBatch(
       "spacesDetailsProviderQuery",

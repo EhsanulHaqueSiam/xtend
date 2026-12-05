@@ -369,11 +369,33 @@ test("Analyze draws X's own analytics for the range X's page shows, a range pres
   const cells = e.app.locator("main [data-cell]");
   expect(await cells.count()).toBe(7 * 24);
   // The launch hour stands far above the rest: capped, it is X's deepest.
-  expect(
-    await cells.evaluateAll(
-      (cs) => cs.filter((c) => (c as HTMLElement).style.opacity === "1").length,
-    ),
-  ).toBe(1);
+  const deepest = () =>
+    cells.evaluateAll((cs) =>
+      cs.flatMap((c) =>
+        (c as HTMLElement).style.opacity === "1" ? [(c as HTMLElement).dataset.cell] : [],
+      ),
+    );
+  const likes = await deepest();
+  expect(likes).toHaveLength(1);
+  // Another metric is picked in X's own dropdown, and X asks its Active times for it.
+  const metricsAsked = () =>
+    e.mock.reads.flatMap((r) =>
+      r.op === "audienceOverviewDataQuery" && Array.isArray(r.variables.requested_metrics)
+        ? [String(r.variables.requested_metrics[0])]
+        : [],
+    );
+  const metricBefore = metricsAsked().length;
+  await e.app.getByRole("button", { name: "Metric: Likes" }).click();
+  await e.app.getByRole("menuitem", { name: "Impressions" }).click();
+  await expect.poll(() => metricsAsked().slice(metricBefore)).toEqual(["Impressions"]);
+  expect(presses()).toContain("press metric:Impressions");
+  await expect.poll(deepest).not.toEqual(likes);
+  // Back to Likes, which X's page holds: it asks nothing, and Likes's heatmap is back.
+  await e.app.getByRole("button", { name: "Metric: Impressions" }).click();
+  await e.app.getByRole("menuitem", { name: "Likes" }).click();
+  await expect.poll(presses).toContain("press metric:Likes");
+  await expect.poll(deepest).toEqual(likes);
+  expect(metricsAsked().slice(metricBefore)).toEqual(["Impressions"]);
 
   // X's Live page lists the user's broadcasts; one opens its own page and X's numbers for it.
   await go("/analyze?tab=x-live");

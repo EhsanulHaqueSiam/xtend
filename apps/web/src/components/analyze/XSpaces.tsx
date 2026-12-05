@@ -3,18 +3,19 @@ import { useNavigate } from "@tanstack/react-router";
 import type { EngineSpaceRow, EngineSpaceStats } from "@xtend/contracts";
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { type TableComponents, TableVirtuoso } from "react-virtuoso";
 
 import { isElectron } from "../../env";
 import { cn } from "../../lib/utils";
 import { engineAtom, sawAnalyticsPage, updateEngine } from "../../state/engine";
-import { SPACES_ANALYTICS, xSpacesUpsell } from "../../state/spaces";
+import { SPACES_ANALYTICS, xMoreSpaces, xSpacesUpsell } from "../../state/spaces";
 import { xGo, xNavigate } from "../../state/x";
 import { PageHeader } from "../PageHeader";
 import { sectionLabel } from "../shell/sections";
 import { Empty, PageBody, Section, table } from "../ui/layout";
 import { OpenOnX } from "../ui/x-link";
 import { Avatar } from "../xnative/XPostView";
-import { XEmpty } from "../xnative/XRows";
+import { useMore, XEmpty } from "../xnative/XRows";
 import { LineChart } from "./ui";
 import { Paywall } from "./XAnalytics";
 
@@ -44,7 +45,7 @@ const BADGE: Readonly<Record<string, string>> = {
  * and a Space's own page under it) while the section is open; X's paywall without Premium.
  */
 export function XSpacesSection() {
-  const { spaceList, spaceStats, accountAnalytics } = useAtomValue(engineAtom);
+  const { spaceList, spaceMore, spaceStats, accountAnalytics } = useAtomValue(engineAtom);
   const setEngine = useAtomSet(engineAtom);
   const [open, setOpen] = useState<string | null>(null);
   const url = `https://x.com${SPACES_ANALYTICS}${open === null ? "" : `/${open}`}`;
@@ -103,33 +104,73 @@ export function XSpacesSection() {
       ) : spaceList.length === 0 ? (
         <Empty>Spaces you host show here, with X's listeners and replays.</Empty>
       ) : (
-        <PageBody>
-          <Section>
-            <table className={table.root}>
-              <thead>
-                <tr>
-                  <th className={table.th}>Space</th>
-                  <th className={table.th}>State</th>
-                  <th className={cn(table.th, "text-right")}>Length</th>
-                  <th className={cn(table.th, "text-right")}>Listeners</th>
-                  <th className={cn(table.th, "text-right")}>Replays</th>
-                  <th className={cn(table.th, "text-right")}>Speakers</th>
-                </tr>
-              </thead>
-              <tbody>
-                {spaceList.map((s) => (
-                  <SpaceRowView key={s.spaceId} space={s} onOpen={() => setOpen(s.spaceId)} />
-                ))}
-              </tbody>
-            </table>
-          </Section>
-        </PageBody>
+        <SpaceList spaces={spaceList} more={spaceMore} onOpen={setOpen} />
       )}
     </div>
   );
 }
 
-function SpaceRowView({
+type Open = (spaceId: string) => void;
+
+/** Virtuoso's table and rows: as wide as the page, a row opens its Space. */
+const SpaceTable: NonNullable<TableComponents<EngineSpaceRow, Open>["Table"]> = ({
+  context: _,
+  ...props
+}) => <table {...props} className={table.root} />;
+const SpaceRow: NonNullable<TableComponents<EngineSpaceRow, Open>["TableRow"]> = ({
+  context: onOpen,
+  item,
+  ...props
+}) => (
+  <tr
+    {...props}
+    data-x="space-row"
+    className={cn(table.row, "cursor-pointer")}
+    onClick={() => onOpen(item.spaceId)}
+  />
+);
+
+/**
+ * The user's Spaces as X lists them, X's next page read as the reader scrolls toward the end,
+ * while X has more.
+ */
+function SpaceList({
+  spaces,
+  more,
+  onOpen,
+}: {
+  readonly spaces: ReadonlyArray<EngineSpaceRow>;
+  readonly more: boolean;
+  readonly onOpen: Open;
+}) {
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  const atEnd = useMore(more ? scroller : null, "x-spaces", spaces.length, xMoreSpaces, true);
+  const th = cn(table.th, "bg-background");
+  return (
+    <TableVirtuoso
+      className="min-h-0 flex-1 [--row-inset:24px]"
+      data={spaces}
+      context={onOpen}
+      components={{ Table: SpaceTable, TableRow: SpaceRow }}
+      scrollerRef={(el) => setScroller(el instanceof HTMLElement ? el : null)}
+      computeItemKey={(_, s) => s.spaceId}
+      {...(more ? { endReached: atEnd } : {})}
+      fixedHeaderContent={() => (
+        <tr>
+          <th className={th}>Space</th>
+          <th className={th}>State</th>
+          <th className={cn(th, "text-right")}>Length</th>
+          <th className={cn(th, "text-right")}>Listeners</th>
+          <th className={cn(th, "text-right")}>Replays</th>
+          <th className={cn(th, "text-right")}>Speakers</th>
+        </tr>
+      )}
+      itemContent={(_, space) => <SpaceCells space={space} onOpen={() => onOpen(space.spaceId)} />}
+    />
+  );
+}
+
+function SpaceCells({
   space,
   onOpen,
 }: {
@@ -138,7 +179,7 @@ function SpaceRowView({
 }) {
   const when = space.startedAt ?? space.scheduledStart;
   return (
-    <tr data-x="space-row" className={cn(table.row, "cursor-pointer")} onClick={onOpen}>
+    <>
       <td className={table.td}>
         <button type="button" className="cursor-pointer text-left" onClick={onOpen}>
           <span className="block font-medium">{space.title || "Untitled"}</span>
@@ -156,7 +197,7 @@ function SpaceRowView({
       <td className={cn(table.td, table.num)}>{count(space.listening)}</td>
       <td className={cn(table.td, table.num)}>{count(space.replays)}</td>
       <td className={cn(table.td, table.num)}>{space.speakers}</td>
-    </tr>
+    </>
   );
 }
 

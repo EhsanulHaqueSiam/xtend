@@ -1,5 +1,6 @@
 import type {
   EngineAccountAnalytics,
+  EngineActiveHour,
   EngineArticle,
   EngineBatch,
   EngineBookmarkFolder,
@@ -503,8 +504,12 @@ export interface EngineState {
   readonly spaces: ReadonlyMap<string, EngineSpace>;
   /** Each Space recording's captions X fetched so far, in time order (see `mergeCaptions`). */
   readonly spaceCaptions: ReadonlyMap<string, ReadonlyArray<EngineSpaceCaption>>;
-  /** X's Space analytics: the user's Spaces once X listed them, and each Space's numbers. */
+  /**
+   * X's Space analytics: the user's Spaces once X listed them, its pages so far, whether X has
+   * more, and each Space's numbers.
+   */
   readonly spaceList: ReadonlyArray<EngineSpaceRow> | null;
+  readonly spaceMore: boolean;
   readonly spaceStats: ReadonlyMap<string, EngineSpaceStats>;
   /** Spaces X answered with no Space (see `EngineBatch.spaceUnavailable`), until X sends one. */
   readonly spacesUnavailable: ReadonlySet<string>;
@@ -536,6 +541,11 @@ interface AccountAnalytics {
   readonly shown: Readonly<Partial<Record<AnalyticsRanged, number>>>;
   /** Per kind, a range the user picked whose press is still on its way to X's page. */
   readonly picking: Readonly<Partial<Record<AnalyticsRanged, number>>>;
+  /**
+   * X's Active times by the metric X's page asked them for, the last X sent for each: always the
+   * last 28 days, so no range's. X's page serves a metric it already asked for from its store.
+   */
+  readonly heatmaps: ReadonlyMap<string, ReadonlyArray<EngineActiveHour>>;
 }
 
 const without = <K extends string, A>(record: Readonly<Partial<Record<K, A>>>, key: K) =>
@@ -561,7 +571,15 @@ const mergeAccountAnalytics = (prior: AccountAnalytics, b: EngineBatch): Account
   const access = b.claims === undefined ? a.access : b.claims.includes(ANALYTICS_CLAIM);
   const answer = b.accountAnalytics;
   if (answer === undefined || b.key === null) return access === a.access ? a : { ...a, access };
-  return { ...a, access, answers: new Map(a.answers).set(b.key, answer) };
+  return {
+    ...a,
+    access,
+    answers: new Map(a.answers).set(b.key, answer),
+    heatmaps:
+      answer.kind === "audience" && answer.activeMetric !== null
+        ? new Map(a.heatmaps).set(answer.activeMetric, answer.active)
+        : a.heatmaps,
+  };
 };
 
 const withAnalytics = (s: EngineState, change: Partial<AccountAnalytics>): EngineState => ({
@@ -635,7 +653,13 @@ export const emptyEngine: EngineState = {
   viewer: null,
   analytics: new Map(),
   knownFollowers: new Map(),
-  accountAnalytics: { access: null, answers: new Map(), shown: {}, picking: {} },
+  accountAnalytics: {
+    access: null,
+    answers: new Map(),
+    shown: {},
+    picking: {},
+    heatmaps: new Map(),
+  },
   stories: new Map(),
   standings: [],
   leaders: [],
@@ -649,6 +673,7 @@ export const emptyEngine: EngineState = {
   spaces: new Map(),
   spaceCaptions: new Map(),
   spaceList: null,
+  spaceMore: false,
   spaceStats: new Map(),
   spacesUnavailable: new Set(),
   broadcastList: null,
@@ -958,8 +983,7 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
             batch.key,
             mergeCaptions(state.spaceCaptions.get(batch.key) ?? [], batch.spaceCaptions),
           ),
-    spaceList:
-      batch.spaceAnalytics?.kind === "list" ? batch.spaceAnalytics.spaces : state.spaceList,
+    ...mergeSpaceList(state, batch),
     spaceStats:
       batch.spaceAnalytics?.kind === "space"
         ? new Map(state.spaceStats).set(
@@ -1113,6 +1137,23 @@ function mergeQueues(
             cases.communityId,
             page(state.reportCases.get(cases.communityId), cases.cases, (c) => c.postId),
           ),
+  };
+}
+
+/** The user's Spaces with this page of X's: a first page starts the list, a later one adds to it. */
+function mergeSpaceList(
+  state: EngineState,
+  batch: EngineBatch,
+): Pick<EngineState, "spaceList" | "spaceMore"> {
+  const { spaceList, spaceMore } = state;
+  const page = batch.spaceAnalytics;
+  if (page?.kind !== "list") return { spaceList, spaceMore };
+  const before = page.first ? [] : (spaceList ?? []);
+  // X lists a Space once, where it first listed it.
+  const seen = new Set(before.map((s) => s.spaceId));
+  return {
+    spaceList: [...before, ...page.spaces.filter((s) => !seen.has(s.spaceId))],
+    spaceMore: page.more,
   };
 }
 
