@@ -1235,6 +1235,16 @@ export function createMockState(options: MockOptions = {}) {
         return fixture(op, s(variables, "trendId") ?? "") ?? null;
       case "NBAGameOdds":
         return fixture(op, s(variables, "rest_id") ?? "") ?? null;
+      case "NBAMatchup": {
+        const matchup = fixture(
+          op,
+          `${s(variables, "away_team_rest_id")}:${s(variables, "home_team_rest_id")}`,
+        );
+        const day = new Date(Number(s(variables, "recent_end_ms"))).toLocaleDateString("en-CA");
+        return matchup?.nbaMatchup?.kind === "recent" && matchup.nbaMatchup.day === day
+          ? matchup
+          : null;
+      }
       case "NBAGameHydrate":
       case "NBALiveGame": {
         const g = games.get(s(variables, "rest_id") ?? "");

@@ -36,6 +36,7 @@ import {
   listFollowing,
   listPinned,
   mergeBatch,
+  nbaPregame,
   pickAnalyticsRange,
   postOn,
   postSurface,
@@ -1658,6 +1659,42 @@ it("keeps what each response said of a game, a team's schedule, each game's day,
     at(state.lists, gameSurface("41", "Top")),
     at(state.lists, gameSurface("41", "Latest")),
   ]).toEqual([["7"], ["8"]]);
+});
+
+it("matches NBA pregame data to the teams and date even when the season fallback arrives first", () => {
+  const now = Date.parse("2026-11-01T12:00:00.000Z");
+  const fixtures = synth().sports!.batches;
+  const gameBatch = fixtures.find((b) => b.op === "NBAGameHydrate" && b.key === "900000500005")!;
+  const game = gameBatch.games![0]!;
+  const pregame = fixtures.find((b) => b.op === "NBAMatchup")!;
+  const matchup = pregame.nbaMatchup;
+  if (matchup?.kind !== "recent") throw new Error("Missing pregame fixture");
+  const fallback = batch("NBAMatchupSeason", [], {
+    key: pregame.key,
+    nbaMatchup: {
+      kind: "season",
+      year: 2025,
+      away: matchup.away.seasonStats,
+      home: matchup.home.seasonStats,
+    },
+  });
+  const withoutStats = {
+    ...matchup,
+    hasSeasonData: false,
+    away: { ...matchup.away, seasonStats: null },
+    home: { ...matchup.home, seasonStats: null },
+  };
+  let state = [fallback, { ...pregame, nbaMatchup: withoutStats }, gameBatch].reduce(
+    mergeBatch,
+    emptyEngine,
+  );
+  expect(nbaPregame(state, game, now)).toMatchObject({ away: matchup.away, home: matchup.home });
+  expect(nbaPregame(state, { ...game, startsAt: "2026-12-28T12:00:00.000Z" }, now)).toBeNull();
+  expect(nbaPregame(state, { ...game, away: game.home, home: game.away }, now)).toBeNull();
+
+  const latest = { ...withoutStats, hasSeasonData: true };
+  state = mergeBatch(state, { ...pregame, nbaMatchup: latest });
+  expect(nbaPregame(state, game, now)).toEqual(latest);
 });
 
 it("keeps X's bookmark folders in X's order as X's dialogs and rows change them, each folder's posts under it", () => {

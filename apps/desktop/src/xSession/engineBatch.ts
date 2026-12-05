@@ -32,6 +32,8 @@ import type {
   EngineList,
   EngineMedia,
   EngineModule,
+  EngineNbaMatchup,
+  EngineNbaMatchupSide,
   EngineNotification,
   EngineOddsMarket,
   EngineOddsSide,
@@ -1036,6 +1038,13 @@ function readSection(entry: Json): EnginePeopleSection | undefined {
 
 const flag = (value: unknown) => (typeof value === "boolean" ? value : null);
 
+const sportsDate = (value: unknown) => {
+  const ms = asCount(value);
+  if (ms === null || ms === 0) return null;
+  const date = new Date(ms);
+  return Number.isFinite(date.getTime()) ? date : null;
+};
+
 /**
  * An NBA game in any of X's shapes for it: a card in a team's schedule, a game on the day's
  * scoreboard, or the game's own hydrate and live calls, whose re-polls carry only the score and
@@ -1048,7 +1057,9 @@ function readGame(game: Json): EngineGame | undefined {
   const summary = record(game.summary);
   const side = (at: "away" | "home"): EngineGameTeam => {
     const team = record(summary[at]);
+    const teamId = asString(record(team.team).rest_id);
     return {
+      ...(teamId !== undefined && X_ID.test(teamId) ? { teamId } : {}),
       abbreviation: asString(team.abbreviation) ?? null,
       name: asString(team.name) ?? null,
       points: asCount(live[`${at}_points`]) ?? asCount(team.points),
@@ -1066,11 +1077,10 @@ function readGame(game: Json): EngineGame | undefined {
       undefined,
     );
   const description = asString(last?.description);
-  const ms = asString(summary.scheduled_ms);
   return {
     gameId,
     status: asString(live.status) ?? asString(summary.status) ?? null,
-    startsAt: ms !== undefined && /^\d+$/.test(ms) ? new Date(Number(ms)).toISOString() : null,
+    startsAt: sportsDate(summary.scheduled_ms)?.toISOString() ?? null,
     away: side("away"),
     home: side("home"),
     period: asCount(live.quarter) ?? asCount(summary.quarter),
@@ -1092,6 +1102,122 @@ const statLine = (value: unknown): EngineStatLine | null => {
   );
   return line.length === 0 ? null : Object.fromEntries(line);
 };
+
+const readSeasonStats = (side: Json) => {
+  const season = record(side.season_stats);
+  const team = statLine(season.team_stats);
+  const opponent = statLine(season.opponent_stats);
+  return team === null && opponent === null ? null : { team, opponent };
+};
+
+const nonblank = (value: unknown) => asString(value)?.trim() || null;
+
+function readMatchupSide(side: Json, teamId: string): EngineNbaMatchupSide {
+  const seen = new Set<string>();
+  const injuries = arr(side.injuries).flatMap((item) => {
+    const row = record(item);
+    const player = record(row.player);
+    const playerId = asString(player.rest_id);
+    const name = nonblank(row.name);
+    if (playerId === undefined || !X_ID.test(playerId) || name === null || seen.has(playerId))
+      return [];
+    seen.add(playerId);
+    return [
+      {
+        playerId,
+        name,
+        position: nonblank(row.position),
+        injury: nonblank(row.body_part) ?? nonblank(row.comment),
+        status: nonblank(row.status),
+      },
+    ];
+  });
+  const recent = arr(record(side.schedule_v2).games)
+    .flatMap((item) => {
+      const game = record(item);
+      const gameId = asString(game.rest_id);
+      const summary = record(game.summary);
+      const date = sportsDate(summary.scheduled_ms);
+      if (
+        gameId === undefined ||
+        !X_ID.test(gameId) ||
+        date === null ||
+        summary.status !== "COMPLETED"
+      )
+        return [];
+      const away = record(summary.away);
+      const home = record(summary.home);
+      const atHome = record(home.team).rest_id === teamId;
+      if (!atHome && record(away.team).rest_id !== teamId) return [];
+      const [ours, theirs] = atHome ? [home, away] : [away, home];
+      const opponent = nonblank(theirs.name) ?? nonblank(theirs.abbreviation);
+      const points = asCount(ours.points);
+      const opponentPoints = asCount(theirs.points);
+      return opponent === null || points === null || opponentPoints === null
+        ? []
+        : [{ gameId, startsAt: date.toISOString(), opponent, points, opponentPoints }];
+    })
+    .sort((a, b) => Date.parse(b.startsAt) - Date.parse(a.startsAt))
+    .slice(0, 5);
+  return { seasonStats: readSeasonStats(side), injuries, recent };
+}
+
+function readNbaMatchup(op: string, variables: Json, body: unknown): EngineBatch {
+  const awayId = asString(variables.away_team_rest_id);
+  const homeId = asString(variables.home_team_rest_id);
+  const data = record(record(body).data);
+  const away = record(data.away_team);
+  const home = record(data.home_team);
+  let matchup: EngineNbaMatchup | undefined;
+  if (
+    awayId !== undefined &&
+    X_ID.test(awayId) &&
+    homeId !== undefined &&
+    X_ID.test(homeId) &&
+    (away.rest_id === awayId || home.rest_id === homeId) &&
+    (away.rest_id == null || away.rest_id === awayId) &&
+    (home.rest_id == null || home.rest_id === homeId)
+  ) {
+    const day = sportsDate(variables.recent_end_ms);
+    const year = asCount(variables.season_year);
+    if (op === "NBAMatchup" && day !== null) {
+      matchup = {
+        kind: "recent",
+        day: day.toLocaleDateString("en-CA"),
+        hasSeasonData: [away, home].some(
+          (side) =>
+            (asCount(record(record(side.season_stats).team_stats).games_played) ?? 0) > 0 ||
+            arr(record(side.leaders).categories).length > 0,
+        ),
+        away: readMatchupSide(away, awayId),
+        home: readMatchupSide(home, homeId),
+      };
+    } else if (op === "NBAMatchupSeason" && year !== null) {
+      matchup = { kind: "season", year, away: readSeasonStats(away), home: readSeasonStats(home) };
+    }
+  }
+  return {
+    op,
+    key: matchup === undefined ? null : `${awayId}:${homeId}`,
+    cursor: null,
+    top: null,
+    bottom: null,
+    posts: [],
+    users: [],
+    people: [],
+    sections: [],
+    order: [],
+    modules: [],
+    trends: [],
+    notifications: [],
+    lists: [],
+    communities: [],
+    homeTabs: null,
+    exploreTabs: null,
+    viewer: null,
+    ...(matchup === undefined ? {} : { nbaMatchup: matchup }),
+  };
+}
 
 function readBoxSide(side: unknown): EngineBoxSide {
   const s = record(side);
@@ -1998,6 +2124,8 @@ const PEOPLE_PAGES = /^(Followers|Following|FollowersYouKnow|BlueVerifiedFollowe
  * People, Who to follow, a profile's own header), not every post's author.
  */
 export function renderEngineBatch(op: string, variables: Json, body: unknown): EngineBatch {
+  // Recent results belong to this matchup's window, independently of the live game's store.
+  if (op === "NBAMatchup" || op === "NBAMatchupSeason") return readNbaMatchup(op, variables, body);
   const people: Array<string> = [];
   const sections: Array<EnginePeopleSection> = [];
   const order: Array<string> = [];
@@ -3181,6 +3309,7 @@ export const hasEngineContent = (b: EngineBatch) =>
   b.viewer !== null ||
   (b.games?.length ?? 0) > 0 ||
   (b.op === "NBASchedule" && b.games !== undefined) ||
+  b.nbaMatchup !== undefined ||
   b.gifs !== undefined ||
   b.prompt !== undefined ||
   b.analytics !== undefined ||

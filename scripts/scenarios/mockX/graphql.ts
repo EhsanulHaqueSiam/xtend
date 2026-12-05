@@ -16,6 +16,8 @@ import type {
   EngineGameTeam,
   EngineList,
   EngineMetrics,
+  EngineNbaMatchupSide,
+  EngineNbaSeasonStats,
   EngineNotification,
   EngineOddsMarket,
   EngineOddsSide,
@@ -783,7 +785,7 @@ function encodeGame(g: EngineGame): Json {
     ...when(t.abbreviation !== null, () => ({ abbreviation: t.abbreviation })),
     ...when(t.name !== null, () => ({ name: t.name })),
     ...when(t.points !== null, () => ({ points: t.points })),
-    team: { id: "VGVhbTox", rest_id: "706000000000000001" },
+    team: { id: "VGVhbTox", rest_id: t.teamId },
   });
   const live = (at: "away" | "home", t: EngineGameTeam) => ({
     ...when(t.points !== null, () => ({ [`${at}_points`]: t.points })),
@@ -831,6 +833,36 @@ function encodeGame(g: EngineGame): Json {
     ...when(g.watchUrl !== null, () => ({ watch_link: { game_page_url: g.watchUrl } })),
   };
 }
+
+const encodeSeason = (season: EngineNbaSeasonStats | null) =>
+  season === null ? null : { team_stats: season.team, opponent_stats: season.opponent };
+
+const encodeMatchupSide = (teamId: string, side: EngineNbaMatchupSide) => ({
+  rest_id: teamId,
+  season_stats: encodeSeason(side.seasonStats),
+  injuries: side.injuries.map((row) => ({
+    name: row.name,
+    position: row.position,
+    body_part: row.injury,
+    status: row.status,
+    player: { rest_id: row.playerId },
+  })),
+  schedule_v2: {
+    games: side.recent.map((row) => ({
+      rest_id: row.gameId,
+      summary: {
+        status: "COMPLETED",
+        scheduled_ms: String(Date.parse(row.startsAt)),
+        away: { team: { rest_id: teamId }, points: row.points },
+        home: {
+          team: { rest_id: "900000530009" },
+          abbreviation: row.opponent,
+          points: row.opponentPoints,
+        },
+      },
+    })),
+  },
+});
 
 /** One side of X's box score: its players under their ids, then the team's totals. */
 const encodeBoxSide = (side: EngineBoxSide) => ({
@@ -2116,6 +2148,18 @@ export function encodeBody(
       return {
         data: { nba_game: { betting_odds_v2: encodeOdds(batch.games?.[0]?.odds ?? null) } },
       };
+    case "NBAMatchup": {
+      const matchup = batch.nbaMatchup;
+      const [awayId, homeId] = batch.key?.split(":") ?? [];
+      return matchup?.kind !== "recent" || awayId === undefined || homeId === undefined
+        ? { data: {} }
+        : {
+            data: {
+              away_team: encodeMatchupSide(awayId, matchup.away),
+              home_team: encodeMatchupSide(homeId, matchup.home),
+            },
+          };
+    }
     case "SportsGameTopTimeline":
       return { data: { sports_timelines: { top: { id: "U3BvcnRzOjE=", timeline: timeline() } } } };
     case "SportsGameLatestTimeline":
