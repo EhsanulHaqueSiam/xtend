@@ -330,6 +330,8 @@ export async function startMockX(
         return json({ ok: state.chat.write(await readBody(req)) });
       case "/__mock/grok":
         return json(state.grok.write(await readBody(req)));
+      case "/__mock/imagine":
+        return json(state.imagine.write(await readBody(req)));
       case "/favicon.ico":
         return send(204, "", "image/x-icon");
     }

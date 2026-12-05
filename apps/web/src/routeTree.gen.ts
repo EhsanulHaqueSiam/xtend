@@ -19,6 +19,7 @@ import { Route as PlanRouteImport } from './routes/plan'
 import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as LibraryRouteImport } from './routes/library'
 import { Route as LeadsRouteImport } from './routes/leads'
+import { Route as ImagineRouteImport } from './routes/imagine'
 import { Route as HomeRouteImport } from './routes/home'
 import { Route as GrokRouteImport } from './routes/grok'
 import { Route as FollowRouteImport } from './routes/follow'
@@ -99,6 +100,11 @@ const LibraryRoute = LibraryRouteImport.update({
 const LeadsRoute = LeadsRouteImport.update({
   id: '/leads',
   path: '/leads',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ImagineRoute = ImagineRouteImport.update({
+  id: '/imagine',
+  path: '/imagine',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HomeRoute = HomeRouteImport.update({
@@ -272,6 +278,7 @@ export interface FileRoutesByFullPath {
   '/follow': typeof FollowRoute
   '/grok': typeof GrokRoute
   '/home': typeof HomeRoute
+  '/imagine': typeof ImagineRoute
   '/leads': typeof LeadsRoute
   '/library': typeof LibraryRoute
   '/notifications': typeof NotificationsRoute
@@ -315,6 +322,7 @@ export interface FileRoutesByTo {
   '/follow': typeof FollowRoute
   '/grok': typeof GrokRoute
   '/home': typeof HomeRoute
+  '/imagine': typeof ImagineRoute
   '/leads': typeof LeadsRoute
   '/library': typeof LibraryRoute
   '/notifications': typeof NotificationsRoute
@@ -359,6 +367,7 @@ export interface FileRoutesById {
   '/follow': typeof FollowRoute
   '/grok': typeof GrokRoute
   '/home': typeof HomeRoute
+  '/imagine': typeof ImagineRoute
   '/leads': typeof LeadsRoute
   '/library': typeof LibraryRoute
   '/notifications': typeof NotificationsRoute
@@ -404,6 +413,7 @@ export interface FileRouteTypes {
     | '/follow'
     | '/grok'
     | '/home'
+    | '/imagine'
     | '/leads'
     | '/library'
     | '/notifications'
@@ -447,6 +457,7 @@ export interface FileRouteTypes {
     | '/follow'
     | '/grok'
     | '/home'
+    | '/imagine'
     | '/leads'
     | '/library'
     | '/notifications'
@@ -490,6 +501,7 @@ export interface FileRouteTypes {
     | '/follow'
     | '/grok'
     | '/home'
+    | '/imagine'
     | '/leads'
     | '/library'
     | '/notifications'
@@ -534,6 +546,7 @@ export interface RootRouteChildren {
   FollowRoute: typeof FollowRoute
   GrokRoute: typeof GrokRoute
   HomeRoute: typeof HomeRoute
+  ImagineRoute: typeof ImagineRoute
   LeadsRoute: typeof LeadsRoute
   LibraryRoute: typeof LibraryRoute
   NotificationsRoute: typeof NotificationsRoute
@@ -635,6 +648,13 @@ declare module '@tanstack/react-router' {
       path: '/leads'
       fullPath: '/leads'
       preLoaderRoute: typeof LeadsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/imagine': {
+      id: '/imagine'
+      path: '/imagine'
+      fullPath: '/imagine'
+      preLoaderRoute: typeof ImagineRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/home': {
@@ -870,6 +890,7 @@ const rootRouteChildren: RootRouteChildren = {
   FollowRoute: FollowRoute,
   GrokRoute: GrokRoute,
   HomeRoute: HomeRoute,
+  ImagineRoute: ImagineRoute,
   LeadsRoute: LeadsRoute,
   LibraryRoute: LibraryRoute,
   NotificationsRoute: NotificationsRoute,

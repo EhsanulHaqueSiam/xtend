@@ -113,8 +113,11 @@ where Pin, Rename and Delete are X's own, and Delete asks to confirm beside the 
 Under it, the people Grok named show with your Leads stage and Track. A post's Grok button,
 Explain this post, is X's own: Grok answers beside the screen, and the arrow opens the full page.
 In Compose, Ask Grok puts your post into Grok's box for you to send, and Insert puts Grok's answer
-into the post. Grok's images show in its answers and in History's Media tab when X has it. To edit
-your profile photo with Grok, use X's Edit your photo with Imagine in Edit profile. If X still
+into the post. Grok's images show in its answers and in History's Media tab when X has it.
+Imagine, in Grok's right column or the command palette, is X's own: Grok makes pictures from your
+words, each counting toward your X limits, and Compose post hands one to X's composer. In Edit
+profile, X's Edit with Imagine opens it with your photo; Update Profile hands the picture back to
+X's Edit profile, where X's Save keeps it. If X still
 serves your account its older Grok page, Xtend draws that one too, with its model, Private, Focus Mode, and Rename and Delete under a chat's More; Delete there is at once, as in X. Grok needs the desktop app. Chat reads your conversations from X's own page and opens one
 only when you click it, since X then marks it read. What you write, react, edit or delete there
 goes through X's own controls in your session, free; what X asks next (a delete's confirm, the

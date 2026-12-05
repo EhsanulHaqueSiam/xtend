@@ -48,6 +48,19 @@ article, .user, [data-testid="trend"], [data-testid="listCell"] { display: block
 .dialog { position: fixed; inset: 10% 20%; background: #000; border: 1px solid #333; border-radius: 16px; padding: 16px; overflow: auto; }
 .dialog.route { inset: 5% 10%; }
 .backdrop { position: fixed; inset: 0; background: #5b708366; }
+.imagine-scroller { position: relative; overflow: hidden; width: 100%; }
+.imagine-track { display: flex; }
+.imagine-item { flex: 0 0 100%; height: 280px; position: relative; display: grid; place-items: center; }
+.imagine-item img { width: 100%; height: 100%; object-fit: contain; }
+.imagine-grid { position: absolute; inset: 0; background: #16181c; }
+.imagine-pill { position: relative; padding: 8px 12px; border-radius: 999px; font-weight: 700; }
+.imagine-scroller [aria-label="Previous"], .imagine-scroller [aria-label="Next"] { position: absolute; top: 50%; }
+.imagine-scroller [aria-label="Previous"] { left: 8px; }
+.imagine-scroller [aria-label="Next"] { right: 8px; }
+.imagine-thumbs { display: flex; gap: 6px; padding: 8px 0; }
+.imagine-thumb { width: 40px; height: 40px; border-radius: 8px; background-size: cover; }
+.imagine-actions, .imagine-box { display: flex; gap: 8px; justify-content: flex-end; padding: 4px 0; }
+.imagine-box textarea { flex: 1; }
 [data-testid="toast"] { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #1d9bf0; color: #fff; padding: 12px 16px; border-radius: 6px; display: flex; gap: 12px; }
 `;
 
@@ -325,9 +338,11 @@ const SCRIPT = String.raw`
     // X's composer opens anew each time, for the post its route's state names when it edits one.
     if (path.startsWith("/compose/post")) cache.delete(key);
     const editing = path === "/compose/post" ? history.state?.state?.previousTweetId : undefined;
+    // X's Imagine draws what it holds now, for the source its route state names.
+    if (path === "/i/imagine") cache.delete(key);
     let entry = cache.get(key);
     if (!entry) {
-      const view = await load(editing ? path + "?edit=" + editing : path);
+      const view = await load(editing ? path + "?edit=" + editing : path === "/i/imagine" ? imaginePath() : path);
       if (mine !== token) return;
       // X's Redirect: the path it sends this one to replaces it.
       if (view.redirect) {
@@ -1144,6 +1159,54 @@ const SCRIPT = String.raw`
         ],
       });
   }, true);
+  // X's Imagine (bundle.Imagine): Edit profile's Edit with Imagine opens it with the user's photo
+  // and a way back in X's route state; Enter in its box makes two pictures (shown as Preparing...
+  // until mock X finishes them), Previous and Next move between them, and X's button hands the
+  // shown one to Edit profile (Update Profile, then back) or X's composer (Compose post).
+  const imaginePath = () => "/i/imagine" + (history.state?.state?.source ? "?source=" + history.state.state.source : "");
+  async function imagineWrite(body) {
+    const answer = await post("/__mock/imagine", body);
+    const entry = shown;
+    if (!entry || location.pathname !== "/i/imagine") return answer;
+    const view = await load(imaginePath());
+    entry.el.replaceChildren(...fragment(view.html).childNodes);
+    return answer;
+  }
+  const imagineGenerate = (box) => {
+    if (box.value.trim() === "") return;
+    log("imagine:generate");
+    void imagineWrite({ kind: "generate", prompt: box.value }).then(() => setTimeout(() => void imagineWrite({ kind: "finish" }), 600));
+  };
+  document.addEventListener("keydown", (event) => {
+    const box = event.target;
+    if (!(box instanceof HTMLTextAreaElement) || !box.closest("[data-mock-imagine-page]") || event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    imagineGenerate(box);
+  }, true);
+  document.addEventListener("click", (event) => {
+    const el = event.target instanceof Element ? event.target.closest("[data-mock-imagine]") : null;
+    if (!el || el.disabled || el.getAttribute("aria-disabled") === "true") return;
+    event.stopPropagation();
+    const kind = el.dataset.mockImagine;
+    if (kind === "edit") {
+      log("imagine:edit");
+      return void post("/__mock/imagine", { kind: "open", photo: el.dataset.photo }).then(() =>
+        go("/i/imagine", false, { callbackId: "grok-imagine-1", initialImageUrl: el.dataset.photo, source: "profile" }));
+    }
+    if (kind === "submit") return imagineGenerate(el.closest("[data-mock-imagine-page]").querySelector("textarea"));
+    if (kind === "download") return void log("imagine:download");
+    if (kind === "previous" || kind === "next") return void imagineWrite({ kind });
+    if (kind !== "hand") return;
+    const source = history.state?.state?.source ?? null;
+    log("imagine:" + el.textContent.trim());
+    void post("/__mock/imagine", { kind: "hand", source }).then((r) => {
+      if (!r.ok) return;
+      // Edit profile draws anew with the picture X handed it.
+      cache.clear();
+      if (source === "profile") history.back();
+      else go("/compose/post", true);
+    });
+  }, true);
   // X's Edit profile: a picture picked waits for Save, which sends it by its upload's media id
   // beside the text fields' call, and X goes back once that one answers, as bundle.SettingsProfile.
   document.addEventListener("click", (event) => {
@@ -1154,7 +1217,9 @@ const SCRIPT = String.raw`
     if (el.dataset.pick) return void (box.dataset[el.dataset.pick] = el.dataset.pick === "avatar" ? "1950000000000000001" : "1950000000000000002");
     log("Profile_Save_Button");
     const value = (name) => box.querySelector('[name="' + name + '"]').value;
-    if (box.dataset.avatar) void post("/i/api/1.1/account/update_profile_image.json", { media_id: box.dataset.avatar, return_user: true });
+    // A picture Imagine handed Edit profile counts as picked.
+    const avatar = box.dataset.avatar ?? box.querySelector("[data-imagine-picked]")?.dataset.imaginePicked;
+    if (avatar) void post("/i/api/1.1/account/update_profile_image.json", { media_id: avatar, return_user: true }).then(() => post("/__mock/imagine", { kind: "saved" }));
     if (box.dataset.banner) void post("/i/api/1.1/account/update_profile_banner.json", { media_id: box.dataset.banner, return_user: true });
     void post("/i/api/1.1/account/update_profile.json", { name: value("displayName"), description: value("description"), location: value("location"), url: value("url") }).then(() => history.back());
   });

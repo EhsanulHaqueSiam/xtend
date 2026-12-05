@@ -2113,15 +2113,15 @@ export const xBellPress = async (handle: string, on: boolean) =>
 const EDITING_PROFILE = `(location.pathname === "/settings/profile" || location.pathname.startsWith("/i/flow/setup_profile"))`;
 
 /**
- * Opens X's own Edit profile (or Set up profile) for the user's click, pressing X's button in the
- * header of their own profile. X draws it as a dialog on a wide window and as a page in its compact
- * layout, on its own route either way; the engine shows over the main area until X leaves it, saved
- * or closed. True once it came and went; false when X showed none; null when the user moved on.
+ * Opens X's own Edit profile (or Set up profile) for the user's click, over the main area until X
+ * leaves it, saved or closed. True once it came and went; "imagine" when the user pressed X's Edit
+ * with Imagine there and X shows its Imagine (Xtend draws it); false when X showed none; null when
+ * the user moved on.
  */
 export const xEditProfile = async (
   handle: string,
   over: (shown: boolean) => void,
-): Promise<boolean | null> => {
+): Promise<boolean | "imagine" | null> => {
   if (!validHandle(handle)) return false;
   const run = await nextRun();
   // Briefly where the engine is, longer on a profile X is still drawing.
@@ -2140,6 +2140,7 @@ export const xEditProfile = async (
       return typeof shown === "boolean" ? shown : null;
     });
   const live = () => run === overRun;
+  let imagine = false;
   const shown = await onPage(
     profilePage(handle),
     press,
@@ -2151,14 +2152,19 @@ export const xEditProfile = async (
         await new Promise((r) => setTimeout(r, 500));
         // The user moved on: AppShell already ended the engine's place over the main area.
         if (!live()) return;
-        if ((await xRun(EDITING_PROFILE)) !== true) break;
+        const at = await xRun(`${EDITING_PROFILE} || location.pathname`);
+        if (at === true) continue;
+        imagine = at === "/i/imagine";
+        break;
       }
       // Moved on during that read: a newer press owns the overlay.
       if (live()) over(false);
     },
-    live,
+    // X's Imagine keeps Edit profile's way back in X's page: the engine stays on it.
+    () => live() && !imagine,
   );
-  return live() ? shown === true : null;
+  if (!live()) return null;
+  return imagine ? "imagine" : shown === true;
 };
 
 /**

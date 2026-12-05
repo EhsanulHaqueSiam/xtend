@@ -251,6 +251,7 @@ function ProfileScreen() {
     if (why !== null) return setToast({ text: why });
     const shown = await xEditProfile(handle, setOver);
     if (shown === false) setToast({ text: "X did not open Edit profile. Try again in a moment." });
+    else if (shown === "imagine") void navigate({ to: "/imagine" });
     else if (shown) open();
   };
 
