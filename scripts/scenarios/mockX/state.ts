@@ -25,7 +25,7 @@ import { createMockArticles } from "./articles.ts";
 import { createMockChat } from "./chat.ts";
 import { createMockGrok } from "./grok.ts";
 import { createMockImagine } from "./imagine.ts";
-import { mockSettings } from "./settings.ts";
+import { mockAccount, mockSettings } from "./settings.ts";
 import { encodeBody, encodeFolder, encodeList, encodeRestUser, encodeTweet } from "./graphql.ts";
 import { createMockSpaces } from "./spaces.ts";
 
@@ -1888,6 +1888,11 @@ export function createMockState(options: MockOptions = {}) {
     spaces,
     /** X's settings values, by X's field names (settings.ts). */
     settings: mockSettings(),
+    /** What X's typing pages change: username, professional account, delegate invites (settings.ts). */
+    account: mockAccount(
+      viewer.handle,
+      people.map((u) => ({ name: u.name, handle: u.handle })),
+    ),
     /** X's Chat: conversations, requests, the pages X opened, and its passcode lock. */
     chat,
     /** X's Grok: its conversations, X's pick of model, Private, and its free limit. */
