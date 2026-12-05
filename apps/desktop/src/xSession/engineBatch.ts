@@ -1340,6 +1340,8 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
   // X's Articles page lists Drafts and Published apart.
   if (op === "ArticleEntitiesSlice") return `articles:${s("lifecycle") ?? "Draft"}`;
   if (op === "HomeTimeline") return s("tag") === undefined ? null : `tag:${s("tag")}`;
+  // Following sorted Popular is its own list (X's sort menu); Recent is X's chronological one.
+  if (op === "HomeLatestTimeline") return variables.enableRanking === true ? "popular" : null;
   // A search inside a Community, one list per order and query; Top is X's default, by likes.
   if (op === "CommunityTweetSearchModuleQuery")
     return s("communityId") === undefined || s("query") === undefined

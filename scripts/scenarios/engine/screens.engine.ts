@@ -254,6 +254,27 @@ test("Follow from a post's ... presses X's own row, and Xtend holds what X's men
   expect(e.mock.state.user(author.userId)?.youFollow).toBe(true);
 });
 
+test("Following's arrow sorts it Popular and back to Recent through X's own menu", async () => {
+  const recent = e.mock.state.feed("following");
+  const popular = e.mock.state.batchFor("HomeLatestTimeline", { enableRanking: true })!.order;
+  const top = async () => (await nativeIds()).slice(0, 4);
+  const sort = async (to: "Popular" | "Recent") => {
+    await e.app.locator('main button[aria-label="Sort Following"]').click();
+    await e.app
+      .locator('[role="menu"] [role="menuitem"]', { hasText: new RegExp(`^${to}$`) })
+      .click();
+  };
+  await go("/home?feed=following");
+  await expect.poll(top).toEqual(recent.slice(0, 4));
+  expect(popular.slice(0, 4)).not.toEqual(recent.slice(0, 4));
+
+  await sort("Popular");
+  await expect.poll(top).toEqual(popular.slice(0, 4));
+  expect(presses()).toContain("press row:Popular following");
+  await sort("Recent");
+  await expect.poll(top).toEqual(recent.slice(0, 4));
+});
+
 test("A post opens with its replies, and Recent re-sorts them as X's page orders them", async () => {
   const focal = e.mock.state.fixtures().post!.batches[0]!;
   const id = focal.key!;

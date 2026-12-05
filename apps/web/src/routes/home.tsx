@@ -1,12 +1,21 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Check, ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useRef } from "react";
 
 import { HomeComposer } from "../components/xnative/HomeComposer";
 import { Timeline } from "../components/xnative/Timeline";
 import { XTabs } from "../components/xnative/XColumn";
-import { type AnySurface, at, engineAtom } from "../state/engine";
-import { loadNewPosts, xGo, xNavigate, xPickHomeTab, xShows } from "../state/x";
+import { Menu, MenuItem } from "../components/ui/menu";
+import {
+  type AnySurface,
+  at,
+  engineAtom,
+  FOLLOWING_SORTS,
+  type FollowingSort,
+  updateEngine,
+} from "../state/engine";
+import { loadNewPosts, xGo, xNavigate, xPickFollowingSort, xPickHomeTab, xShows } from "../state/x";
 
 // Away this long, Home asks X again on return. Bluesky checks after 30 s; X's own web does not.
 const STALE_MS = 10 * 60_000;
@@ -27,7 +36,10 @@ function HomeScreen() {
   const engine = useAtomValue(engineAtom);
   const tabs = [...FEEDS, ...engine.homeTabs];
   const tab = tabs.find((t) => t.id === feed) ?? FEEDS[1];
-  const surface = tab.id as AnySurface;
+  // Following shows the sort X shows now; each sort is its own list.
+  const surface = (
+    tab.id === "following" && engine.followingSort === "Popular" ? "following:popular" : tab.id
+  ) as AnySurface;
   // Already on Home with this feed received, X only switches tabs. On Home without it, X loads Home
   // again: what X fetched before this screen was listening never reached it (a full reload, so
   // only then). From elsewhere, X's router brings Home back.
@@ -91,6 +103,11 @@ function HomeScreen() {
               ? loadNewPosts()
               : void navigate({ to: "/home", search: { feed: next } })
           }
+          menu={
+            tab.id === "following" && engine.followingSort !== null ? (
+              <SortFollowing value={engine.followingSort} />
+            ) : undefined
+          }
         />
       }
       top={<HomeComposer />}
@@ -99,6 +116,42 @@ function HomeScreen() {
       onReopen={() => open()}
       onRefresh={reload}
     />
+  );
+}
+
+/** X's arrow beside the open Following tab: sorts it through X's own menu, X fetching that order. */
+function SortFollowing({ value }: { readonly value: FollowingSort }) {
+  const setEngine = useAtomSet(engineAtom);
+  // X may show a sort it fetched before from its own cache: its taking the press says it shows now.
+  const pick = (sort: FollowingSort) =>
+    void xPickFollowingSort(sort).then(
+      (took) => took && setEngine(updateEngine((s) => ({ ...s, followingSort: sort }))),
+    );
+  return (
+    <Menu
+      label="Sort Following"
+      trigger={
+        <button
+          type="button"
+          aria-label="Sort Following"
+          className="flex cursor-pointer items-center rounded-full text-foreground hover:bg-white/[0.06]"
+        >
+          <ChevronDown className="size-4" />
+        </button>
+      }
+    >
+      {FOLLOWING_SORTS.map((sort) => (
+        <MenuItem
+          key={sort}
+          onClick={() => {
+            if (sort !== value) pick(sort);
+          }}
+        >
+          {sort}
+          {sort === value ? <Check className="ml-auto size-4 text-foreground" /> : null}
+        </MenuItem>
+      ))}
+    </Menu>
   );
 }
 

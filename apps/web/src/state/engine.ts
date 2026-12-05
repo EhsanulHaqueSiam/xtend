@@ -52,6 +52,7 @@ import * as Atom from "effect/reactivity/Atom";
 export type Surface =
   | "forYou"
   | "following"
+  | "following:popular"
   | "search"
   | "post"
   | "bookmarks"
@@ -123,6 +124,9 @@ export const searchSurface = (product: SearchProduct, query: string) =>
 /** X's reply orders for a thread, as TweetDetail's `rankingMode` names them; Relevance is X's default. */
 export const REPLY_SORTS = ["Relevance", "Recency", "Likes"] as const;
 export type ReplySort = (typeof REPLY_SORTS)[number];
+/** X's sorts of Home's Following, as its menu names them; each has its own list. */
+export const FOLLOWING_SORTS = ["Popular", "Recent"] as const;
+export type FollowingSort = (typeof FOLLOWING_SORTS)[number];
 /** @public A thread's list per reply order: X sends each order's replies afresh, in its own order. */
 export const postSurface = (postId: string, sort: ReplySort = "Relevance") =>
   sort === "Relevance" ? (`post:${postId}` as const) : (`post:${postId}:${sort}` as const);
@@ -266,7 +270,7 @@ export function surfacesOf(batch: Pick<EngineBatch, "op" | "key">): ReadonlyArra
   // The capture keys a sorted thread `<id>:<rankingMode>`, which is that sort's own surface.
   if (op === "TweetDetail") return key === null ? ["post"] : [`post:${key}`, "post"];
   if (op === "HomeTimeline") return [tabKey(key, "tag") ?? "forYou"];
-  if (op === "HomeLatestTimeline") return ["following"];
+  if (op === "HomeLatestTimeline") return [key === "popular" ? "following:popular" : "following"];
   if (op === "Bookmarks") return ["bookmarks"];
   if (key !== null && op === "Retweeters") return [postPeopleSurface("reposters", key)];
   if (key !== null && op === "Favoriters") return [postPeopleSurface("likers", key)];
@@ -340,6 +344,7 @@ type PerSurface<A> = Readonly<Record<Surface, ReadonlyArray<A>>> &
 const NONE: PerSurface<never> = {
   forYou: [],
   following: [],
+  "following:popular": [],
   search: [],
   post: [],
   bookmarks: [],
@@ -470,6 +475,8 @@ export interface EngineState {
   readonly articles: ReadonlyMap<string, EngineArticle>;
   /** Home's pinned tabs after For you and Following, as X named them. */
   readonly homeTabs: ReadonlyArray<EngineHomeTab>;
+  /** How X sorts Following now, as its latest Following answer said; null until X sent one. */
+  readonly followingSort: FollowingSort | null;
   readonly exploreTabs: ReadonlyArray<EngineExploreTab>;
   /** X's Inspiration filters as its latest answer had them: what X's page shows now. */
   readonly inspiration: Inspiration | null;
@@ -632,6 +639,7 @@ export const emptyEngine: EngineState = {
   prompts: new Map(),
   articles: new Map(),
   homeTabs: [],
+  followingSort: null,
   exploreTabs: [],
   inspiration: null,
   viewer: null,
@@ -916,6 +924,12 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
       batch.communityCreate === undefined ? state.communityCreate : batch.communityCreate,
     prompts: promptsOf(state, batch),
     homeTabs: batch.homeTabs ?? pinTabs(state.homeTabs, toggled),
+    followingSort:
+      batch.op !== "HomeLatestTimeline"
+        ? state.followingSort
+        : batch.key === "popular"
+          ? "Popular"
+          : "Recent",
     exploreTabs: batch.exploreTabs ?? state.exploreTabs,
     articles:
       batch.articles === undefined
@@ -1489,6 +1503,7 @@ function placeCreated(state: EngineState, post: EnginePost): EngineState {
     const surfaces: ReadonlyArray<AnySurface> = [
       "forYou",
       "following",
+      "following:popular",
       profileSurface("posts", post.author.userId),
     ];
     return {

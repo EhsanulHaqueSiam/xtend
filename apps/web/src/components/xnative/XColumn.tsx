@@ -417,19 +417,22 @@ export function XSearchBar({
 
 /**
  * X's tab row: plain words, the open one bold with a short blue bar under it. A few tabs share
- * the width; many scroll sideways, as X's pinned lists do.
+ * the width; many scroll sideways, as X's pinned lists do. `menu` (Following's sort arrow) sits
+ * after the open tab's name.
  */
 export function XTabs<Id extends string>({
   label,
   tabs,
   value,
   onChange,
+  menu,
 }: {
   readonly label: string;
   readonly tabs: ReadonlyArray<{ readonly id: Id; readonly label: string }>;
   /** Undefined while no tab is open yet. */
   readonly value: Id | undefined;
   readonly onChange: (id: Id) => void;
+  readonly menu?: ReactNode;
 }) {
   return (
     <div
@@ -437,21 +440,35 @@ export function XTabs<Id extends string>({
       aria-label={label}
       className="no-drag flex overflow-x-auto [scrollbar-width:none]"
     >
-      {tabs.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          role="tab"
-          aria-selected={t.id === value}
-          className="group flex h-[53px] min-w-fit flex-1 cursor-pointer justify-center px-4 text-[15px] text-[#71767b] transition-colors duration-150 hover:bg-white/[0.06] aria-selected:font-bold aria-selected:text-foreground"
-          onClick={() => onChange(t.id)}
-        >
-          <span className="flex flex-col justify-between pt-4 whitespace-nowrap">
-            {t.label}
-            <span className="h-1 rounded-full group-aria-selected:bg-[#1d9bf0]" />
-          </span>
-        </button>
-      ))}
+      {tabs.map((t) => {
+        const beside = t.id === value ? menu : undefined;
+        return (
+          <div key={t.id} className="relative flex min-w-fit flex-1">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={t.id === value}
+              className="group flex h-[53px] flex-1 cursor-pointer justify-center px-4 text-[15px] text-[#71767b] transition-colors duration-150 hover:bg-white/[0.06] aria-selected:font-bold aria-selected:text-foreground"
+              onClick={() => onChange(t.id)}
+            >
+              <span className="flex flex-col justify-between pt-4 whitespace-nowrap">
+                {t.label}
+                <span className="h-1 rounded-full group-aria-selected:bg-[#1d9bf0]" />
+              </span>
+              {beside === undefined ? null : <span className="w-6" />}
+            </button>
+            {/* A button cannot hold one, so the menu lies over the room the tab keeps after its name. */}
+            {beside === undefined ? null : (
+              <span className="pointer-events-none absolute inset-0 flex justify-center px-4 pt-4 text-[15px] font-bold whitespace-nowrap">
+                <span className="invisible">{t.label}</span>
+                <span className="pointer-events-auto flex h-5 w-6 items-center justify-center">
+                  {beside}
+                </span>
+              </span>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
