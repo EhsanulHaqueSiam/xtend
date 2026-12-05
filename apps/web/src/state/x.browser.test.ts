@@ -2264,6 +2264,43 @@ it("picks a tab only on the page it was asked on, or under it, never another pag
   }
 });
 
+it("clicks only the newest tab pick, whichever page load lands last", async () => {
+  using _clock = fakeTimers();
+  const clicked: Array<string> = [];
+  const draw = () => {
+    document.body.innerHTML = `<nav><a role="tab" aria-selected="false">For you</a><a role="tab" aria-selected="false">Following</a></nav>`;
+    for (const tab of document.querySelectorAll('[role="tab"]'))
+      tab.addEventListener("click", () => clicked.push(tab.textContent!));
+  };
+  inThisPage(() => `https://x.com${location.pathname}`);
+  const start = location.href;
+  try {
+    history.replaceState(null, "", "/home");
+    // The desktop boots on Following and the reader switches to For you before X's Home loads:
+    // Following's load lands last.
+    draw();
+    let loaded!: () => void;
+    const older = xPickHomeTab("Following", new Promise<void>((r) => (loaded = r)));
+    const newer = xPickHomeTab("For you", Promise.resolve());
+    await vi.runAllTimersAsync();
+    loaded();
+    await vi.runAllTimersAsync();
+    expect([await older, await newer, clicked]).toEqual([false, true, ["For you"]]);
+    // An older pick already waiting in X's page for the tabs gives up to the newer one.
+    clicked.length = 0;
+    document.body.innerHTML = "";
+    const waiting = xPickHomeTab("Following");
+    await vi.advanceTimersByTimeAsync(300);
+    const latest = xPickHomeTab("For you");
+    await vi.advanceTimersByTimeAsync(0);
+    draw();
+    await vi.runAllTimersAsync();
+    expect([await waiting, await latest, clicked]).toEqual([false, true, ["For you"]]);
+  } finally {
+    history.replaceState(null, "", start);
+  }
+});
+
 it("picks a game's tab once X answered for that game since the engine's last move, whoever picks it", async () => {
   using _clock = fakeTimers();
   const answer = (op: string, key: string) => xHeard({ op, key } as unknown as EngineBatch);
