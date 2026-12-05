@@ -163,9 +163,11 @@ function realField(
     return `a real-looking handle @${value}`;
   if (key === "name" && "handle" in owner && !FAKE_NAME.test(value))
     return `a real-looking name "${value}"`;
-  if ((/Url$/.test(key) || key === "images") && !value.startsWith("data:"))
+  // A game's Watch live link is a page, not an image: made-up ones are example.com links.
+  const link = key === "url" || key === "watchUrl";
+  if ((/Url$/.test(key) || key === "images") && !link && !value.startsWith("data:"))
     return `a real image ${value.slice(0, 60)} in "${key}"`;
-  if (key === "url" && !FAKE_URL.test(value)) return `a real link ${value.slice(0, 60)}`;
+  if (link && !FAKE_URL.test(value)) return `a real link ${value.slice(0, 60)}`;
   if (key === "open")
     for (const [, h] of value.matchAll(/(?:^\/u\/|[?&]h=)([^/?&]+)/g))
       if (!FAKE_HANDLE.test(h!)) return `a real-looking handle @${h} in "open"`;

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 
 import { EXPLORE_EVENT } from "../../../apps/web/src/components/xnative/engineFixtures.ts";
 import { inspirationTimelineId, radarRange } from "../mockX/state.ts";
+import { shot } from "../harness.ts";
 import { type Engine, startEngine } from "./harness.ts";
 
 /**
@@ -1227,6 +1228,44 @@ test("A team's profile shows X's schedule, a card opens its game, and Latest is 
       .slice(reads)
       .filter((r) => r.op.startsWith("NBA") || r.op.startsWith("SportsGame")),
   ).toEqual([]);
+});
+
+test("A game's Stats and Odds are X's own numbers from the calls its page made, read without a press", async () => {
+  const hydrate = e.mock.state.fixtures().sports!.batches.find((b) => b.op === "NBAGameHydrate")!;
+  const game = hydrate.games![0]!;
+  const odds = e.mock.state.batchFor("NBAGameOdds", { rest_id: game.gameId })!.games![0]!.odds!;
+  await go(`/nba/game/${game.gameId}`);
+  await expect.poll(enginePath).toBe(`/i/nba/game/${game.gameId}`);
+  const reads = e.mock.reads.length;
+  await e.app.getByRole("tab", { name: "Stats", exact: true }).click();
+  // The box score names the away side's players, the line score its quarters, from X's hydrate.
+  const box = e.app.locator('main [data-x="box-score"] th[scope="row"]');
+  await expect
+    .poll(() => box.allTextContents())
+    .toEqual([...game.boxScore!.away.players.map((p) => `${p.name}, ${p.position}`), "Team"]);
+  const quarters = game.lineScore!.map((p) => String(p.away));
+  await expect
+    .poll(() => e.app.locator('main [data-x="line-score"] tbody tr').first().textContent())
+    .toBe(`${game.away.name}${quarters.join("")}-${game.away.points}`);
+  await shot(e.app, "game-stats");
+  await e.app.locator('main [data-x="box-score"]').scrollIntoViewIfNeeded();
+  await shot(e.app, "game-box-score");
+  await e.app.locator('main [data-x="game-info"]').scrollIntoViewIfNeeded();
+  await shot(e.app, "game-leaders-info");
+  await e.app.getByRole("tab", { name: "Odds", exact: true }).click();
+  await expect
+    .poll(() => e.app.locator('main [data-x="game-odds"] tbody tr').first().textContent())
+    .toBe(
+      `${game.away.name}${[odds.away!.spread, odds.away!.total, odds.away!.moneyLine]
+        .map((m) => `${m!.title}${m!.subTitle ?? ""}`)
+        .join("")}`,
+    );
+  await shot(e.app, "game-odds");
+  // Both tabs come from what X already sent: X's page stays on Top and is asked nothing more.
+  const xTab = () =>
+    e.engine(`document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim()`);
+  expect(await xTab()).toBe("Top");
+  expect(e.mock.reads.slice(reads)).toEqual([]);
 });
 
 test("Library's Radar is X's: its intro without Premium, then X's queries, a query's days and posts, its range, tab, alerts and title through X's own controls, and a new query and a delete through X's own form and dialog", async () => {

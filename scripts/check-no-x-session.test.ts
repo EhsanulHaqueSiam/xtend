@@ -167,6 +167,11 @@ it("passes the committed engine fixtures and fails one that was not scrubbed", (
       ),
       /real link/,
     ],
+    // A game's Watch live link is made up only on example.com.
+    [
+      fake.replace('"text":"https://t.co/s12"', '"watchUrl":"https://www.nba.com/game/1"'),
+      /real link/,
+    ],
     [
       fake.replace(
         '"text":"https://t.co/s12"',

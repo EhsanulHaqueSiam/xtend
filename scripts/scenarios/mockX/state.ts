@@ -785,7 +785,13 @@ export function createMockState(options: MockOptions = {}) {
   };
 
   // The NBA games the fixtures name, by id: a team's schedule, the day's scoreboard, one game.
-  const games = new Map(batches.flatMap((b) => b.games ?? []).map((g) => [g.gameId, g]));
+  // A game's odds call says nothing else of it, so its fixture answers that call alone.
+  const games = new Map(
+    batches
+      .filter((b) => b.op !== "NBAGameOdds")
+      .flatMap((b) => b.games ?? [])
+      .map((g) => [g.gameId, g]),
+  );
 
   const fixedTabs: ReadonlyArray<EngineHomeTab> = [{ id: `tag:${PINNED_TAG}`, label: "Design" }];
   /** Communities the user pinned to Home, after X's other pinned tabs. */
@@ -1227,6 +1233,8 @@ export function createMockState(options: MockOptions = {}) {
         return fixture(op, null) ?? null;
       case "AiTrendByRestId":
         return fixture(op, s(variables, "trendId") ?? "") ?? null;
+      case "NBAGameOdds":
+        return fixture(op, s(variables, "rest_id") ?? "") ?? null;
       case "NBAGameHydrate":
       case "NBALiveGame": {
         const g = games.get(s(variables, "rest_id") ?? "");

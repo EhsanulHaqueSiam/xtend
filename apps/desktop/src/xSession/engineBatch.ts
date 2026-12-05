@@ -10,6 +10,8 @@ import type {
   EngineBatch,
   EngineBirthday,
   EngineBookmarkFolder,
+  EngineBoxPlayer,
+  EngineBoxSide,
   EngineBroadcastCounts,
   EngineBroadcastRow,
   EngineBroadcastViews,
@@ -22,6 +24,7 @@ import type {
   EngineExploreTab,
   EngineFolderChange,
   EngineGame,
+  EngineGameOdds,
   EngineGameTeam,
   EngineGif,
   EngineHomeTab,
@@ -30,6 +33,8 @@ import type {
   EngineMedia,
   EngineModule,
   EngineNotification,
+  EngineOddsMarket,
+  EngineOddsSide,
   EnginePeopleSection,
   EnginePoll,
   EnginePost,
@@ -40,6 +45,7 @@ import type {
   EngineReportCase,
   EngineSpace,
   EngineSpacePerson,
+  EngineStatLine,
   EngineTrend,
   EngineUser,
   EngineViewer,
@@ -1072,6 +1078,136 @@ function readGame(game: Json): EngineGame | undefined {
     clock: asString(live.clock) ?? asString(summary.clock) ?? null,
     halftime: flag(live.halftime),
     lastPlay: description === undefined ? null : { kind: asString(last?.kind) ?? "", description },
+    ...readGameDetail(game),
+    odds: null,
+  };
+}
+
+/** The values of a stat line X sends, by X's own names; nothing else rides along. */
+const statLine = (value: unknown): EngineStatLine | null => {
+  if (!isRecord(value)) return null;
+  const line = Object.entries(value).filter(
+    (kv): kv is [string, number | string] =>
+      typeof kv[1] === "string" || (typeof kv[1] === "number" && Number.isFinite(kv[1])),
+  );
+  return line.length === 0 ? null : Object.fromEntries(line);
+};
+
+function readBoxSide(side: unknown): EngineBoxSide {
+  const s = record(side);
+  return {
+    players: arr(s.players).flatMap((p): ReadonlyArray<EngineBoxPlayer> => {
+      const player = record(p);
+      const playerId = asString(record(player.player).rest_id);
+      const name = asString(player.name);
+      if (playerId === undefined || name === undefined) return [];
+      return [
+        {
+          playerId,
+          name,
+          position: asString(player.position) || null,
+          jersey: asString(player.jersey_number) || null,
+          starter: player.starter === true,
+          played: player.played === true,
+          stats: statLine(player.stats),
+        },
+      ];
+    }),
+    team: statLine(s.team_stats),
+  };
+}
+
+/**
+ * What X's game page shows beyond the score, from the game's own calls: the line score, the box
+ * score (X's Game leaders and Team stats come from it too), where it is played, the networks and
+ * X's Watch live link. Each is null when this response did not carry it.
+ */
+function readGameDetail(
+  game: Json,
+): Pick<EngineGame, "lineScore" | "boxScore" | "venue" | "broadcasts" | "watchUrl"> {
+  const periods = record(game.line_score).periods;
+  const box = record(game.boxscore);
+  const venue = record(game.summary).venue;
+  return {
+    lineScore: Array.isArray(periods)
+      ? periods.filter(isRecord).flatMap((p) => {
+          const period = asCount(p.period);
+          return period === null
+            ? []
+            : [
+                {
+                  period,
+                  periodType: asString(p.period_type) ?? null,
+                  away: asCount(p.away_points),
+                  home: asCount(p.home_points),
+                },
+              ];
+        })
+      : null,
+    boxScore:
+      isRecord(box.away) && isRecord(box.home)
+        ? { away: readBoxSide(box.away), home: readBoxSide(box.home) }
+        : null,
+    venue: isRecord(venue)
+      ? { name: asString(venue.name) || null, city: asString(venue.city) || null }
+      : null,
+    broadcasts: Array.isArray(game.broadcasts)
+      ? [...new Set(game.broadcasts.flatMap((b) => asString(record(b).network)?.trim() || []))]
+      : null,
+    watchUrl: httpsUrl(record(game.watch_link).game_page_url),
+  };
+}
+
+/** A link X offers only over https, as X's page checks it. */
+const httpsUrl = (value: unknown) => {
+  const url = asString(value)?.trim();
+  return url !== undefined && /^https:\/\/[^\s]+$/.test(url) ? url : null;
+};
+
+const oddsMarket = (value: unknown): EngineOddsMarket | null => {
+  const title = asString(record(value).title) || null;
+  const subTitle = asString(record(value).sub_title) || null;
+  return title === null && subTitle === null ? null : { title, subTitle };
+};
+
+const oddsSide = (value: unknown): EngineOddsSide | null => {
+  const side = record(value);
+  const spread = oddsMarket(side.spread);
+  const total = oddsMarket(side.total);
+  const moneyLine = oddsMarket(side.money_line);
+  return spread === null && total === null && moneyLine === null
+    ? null
+    : { spread, total, moneyLine };
+};
+
+/** X's odds card (`betting_odds_v2`); null when X has no market to show. */
+function readOdds(value: unknown): EngineGameOdds | null {
+  const odds = record(value);
+  const away = oddsSide(odds.away_team_odds);
+  const home = oddsSide(odds.home_team_odds);
+  return away === null && home === null ? null : { away, home, url: httpsUrl(odds.url) };
+}
+
+/** A game this response says nothing of but its id: every field is left to the store. */
+function unknownGame(gameId: string): EngineGame {
+  const team = { abbreviation: null, name: null, points: null, timeouts: null, bonus: null };
+  return {
+    gameId,
+    status: null,
+    startsAt: null,
+    away: team,
+    home: team,
+    period: null,
+    periodType: null,
+    clock: null,
+    halftime: null,
+    lastPlay: null,
+    lineScore: null,
+    boxScore: null,
+    venue: null,
+    broadcasts: null,
+    watchUrl: null,
+    odds: null,
   };
 }
 
@@ -1512,7 +1648,12 @@ function keyOf(op: string, variables: Json, exploreTabs: ReadonlyArray<EngineExp
         : null;
   }
   // A team's schedule and a game's own calls name it by id; a game's posts by its gameId.
-  if (op === "UserSportsProfile" || op === "NBAGameHydrate" || op === "NBALiveGame")
+  if (
+    op === "UserSportsProfile" ||
+    op === "NBAGameHydrate" ||
+    op === "NBALiveGame" ||
+    op === "NBAGameOdds"
+  )
     return s("rest_id") ?? null;
   if (op === "SportsGameTopTimeline" || op === "SportsGameLatestTimeline")
     return s("gameId") ?? null;
@@ -2031,6 +2172,13 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     op === "AudioSpaceById" && space === undefined && asked !== undefined && SPACE_ID.test(asked)
       ? asked
       : undefined;
+  // X's odds call names its game in the request, not always in the answer.
+  const oddsFor = op === "NBAGameOdds" ? asString(variables.rest_id) : undefined;
+  if (oddsFor !== undefined && X_ID.test(oddsFor))
+    games.set(oddsFor, {
+      ...(games.get(oddsFor) ?? unknownGame(oddsFor)),
+      odds: readOdds(record(data.nba_game).betting_odds_v2),
+    });
   return {
     op,
     // The user's Communities, once X answered with the list (empty, when they left the last one):

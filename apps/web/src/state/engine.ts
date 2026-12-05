@@ -1636,6 +1636,12 @@ function mergeGames(state: EngineState, batch: EngineBatch): EngineState {
             clock: g.clock ?? known.clock,
             halftime: g.halftime ?? known.halftime,
             lastPlay: g.lastPlay ?? known.lastPlay,
+            lineScore: g.lineScore ?? known.lineScore,
+            boxScore: g.boxScore ?? known.boxScore,
+            venue: g.venue ?? known.venue,
+            broadcasts: g.broadcasts ?? known.broadcasts,
+            watchUrl: g.watchUrl ?? known.watchUrl,
+            odds: g.odds ?? known.odds,
           },
     );
   }

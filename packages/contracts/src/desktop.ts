@@ -704,10 +704,61 @@ export interface EngineGameTeam {
   readonly bonus: boolean | null;
 }
 
+/** One period of X's line score: X's number and type for it, and each side's points in it. */
+export interface EngineGamePeriod {
+  readonly period: number;
+  /** X's period type: "QUARTER", "OVERTIME". */
+  readonly periodType: string | null;
+  readonly away: number | null;
+  readonly home: number | null;
+}
+
+/** A stat line as X sends it, by X's own names: `points`, `field_goals_made`, `minutes`. */
+export type EngineStatLine = Readonly<Record<string, number | string>>;
+
+/** A player's line in X's box score. */
+export interface EngineBoxPlayer {
+  readonly playerId: string;
+  readonly name: string;
+  readonly position: string | null;
+  readonly jersey: string | null;
+  readonly starter: boolean;
+  /** False for a player who has not played; X dashes their line. */
+  readonly played: boolean;
+  readonly stats: EngineStatLine | null;
+}
+
+/** One side of X's box score: its players in X's order, and the team's totals. */
+export interface EngineBoxSide {
+  readonly players: ReadonlyArray<EngineBoxPlayer>;
+  readonly team: EngineStatLine | null;
+}
+
+/** One market in X's odds card: the line and its price as X words them ("-5.5", "-110"). */
+export interface EngineOddsMarket {
+  readonly title: string | null;
+  readonly subTitle: string | null;
+}
+
+/** One side's row in X's odds card. */
+export interface EngineOddsSide {
+  readonly spread: EngineOddsMarket | null;
+  readonly total: EngineOddsMarket | null;
+  readonly moneyLine: EngineOddsMarket | null;
+}
+
+/** X's odds card (its game's own odds call): each side's markets and the sportsbook's page. */
+export interface EngineGameOdds {
+  readonly away: EngineOddsSide | null;
+  readonly home: EngineOddsSide | null;
+  readonly url: string | null;
+}
+
 /**
  * An NBA game as X's schedule carousel, score strip and game page draw it. X sends a game in
- * pieces (a team's schedule names teams and score, the game's own calls its clock, timeouts and
- * plays), so a field this response left out is null and the store keeps what an earlier one said.
+ * pieces (a team's schedule names teams and score, the game's own calls its clock, timeouts,
+ * plays, line score and box score, its odds call the odds), so a field this response left out is
+ * null and the store keeps what an earlier one said.
  */
 export interface EngineGame {
   readonly gameId: string;
@@ -724,6 +775,16 @@ export interface EngineGame {
   readonly halftime: boolean | null;
   /** The newest play X lists: "REBOUND", "Raptors offensive rebound". */
   readonly lastPlay: { readonly kind: string; readonly description: string } | null;
+  /** X's line score, a column per period played, in X's order. */
+  readonly lineScore: ReadonlyArray<EngineGamePeriod> | null;
+  readonly boxScore: { readonly away: EngineBoxSide; readonly home: EngineBoxSide } | null;
+  /** Where X says it is played: the arena, then its city. */
+  readonly venue: { readonly name: string | null; readonly city: string | null } | null;
+  /** The networks X lists under Watch, in X's order. */
+  readonly broadcasts: ReadonlyArray<string> | null;
+  /** X's "Watch live" link (`watch_link.game_page_url`), which X offers only while it is live. */
+  readonly watchUrl: string | null;
+  readonly odds: EngineGameOdds | null;
 }
 
 /** A GIF X's GIF search lists, as its picker draws the tile. */

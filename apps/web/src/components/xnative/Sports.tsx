@@ -14,7 +14,8 @@ import { engineAtom } from "../../state/engine";
 const DAY = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
 const TIME = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" });
 
-const phase = (g: EngineGame) =>
+/** Where a game is, as X's cards and pages tell it apart. */
+export const phase = (g: EngineGame) =>
   g.status === "COMPLETED" ? "final" : g.status === "IN_PROGRESS" ? "live" : "upcoming";
 
 /** "Q3", "OT", or "Half" at halftime; "" before X names a period. */

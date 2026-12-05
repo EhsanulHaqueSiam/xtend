@@ -4,6 +4,7 @@ import type {
   EngineArticle,
   EngineBatch,
   EngineBookmarkFolder,
+  EngineBoxSide,
   EngineBroadcastCounts,
   EngineBroadcastRow,
   EngineBroadcastViews,
@@ -11,10 +12,13 @@ import type {
   EngineCommunityAdmin,
   EngineEntities,
   EngineGame,
+  EngineGameOdds,
   EngineGameTeam,
   EngineList,
   EngineMetrics,
   EngineNotification,
+  EngineOddsMarket,
+  EngineOddsSide,
   EnginePost,
   EnginePrompt,
   EngineRadarQuery,
@@ -803,12 +807,66 @@ function encodeGame(g: EngineGame): Json {
       home: side(g.home),
       ...when(g.startsAt !== null, () => ({ scheduled_ms: String(Date.parse(g.startsAt!)) })),
       ...when(g.status !== null, () => ({ status: g.status })),
+      ...when(g.venue !== null, () => ({ venue: { ...g.venue } })),
     },
     ...when(g.lastPlay !== null, () => ({
       plays: { periods: [{ plays: [{ ...g.lastPlay, sequence: "1", participants: [] }] }] },
     })),
+    ...when(g.lineScore !== null, () => ({
+      line_score: {
+        periods: g.lineScore!.map((p) => ({
+          period: p.period,
+          ...when(p.periodType !== null, () => ({ period_type: p.periodType })),
+          ...when(p.away !== null, () => ({ away_points: p.away })),
+          ...when(p.home !== null, () => ({ home_points: p.home })),
+        })),
+      },
+    })),
+    ...when(g.boxScore !== null, () => ({
+      boxscore: { away: encodeBoxSide(g.boxScore!.away), home: encodeBoxSide(g.boxScore!.home) },
+    })),
+    ...when(g.broadcasts !== null, () => ({
+      broadcasts: g.broadcasts!.map((network) => ({ network })),
+    })),
+    ...when(g.watchUrl !== null, () => ({ watch_link: { game_page_url: g.watchUrl } })),
   };
 }
+
+/** One side of X's box score: its players under their ids, then the team's totals. */
+const encodeBoxSide = (side: EngineBoxSide) => ({
+  players: side.players.map((p) => ({
+    name: p.name,
+    ...when(p.position !== null, () => ({ position: p.position })),
+    ...when(p.jersey !== null, () => ({ jersey_number: p.jersey })),
+    starter: p.starter,
+    played: p.played,
+    player: { id: "UGxheWVyOjE=", rest_id: p.playerId },
+    ...when(p.stats !== null, () => ({ stats: p.stats })),
+  })),
+  ...when(side.team !== null, () => ({ team_stats: side.team })),
+});
+
+/** X's odds card for a game, as its odds call sends it (`betting_odds_v2`). */
+const encodeOdds = (odds: EngineGameOdds | null) => {
+  const market = (m: EngineOddsMarket | null) =>
+    m === null
+      ? undefined
+      : {
+          ...when(m.title !== null, () => ({ title: m.title })),
+          ...when(m.subTitle !== null, () => ({ sub_title: m.subTitle })),
+        };
+  const side = (s: EngineOddsSide | null) =>
+    s === null
+      ? undefined
+      : { spread: market(s.spread), total: market(s.total), money_line: market(s.moneyLine) };
+  return odds === null
+    ? undefined
+    : {
+        away_team_odds: side(odds.away),
+        home_team_odds: side(odds.home),
+        ...when(odds.url !== null, () => ({ url: odds.url })),
+      };
+};
 
 /**
  * A batch's timeline as X's entries: its posts (threads as conversation modules), people, trends,
@@ -2054,6 +2112,10 @@ export function encodeBody(
       const g = batch.games?.[0];
       return { data: { nba_game: g === undefined ? {} : encodeGame(g) } };
     }
+    case "NBAGameOdds":
+      return {
+        data: { nba_game: { betting_odds_v2: encodeOdds(batch.games?.[0]?.odds ?? null) } },
+      };
     case "SportsGameTopTimeline":
       return { data: { sports_timelines: { top: { id: "U3BvcnRzOjE=", timeline: timeline() } } } };
     case "SportsGameLatestTimeline":
