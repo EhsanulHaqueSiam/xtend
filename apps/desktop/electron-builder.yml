@@ -1,9 +1,10 @@
 # Packaging for macOS (dmg, zip), Linux (AppImage; runs on Arch and any glibc distro) and Windows
 # (NSIS installer), each for arm64 and x64. CI builds every target on a runner of its own OS and
-# arch. Linux and Windows builds are unsigned (Windows SmartScreen warns on first run). macOS signing and
-# notarization are off until the credentials exist:
+# arch. Linux and Windows builds are unsigned (Windows SmartScreen warns on first run). macOS is
+# signed and notarized once the repo's secrets hold the credentials; without them electron-builder
+# skips both, and the app links to each release instead of updating in place:
 #   CSC_LINK / CSC_KEY_PASSWORD      Developer ID Application certificate (.p12) and its password
-#   APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID   notarytool login; then set mac.notarize: true
+#   APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID   notarytool login
 #   GH_TOKEN                          lets `electron-builder --publish always` upload a release
 appId: com.xtend.desktop
 productName: Xtend
@@ -36,7 +37,7 @@ mac:
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
     NSMicrophoneUsageDescription: X asks for your microphone when you speak in or host a Space.
-  notarize: false
+  notarize: true
 linux:
   target:
     - target: AppImage

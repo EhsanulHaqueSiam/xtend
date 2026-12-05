@@ -23,11 +23,13 @@ import {
   xAudienceCard,
   xGifIdle,
   xGifPicker,
+  xTypeahead,
   xPostMenu,
   xOverEnded,
   xPickCommunitySearchTab,
   xPickCommunityTab,
   xPickHomeTab,
+  xPickFollowingSort,
   xPickInspiration,
   xPickAnalyticsRange,
   xAnalyticsSelected,
@@ -393,6 +395,44 @@ it("sorts replies through X's own row under the post, and only reports a sort X 
     expect(await xSortReplies(post42, { label: "Recent", param: "recency" }, labels)).toBe(true);
     expect(location.search).toBe("?sort_replies=recency");
     expect(await xSortReplies(post42, { label: "Likes", param: "likes" }, labels)).toBe(false);
+  } finally {
+    history.replaceState(null, "", start);
+  }
+});
+
+it("sorts Home's Following through X's arrow beside its open Following tab, never another tab's", async () => {
+  using _clock = fakeTimers();
+  const start = location.pathname + location.search;
+  const sorted: Array<string> = [];
+  const draw = (open: string) => {
+    document.body.innerHTML = `<nav role="tablist">${["For you", "Following"]
+      .map(
+        (t) =>
+          `<div role="presentation"><div role="tab" aria-selected="${t === open}"><span>${t}</span></div>${t === open ? `<button aria-haspopup="menu" aria-expanded="false"></button>` : ""}</div>`,
+      )
+      .join("")}</nav>`;
+    const caret = document.querySelector('[aria-haspopup="menu"]')!;
+    caret.addEventListener("click", () =>
+      drawMenu(caret, {
+        Popular: () => sorted.push("Popular"),
+        Recent: () => sorted.push("Recent"),
+      }),
+    );
+  };
+  const sort = async (pick: "Popular" | "Recent") => {
+    const step = xPickFollowingSort(pick);
+    await vi.runAllTimersAsync();
+    return step;
+  };
+  inThisPage();
+  history.replaceState(null, "", "/home");
+  try {
+    draw("Following");
+    expect(await sort("Recent")).toBe(true);
+    // For you open: its arrow is no sort of Following.
+    draw("For you");
+    expect(await sort("Popular")).toBe(false);
+    expect(sorted).toEqual(["Recent"]);
   } finally {
     history.replaceState(null, "", start);
   }
@@ -1091,6 +1131,33 @@ it("stops a scroll for more when a newer one starts on its page, putting X's pag
     expect([await first, await second, window.scrollY]).toEqual([false, true, 120]);
   } finally {
     document.documentElement.scrollTop = 0;
+    history.replaceState(null, "", start);
+    registerXWebview(null);
+  }
+});
+
+it("holds X's scroll through a trend's menu, so a scroll for more never takes the trend's cell away mid-read", async () => {
+  using _clock = fakeTimers();
+  const start = location.pathname + location.search;
+  history.replaceState(null, "", "/explore");
+  document.body.innerHTML = `<div style="height:5000px"><div data-testid="trend"><div style="font-weight:700"><span>T1</span></div><button data-testid="caret" aria-haspopup="menu" aria-expanded="false"></button></div><article><a href="/theo/status/42"><time></time></a></article></div>`;
+  const caret = document.querySelector('[data-testid="caret"]')!;
+  // X draws the menu a moment after the press.
+  caret.addEventListener("click", () =>
+    setTimeout(() => drawMenu(caret, { "Not interested in this": () => {} }), 250),
+  );
+  inThisPage();
+  // X's page at its end: X virtualizes the trend's cell away.
+  using _scrolls = scrollsTo(1, () => document.querySelector('[data-testid="trend"]')?.remove());
+  using _back = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+  try {
+    const reading = xTrendMenu("T1");
+    await vi.advanceTimersByTimeAsync(0);
+    const paging = xScrollMore();
+    await vi.runAllTimersAsync();
+    expect(await reading).toEqual(["Not interested in this"]);
+    await paging;
+  } finally {
     history.replaceState(null, "", start);
     registerXWebview(null);
   }
@@ -2237,6 +2304,43 @@ it("picks a tab only on the page it was asked on, or under it, never another pag
   }
 });
 
+it("clicks only the newest tab pick, whichever page load lands last", async () => {
+  using _clock = fakeTimers();
+  const clicked: Array<string> = [];
+  const draw = () => {
+    document.body.innerHTML = `<nav><a role="tab" aria-selected="false">For you</a><a role="tab" aria-selected="false">Following</a></nav>`;
+    for (const tab of document.querySelectorAll('[role="tab"]'))
+      tab.addEventListener("click", () => clicked.push(tab.textContent!));
+  };
+  inThisPage(() => `https://x.com${location.pathname}`);
+  const start = location.href;
+  try {
+    history.replaceState(null, "", "/home");
+    // The desktop boots on Following and the reader switches to For you before X's Home loads:
+    // Following's load lands last.
+    draw();
+    let loaded!: () => void;
+    const older = xPickHomeTab("Following", new Promise<void>((r) => (loaded = r)));
+    const newer = xPickHomeTab("For you", Promise.resolve());
+    await vi.runAllTimersAsync();
+    loaded();
+    await vi.runAllTimersAsync();
+    expect([await older, await newer, clicked]).toEqual([false, true, ["For you"]]);
+    // An older pick already waiting in X's page for the tabs gives up to the newer one.
+    clicked.length = 0;
+    document.body.innerHTML = "";
+    const waiting = xPickHomeTab("Following");
+    await vi.advanceTimersByTimeAsync(300);
+    const latest = xPickHomeTab("For you");
+    await vi.advanceTimersByTimeAsync(0);
+    draw();
+    await vi.runAllTimersAsync();
+    expect([await waiting, await latest, clicked]).toEqual([false, true, ["For you"]]);
+  } finally {
+    history.replaceState(null, "", start);
+  }
+});
+
 it("picks a game's tab once X answered for that game since the engine's last move, whoever picks it", async () => {
   using _clock = fakeTimers();
   const answer = (op: string, key: string) => xHeard({ op, key } as unknown as EngineBatch);
@@ -2892,6 +2996,37 @@ it("ends a move of the engine X's router never answers, on its signal or X's pag
     expect(reloaded()).toBe(false);
     markXReady();
     await expect.poll(reloaded).toBe(true);
+  } finally {
+    registerXWebview(null);
+  }
+});
+
+it("reads X's search dropdown for the typed text only: a query overtaken reads nothing, the last query's rows are not this one's", async () => {
+  using _clock = fakeTimers();
+  // X's box and its dropdown: X answers 800 ms after each keystroke, keeping the last rows until.
+  document.body.innerHTML = `<input data-testid="SearchBox_Search_Input" aria-controls="dd"><div id="dd" role="listbox"><div role="option"><div>old</div></div></div>`;
+  const box = document.querySelector("input")!;
+  box.addEventListener("input", () => {
+    const q = box.value;
+    setTimeout(() => {
+      if (box.value !== q) return;
+      document.getElementById("dd")!.innerHTML =
+        `<div role="option"><div>${q}</div></div>` +
+        `<div role="option"><div><img src="https://pbs.twimg.com/a.jpg"></div><div>Mira</div><div>@mira_b</div></div>` +
+        `<div role="option"><div>Go to @${q}</div></div>`;
+    }, 800);
+  });
+  inThisPage(() => "https://x.com/explore");
+  try {
+    const first = xTypeahead("mi");
+    const second = xTypeahead("mira");
+    await vi.runAllTimersAsync();
+    expect(await first).toBeNull();
+    expect(await second).toEqual([
+      { kind: "query", text: "mira" },
+      { kind: "user", handle: "mira_b", name: "Mira", avatarUrl: "https://pbs.twimg.com/a.jpg" },
+      { kind: "user", handle: "mira", name: "", avatarUrl: null },
+    ]);
   } finally {
     registerXWebview(null);
   }
