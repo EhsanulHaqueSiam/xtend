@@ -833,9 +833,17 @@ export interface EngineBatch {
   readonly spaces?: ReadonlyArray<EngineSpace>;
   /** X's captions for the Space `key` names, from a page of its recording's chat X fetched. */
   readonly spaceCaptions?: ReadonlyArray<EngineSpaceCaption>;
-  /** X's Space analytics: the user's Spaces, or one Space's numbers. */
+  /**
+   * X's Space analytics: a page of the user's Spaces (`first` replaces the list, a later one adds
+   * to it; `more` while X has a next page), or one Space's numbers.
+   */
   readonly spaceAnalytics?:
-    | { readonly kind: "list"; readonly spaces: ReadonlyArray<EngineSpaceRow> }
+    | {
+        readonly kind: "list";
+        readonly spaces: ReadonlyArray<EngineSpaceRow>;
+        readonly first: boolean;
+        readonly more: boolean;
+      }
     | { readonly kind: "space"; readonly space: EngineSpaceStats };
   /**
    * X's Live analytics: the first page of the user's broadcasts and whether X has more, one

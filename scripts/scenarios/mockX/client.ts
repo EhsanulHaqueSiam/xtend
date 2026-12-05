@@ -76,7 +76,10 @@ const SCRIPT = String.raw`
   const pageTab = (path) => {
     const kind = inPage(path);
     if (kind === "inspiration") return localStorage.getItem("mockx:tab:inspiration") || "Likes:Daily";
-    if (kind === "analytics") return localStorage.getItem("mockx:tab:analytics:" + path.split("?")[0]) || "7D";
+    if (kind === "analytics") {
+      const p = path.split("?")[0];
+      return (localStorage.getItem("mockx:tab:analytics:" + p) || "7D") + ":" + (localStorage.getItem("mockx:metric:" + p) || "Likes");
+    }
     if (kind?.startsWith("community:")) return localStorage.getItem("mockx:tab:" + kind) || "";
     return kind === null ? "" : localStorage.getItem("mockx:tab:" + kind) || (kind === "home" ? "forYou" : kind === "game" ? "Top" : "Likes");
   };
@@ -345,6 +348,8 @@ const SCRIPT = String.raw`
     }
     column.append(entry.el);
     shown = entry;
+    const sentinel = entry.el.querySelector("[data-x-sentinel]");
+    if (sentinel) sentinels.observe(sentinel);
     document.title = entry.title;
     scrollTo(0, entry.scroll);
     drawTrends();
@@ -366,7 +371,8 @@ const SCRIPT = String.raw`
   function more() {
     const entry = shown;
     if (loadingMore) return loadingMore;
-    if (!entry || !entry.next) return Promise.resolve();
+    // A list in a box of its own pages by its sentinel, never by the page's scroll.
+    if (!entry || !entry.next || entry.el.querySelector("[data-x-sentinel]")) return Promise.resolve();
     if (innerHeight + scrollY < document.documentElement.scrollHeight - 300) return Promise.resolve();
     loadingMore = (async () => {
       const view = await load(entry.path, entry.next);
@@ -376,6 +382,19 @@ const SCRIPT = String.raw`
     return loadingMore;
   }
   addEventListener("scroll", () => { drawTrends(); void more(); }, { passive: true });
+  // X's Space analytics list scrolls in its own box and asks for its next page as the row under
+  // it comes into view, as X's IntersectionObserver does; its last page takes that row away.
+  const sentinels = new IntersectionObserver((seen) => {
+    const sentinel = seen.at(-1);
+    const entry = shown;
+    if (!sentinel?.isIntersecting || !entry?.el.contains(sentinel.target) || !entry.next || loadingMore) return;
+    loadingMore = (async () => {
+      const view = await load(entry.path, entry.next);
+      entry.el.querySelector("[data-list]")?.append(...fragment(view.html).childNodes);
+      entry.next = view.next;
+      if (!entry.next) sentinel.target.remove();
+    })().finally(() => { loadingMore = null; });
+  }, { rootMargin: "100px" });
   // X's list checks its end again as its cells resize: parked at its end, it fetches by itself. A
   // test resizes cells through this, once any page in flight has landed, and X then checks.
   window.__mockCellsResized = async (resize) => {
@@ -858,6 +877,26 @@ const SCRIPT = String.raw`
     if (el === null) return;
     log("range:" + el.dataset.range);
     localStorage.setItem("mockx:tab:analytics:" + location.pathname, el.dataset.range);
+    void show();
+  });
+  // X's audience metric dropdown: its trigger opens the options in a popup, and an option picks
+  // the metric, which X asks its Active times for unless its store already holds them.
+  document.addEventListener("click", (event) => {
+    const el = event.target instanceof Element ? event.target : null;
+    const select = el?.closest("[data-metric-select]");
+    if (select) {
+      const options = select.parentElement?.querySelector("template[data-metric-options]");
+      if (!options) return;
+      const box = document.createElement("div");
+      box.setAttribute("role", "listbox");
+      box.append(options.content.cloneNode(true));
+      return void layers.replaceChildren(box);
+    }
+    const option = el?.closest("[data-metric]");
+    if (!option) return;
+    log("metric:" + option.dataset.metric);
+    localStorage.setItem("mockx:metric:" + location.pathname, option.dataset.metric);
+    layers.replaceChildren();
     void show();
   });
   // X's bookmark folder dialogs on their own routes (Create, Edit, Add to Folder): each button

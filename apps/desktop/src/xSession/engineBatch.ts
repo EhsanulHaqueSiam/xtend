@@ -1493,8 +1493,15 @@ function readSpace(op: string, data: Json): EngineSpace | undefined {
   };
 }
 
-/** X's Space analytics (bundle.AccountAnalytics): the user's Spaces, and one Space's numbers. */
-function readSpaceAnalytics(op: string, data: Json): Pick<EngineBatch, "spaceAnalytics"> {
+/**
+ * X's Space analytics (bundle.AccountAnalytics): a page of the user's Spaces, X's next ones asked
+ * with its `cursor` as its list scrolls, and one Space's numbers.
+ */
+function readSpaceAnalytics(
+  op: string,
+  variables: Json,
+  data: Json,
+): Pick<EngineBatch, "spaceAnalytics"> {
   const ms = (value: unknown) =>
     typeof value === "number" && value > 0 ? new Date(value).toISOString() : null;
   if (op === "spacesOverviewProviderQuery") {
@@ -1503,6 +1510,9 @@ function readSpaceAnalytics(op: string, data: Json): Pick<EngineBatch, "spaceAna
     return {
       spaceAnalytics: {
         kind: "list",
+        first: asString(variables.cursor) === undefined,
+        // X's page pages on while its answer carries a next cursor.
+        more: Boolean(asString(record(slice.slice_info).next_cursor)),
         spaces: slice.items.flatMap((item) => {
           const space = record(item);
           const meta = record(space.metadata);
@@ -1924,7 +1934,7 @@ export function renderEngineBatch(op: string, variables: Json, body: unknown): E
     ...(listDeleted === undefined ? {} : { listDeleted }),
     ...(pinnedLists === undefined ? {} : { pinnedLists }),
     ...(space === undefined ? {} : { spaces: [space] }),
-    ...readSpaceAnalytics(op, data),
+    ...readSpaceAnalytics(op, variables, data),
     ...readLiveAnalytics(op, variables, data),
     ...(spaceUnavailable === undefined ? {} : { spaceUnavailable }),
     ...(communityAdmin.size === 0 ? {} : { communityAdmin: [...communityAdmin.values()] }),
