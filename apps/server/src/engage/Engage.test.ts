@@ -361,6 +361,10 @@ describe("Engage.like", () => {
         yield* engage.like("61");
         expect(desktopCalls).toEqual([{ type: "sessionLike", postId: "61" }]);
         expect(apiLikes).toEqual([]);
+        // An agent's like is no click in the app, so it pays the API even with the lane on.
+        yield* engage.like("60").pipe(Effect.provideService(SessionPosting.Unattended, true));
+        expect(apiLikes).toEqual(["60"]);
+        apiLikes.length = 0;
         yield* settings.update({ sessionPostingEnabled: false });
         yield* engage.like("62");
         expect(apiLikes).toEqual(["62"]);

@@ -79,8 +79,8 @@ export function Queue({
           d.media.length === 0
             ? null
             : d.media.some((m) => m.kind === "video")
-              ? "video · posts on your click"
-              : `${d.media.length} ${d.media.length === 1 ? "image" : "images"} · posts on your click`;
+              ? "video"
+              : `${d.media.length} ${d.media.length === 1 ? "image" : "images"}`;
 
         const meta = [
           d.status === "failed"

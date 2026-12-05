@@ -12,7 +12,7 @@ import {
   unfollowSheet,
 } from "./menus.ts";
 import { pollMarkup, postsOf, route, spaceRequest } from "./pages.ts";
-import { settingWrite, writeSetting } from "./settings.ts";
+import { saveAccount, settingWrite, writeSetting } from "./settings.ts";
 import { createMockState, type GraphqlRequest, type Json, type MockOptions } from "./state.ts";
 
 /**
@@ -62,6 +62,8 @@ const WRITES = new Set([
   "RemoveTweetFromBookmarkFolder",
   "createInsightInputMutation",
   "deleteInsightButtonMutation",
+  "insightProviderUpdateMutation",
+  "toggleAlertNotificationMutation",
   "ArticleEntityDraftCreate",
   "ArticleEntityUpdateTitle",
   "ArticleEntityUpdateContent",
@@ -197,7 +199,13 @@ export async function startMockX(
           const paged = r.paged === undefined ? undefined : r.requests[r.paged];
           if (paged === undefined)
             return json({ graphql: [], html: "", next: null, title: r.title });
-          const next = { ...paged, variables: { ...paged.variables, cursor } };
+          const next = {
+            ...paged,
+            variables: {
+              ...paged.variables,
+              cursor: r.cursor === undefined ? cursor : r.cursor(cursor),
+            },
+          };
           const batch = state.batchFor(next.op, next.variables);
           return json({
             graphql: [httpRequest(next)],
@@ -213,6 +221,7 @@ export async function startMockX(
           url.searchParams.get("boot") === "1"
             ? [
                 { op: "Viewer", variables: {} },
+                { op: "ViewerBadgeCounts", variables: {} },
                 ...(state.sendsClaims ? [{ op: "GetUserClaims", variables: {} }] : []),
               ]
             : [];
@@ -265,6 +274,17 @@ export async function startMockX(
           ? send(404, "", "text/html")
           : send(200, pollMarkup(p), "text/html; charset=utf-8");
       }
+      // A save on one of X's typing pages (settings.ts), recorded as a write.
+      case "/__mock/account": {
+        const body = await readBody(req);
+        const name = String(body.name ?? "");
+        state.presses.push({ kind: "write", name: `account:${name}`, target: null, path: from });
+        const fields =
+          typeof body.fields === "object" && body.fields !== null
+            ? (body.fields as Record<string, unknown>)
+            : {};
+        return json(saveAccount(state.account, name, fields, state.viewer.handle));
+      }
       case "/__mock/press": {
         const body = await readBody(req);
         state.presses.push({
@@ -289,7 +309,11 @@ export async function startMockX(
             kind: "write",
             name: `space:${String(body.kind)}`,
             target:
-              typeof body.emoji === "string" ? body.emoji : String(body.id ?? body.title ?? ""),
+              typeof body.emoji === "string"
+                ? body.emoji
+                : typeof body.handle === "string"
+                  ? `${String(body.row ?? body.answer)} @${body.handle}`
+                  : String(body.id ?? body.title ?? ""),
             path: from,
           });
         return json({ ok });
@@ -324,12 +348,14 @@ export async function startMockX(
         return send(200, state.spaces.replayChat(id), "text/plain; charset=utf-8");
       }
       case "/__mock/chat-unlock":
-        state.chat.unlock();
+        state.chat.unlock((await readBody(req)).created === true);
         return json({ ok: true });
       case "/__mock/chat":
         return json({ ok: state.chat.write(await readBody(req)) });
       case "/__mock/grok":
         return json(state.grok.write(await readBody(req)));
+      case "/__mock/imagine":
+        return json(state.imagine.write(await readBody(req)));
       case "/favicon.ico":
         return send(204, "", "image/x-icon");
     }

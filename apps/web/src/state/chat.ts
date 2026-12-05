@@ -52,6 +52,99 @@ const ChatInfo = Schema.Struct({
 const ChatItem = Schema.Union([ChatMessage, ChatInfo]);
 export type ChatItem = typeof ChatItem.Type;
 
+/**
+ * X's passcode screens (its welcome, then Create, Confirm, Enter, Change), in X's words. Counts
+ * only: the digits stay in X's own field, never here.
+ */
+const ChatPasscode = Schema.Struct({
+  title: Schema.String,
+  subtitle: Schema.String,
+  /** X's welcome lists what the passcode is for, each X's icon and a title over a line. */
+  notes: Schema.Array(
+    Schema.Struct({ icon: Schema.String, title: Schema.String, text: Schema.String }),
+  ),
+  /** How many digits X's field takes (0 on a screen with none), and how many it holds now. */
+  digits: Schema.Number,
+  filled: Schema.Number,
+  error: Schema.NullOr(Schema.String),
+  /** X's buttons there: its test id where it has one, else "", and its words. */
+  buttons: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+});
+export type ChatPasscode = typeof ChatPasscode.Type;
+
+/**
+ * X's conversation info (its More, or its title), by the page X shows in it. `other` is a page
+ * Xtend does not draw (a group's, Block Screenshots, a theme): X's own shows over the main area.
+ */
+const ChatInfoPage = Schema.Union([
+  Schema.Struct({
+    page: Schema.Literal("info"),
+    name: Schema.String,
+    /** X's line under the name: the @handle, or a group's members. */
+    sub: Schema.String,
+    avatars: Schema.Array(Schema.String),
+    /** X's header pencil (Edit nickname, or a group's Edit Group), by its label. */
+    edit: Schema.NullOr(Schema.String),
+    /** X's round buttons (Voice, Video, Profile, More): `menu` opens X's list of the rest. */
+    actions: Schema.Array(
+      Schema.Struct({
+        label: Schema.String,
+        icon: Schema.String,
+        disabled: Schema.Boolean,
+        menu: Schema.Boolean,
+        handle: Schema.NullOr(Schema.String),
+      }),
+    ),
+    rows: Schema.Array(
+      Schema.Struct({
+        label: Schema.String,
+        value: Schema.NullOr(Schema.String),
+        icon: Schema.String,
+        disabled: Schema.Boolean,
+      }),
+    ),
+  }),
+  Schema.Struct({
+    page: Schema.Literal("vanishing"),
+    title: Schema.String,
+    note: Schema.String,
+    options: Schema.Array(
+      Schema.Struct({ label: Schema.String, selected: Schema.Boolean, disabled: Schema.Boolean }),
+    ),
+  }),
+  Schema.Struct({
+    page: Schema.Literal("safety"),
+    title: Schema.String,
+    /** X's safety number: its rows of five-digit groups. */
+    numbers: Schema.Array(Schema.Array(Schema.String)),
+    note: Schema.String,
+    /** X's Mark as verified, or Mark as unverified once it is. */
+    button: Schema.NullOr(Schema.String),
+  }),
+  Schema.Struct({
+    page: Schema.Literal("nickname"),
+    title: Schema.String,
+    note: Schema.String,
+    label: Schema.String,
+    /** What X's field holds: the nickname X keeps, end-to-end encrypted, visible only to the user. */
+    value: Schema.String,
+    /** X's line under the field: characters left, or that it is too long. */
+    hint: Schema.NullOr(Schema.String),
+    save: Schema.String,
+    remove: Schema.NullOr(Schema.String),
+  }),
+  Schema.Struct({ page: Schema.Literal("other"), title: Schema.String }),
+]);
+export type ChatInfoPage = typeof ChatInfoPage.Type;
+
+/** X's confirm over its conversation info (Block Messages, Delete conversation), in X's words. */
+const ChatConfirm = Schema.Struct({
+  title: Schema.String,
+  description: Schema.String,
+  buttons: Schema.Array(Schema.String),
+});
+export type ChatConfirm = typeof ChatConfirm.Type;
+
 /** One look at X's Chat. A null part is one X does not draw now (another page, still loading). */
 const ChatRead = Schema.Struct({
   path: Schema.String,
@@ -68,6 +161,9 @@ const ChatRead = Schema.Struct({
   /** X asks the user to accept this conversation's request first, in its own words. */
   request: Schema.NullOr(Schema.String),
   search: Schema.NullOr(Schema.Array(ChatRow)),
+  passcode: Schema.NullOr(ChatPasscode),
+  info: Schema.NullOr(ChatInfoPage),
+  confirm: Schema.NullOr(ChatConfirm),
 });
 export type ChatRead = typeof ChatRead.Type;
 
@@ -176,6 +272,173 @@ export function readChat(doc: Document, path: string): ChatRead {
       },
     ];
   });
+  // X's passcode screens: its welcome over its notes, or a title over X's digit field. Only how
+  // many digits X's field holds is read: X draws a digit, or its dot, beside each it holds.
+  const welcome = all('[data-testid="pin-onboarding-title"]')[0];
+  const pinTitle = all('[data-testid="pin-title"]')[0];
+  const pinScreen = welcome?.parentElement ?? pinTitle?.parentElement?.parentElement ?? null;
+  const pinInputs = [
+    ...(pinScreen?.querySelectorAll('[data-testid="pin-code-input-container"] input') ?? []),
+  ];
+  const passcode =
+    pinScreen === null
+      ? null
+      : {
+          title: text(welcome ?? pinTitle),
+          subtitle: welcome === undefined ? text(pinTitle?.nextElementSibling) : "",
+          notes:
+            welcome === undefined
+              ? []
+              : [...(welcome.nextElementSibling?.children ?? [])].map((note) => {
+                  const [title, line] = [...(note.lastElementChild?.children ?? [])];
+                  return {
+                    icon: note.querySelector("svg[data-icon]")?.getAttribute("data-icon") ?? "",
+                    title: text(title),
+                    text: text(line),
+                  };
+                }),
+          digits: pinInputs.length,
+          filled: pinInputs.filter((i) => {
+            const shown = i.nextElementSibling;
+            return (
+              shown !== null &&
+              ((shown.textContent ?? "").trim() !== "" ||
+                shown.querySelector(":scope > div > div") !== null)
+            );
+          }).length,
+          error: text(pinScreen.querySelector('[data-testid="pin-error"]')) || null,
+          buttons: [...pinScreen.querySelectorAll("button")].map((b) => ({
+            id: b.getAttribute("data-testid") ?? "",
+            label: text(b),
+          })),
+        };
+  // X's conversation info is its dialog titled out of sight; a confirm over it is one titled in
+  // view. X draws them in its chat roots or in its document.
+  const dialogs = [...doc.querySelectorAll('[role="dialog"]'), ...all('[role="dialog"]')];
+  const heading = (d: Element) => d.querySelector("h1, h2, h3");
+  const infoBox = dialogs.find((d) => heading(d)?.classList.contains("sr-only")) ?? null;
+  const iconOf = (el: Element | null | undefined) =>
+    el?.querySelector("svg[data-icon]")?.getAttribute("data-icon") ?? "";
+  const listButtons = (scope: Element) => [
+    ...scope.querySelectorAll('[role="list"] > li > button'),
+  ];
+  const labelOf = (b: Element) => text(b.querySelector('[data-slot="xds-list-label"]'));
+  const disabled = (b: Element | null | undefined) =>
+    b != null && (b.hasAttribute("disabled") || b.getAttribute("aria-disabled") === "true");
+  // Every page starts with X's header: its Back first, then a title, or the info's own buttons.
+  const head = infoBox?.querySelector("button")?.parentElement ?? null;
+  const readInfo = (box: Element, header: Element): ChatInfoPage => {
+    const body = header.nextElementSibling;
+    if (header.children.length === 2 && text(header.children[1]) === "") {
+      const [avatar, names] = [...(body?.children ?? [])];
+      const [actionsRow, lists] = [
+        ...(body?.nextElementSibling?.firstElementChild?.children ?? []),
+      ];
+      return {
+        page: "info",
+        name: text(names?.children[0]),
+        sub: text(names?.children[1]),
+        avatars: [...(avatar?.querySelectorAll("img") ?? [])].map(
+          (i) => i.getAttribute("src") ?? "",
+        ),
+        edit: header.children[1]?.querySelector("button")?.getAttribute("aria-label") ?? null,
+        actions: [...(actionsRow?.children ?? [])].flatMap((item) => {
+          const control = item.querySelector("a[aria-label], button[aria-label]");
+          if (control === null) return [];
+          const href = /^https:\/\/x\.com\/([A-Za-z0-9_]{1,15})$/.exec(
+            control.getAttribute("href") ?? "",
+          );
+          return [
+            {
+              label: control.getAttribute("aria-label") ?? "",
+              icon: iconOf(control),
+              disabled: disabled(control),
+              menu: iconOf(control) === "icon-more",
+              handle: href?.[1] ?? null,
+            },
+          ];
+        }),
+        rows: (lists === undefined ? [] : listButtons(lists)).flatMap((b) =>
+          b.querySelector('[data-slot="xds-list-leading"]') === null
+            ? []
+            : [
+                {
+                  label: labelOf(b),
+                  value:
+                    text(b.querySelector('[data-slot="xds-list-label"]')?.nextElementSibling) ||
+                    null,
+                  icon: iconOf(b.querySelector('[data-slot="xds-list-leading"]')),
+                  disabled: disabled(b),
+                },
+              ],
+        ),
+      };
+    }
+    const title = text(header.children[1]);
+    if (box.querySelector('svg[data-icon="icon-stopwatch"]') !== null)
+      return {
+        page: "vanishing",
+        title,
+        note: text(box.querySelector('svg[data-icon="icon-stopwatch"]')?.parentElement),
+        options: listButtons(box).map((b) => ({
+          label: labelOf(b),
+          // X marks the time set with a check after its label.
+          selected:
+            b
+              .querySelector('[data-slot="xds-list-label"]')
+              ?.nextElementSibling?.querySelector("svg") != null,
+          disabled: disabled(b),
+        })),
+      };
+    // X's nickname page: its note (an info icon), then a label over X's field and X's hint.
+    const field = box.querySelector('input:not([type]), input[type="text"]');
+    const column = body?.firstElementChild;
+    if (
+      field instanceof HTMLInputElement &&
+      column?.firstElementChild?.querySelector('svg[data-icon="icon-information-circle"]') != null
+    ) {
+      const block = column.children[1];
+      return {
+        page: "nickname",
+        title,
+        note: text(column.firstElementChild),
+        label: text(block?.firstElementChild),
+        value: field.value,
+        hint: text(block?.children[2]) || null,
+        save: text(header.children[2]),
+        remove: text(column.querySelector(":scope > button")) || null,
+      };
+    }
+    // X's safety number sits in a plain list row (no button), in rows of five-digit groups; X's
+    // placeholder while it loads wraps each group alone.
+    if (
+      [...box.querySelectorAll('[role="list"] > li')].some(
+        (li) => li.firstElementChild?.tagName === "DIV",
+      )
+    ) {
+      const groups = [...box.querySelectorAll("*")].filter(
+        (e) => e.children.length === 0 && /^\d{5}$/.test(text(e)),
+      );
+      const lines = [...new Set(groups.map((g) => g.parentElement))].filter(
+        (line) => line !== null && line.children.length > 1,
+      );
+      return {
+        page: "safety",
+        title,
+        numbers: lines.map((line) => [...(line?.children ?? [])].map((g) => text(g))),
+        note: text(body?.children[1]),
+        button: text(body?.querySelector(":scope > button")) || null,
+      };
+    }
+    return { page: "other", title };
+  };
+  const info = infoBox === null || head === null ? null : readInfo(infoBox, head);
+  const confirmBox =
+    info === null
+      ? undefined
+      : dialogs.find(
+          (d) => d !== infoBox && heading(d) !== null && !heading(d)!.classList.contains("sr-only"),
+        );
   return {
     path,
     locked: has('[data-testid="pin-code-input-container"], [data-testid="pin-title"]'),
@@ -206,6 +469,16 @@ export function readChat(doc: Document, path: string): ChatRead {
     composer,
     request,
     search: searching ? options : null,
+    passcode,
+    info,
+    confirm:
+      confirmBox === undefined
+        ? null
+        : {
+            title: text(heading(confirmBox)),
+            description: text(confirmBox.querySelector("p")),
+            buttons: [...confirmBox.querySelectorAll("button")].map((b) => text(b)),
+          },
   };
 }
 
@@ -229,6 +502,9 @@ export interface ChatState {
     readonly request: string | null;
   } | null;
   readonly search: ReadonlyArray<ChatRow> | null;
+  readonly passcode: ChatPasscode | null;
+  readonly info: ChatInfoPage | null;
+  readonly confirm: ChatConfirm | null;
 }
 
 export const emptyChat: ChatState = {
@@ -239,6 +515,9 @@ export const emptyChat: ChatState = {
   requests: null,
   conversation: null,
   search: null,
+  passcode: null,
+  info: null,
+  confirm: null,
 };
 
 export const chatAtom = Atom.make(emptyChat).pipe(Atom.keepAlive);
@@ -299,6 +578,9 @@ export const mergeChat = (state: ChatState, read: ChatRead): ChatState => {
             request: read.request,
           },
     search: read.search,
+    passcode: read.passcode,
+    info: read.info,
+    confirm: read.confirm,
   };
 };
 
@@ -316,7 +598,8 @@ const nextRead = async (last: string, token: number, signal: AbortSignal) => {
     `(async () => {
     const read = ${readChat.toString()};
     const hash = (s) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return String(h); };
-    const look = () => { const read_ = read(document, location.pathname); return { hash: hash(JSON.stringify(read_)), read: read_ }; };
+    // X's info on a conversation (its path plus /info) is a dialog over that conversation.
+    const look = () => { const read_ = read(document, location.pathname.replace(/\\/info$/, "")); return { hash: hash(JSON.stringify(read_)), read: read_ }; };
     const now = look();
     if (now.hash !== ${JSON.stringify(last)}) return now;
     return new Promise((done) => {
@@ -337,7 +620,8 @@ const nextRead = async (last: string, token: number, signal: AbortSignal) => {
         clearTimeout(quiet);
         quiet = setTimeout(() => { if (look().hash !== ${JSON.stringify(last)}) finish(); }, 120);
       });
-      observer.observe(document.body, { childList: true, subtree: true });
+      // X may draw its dialogs (the conversation info) in its document, where a value redraws as text.
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
       watch();
       const cap = setTimeout(finish, 20000);
       window.__xtendChatWatch = { token: ${token}, stop: () => { end(); done(null); } };
@@ -458,9 +742,8 @@ const IN_CHAT = `
       return !!document.querySelector(up) || roots().some((r) => r.querySelector(up + ', [role="menu"]:not([data-ending-style]), [data-testid="dm-composer-edit-mode"]'));
     };`;
 
-/** X still asks the user something in its chat (or, with `under`, shows its page there). */
-const asking = (under?: string) =>
-  `(() => { ${IN_CHAT} return asks()${under === undefined ? "" : ` || location.pathname.startsWith(${JSON.stringify(under)})`}; })()`;
+/** X still asks the user something in its chat. */
+const asking = () => `(() => { ${IN_CHAT} return asks(); })()`;
 
 /**
  * Steps on message `id` in X's open conversation: `hover` shows X's hover bar on it as a pointer
@@ -867,20 +1150,202 @@ export const xChatNew = (over: (shown: boolean) => void) =>
   ).then((answer) => (answer === "over" ? true : answer === "cancelled" ? false : null));
 
 /**
- * X's own page about conversation `path`, opened as X's More (or its title) opens it for the
- * user's click: its people, nickname, disappearing messages, calls, safety number, block and
- * delete are X's to answer, over the main area while X shows it. True once the user is done
- * there, false when they moved on first, null when X drew none.
+ * Script steps in X's page on X's conversation info (`IN_CHAT` first): X's dialogs, its info (the
+ * one titled out of sight), its header (Back first), its More's list, and a confirm over it.
  */
-export const xChatInfo = (path: string, over: (shown: boolean) => void) =>
-  xPressOver(
+const IN_INFO = `
+    const dialogs = () => [...document.querySelectorAll('[role="dialog"]'), ...roots().flatMap((r) => [...r.querySelectorAll('[role="dialog"]')])];
+    const titled = (d) => d.querySelector("h1, h2, h3");
+    const infoBox = () => dialogs().find((d) => titled(d)?.classList.contains("sr-only")) ?? null;
+    const header = () => infoBox()?.querySelector("button")?.parentElement ?? null;
+    const more = () => infoBox()?.querySelector('svg[data-icon="icon-more"]')?.closest("button") ?? null;
+    const list = () => dialogs().find((d) => d !== infoBox() && !titled(d)) ?? null;
+    const confirmBox = () => dialogs().find((d) => d !== infoBox() && titled(d) && !titled(d).classList.contains("sr-only")) ?? null;
+    const named = (els, label) => [...els].find((el) => (el.getAttribute("aria-label") ?? words(el)) === label || words(el) === label) ?? null;
+    const openList = async () => {
+      const trigger = more();
+      if (!trigger) return null;
+      if (trigger.getAttribute("aria-expanded") !== "true") trigger.click();
+      return wait(() => (list()?.querySelector("button, a") ? list() : null));
+    };`;
+
+/** One of X's own controls in its conversation info, pressed for the user's click. */
+export type ChatInfoStep =
+  /** X's More (or its title) on the conversation, which opens X's info. */
+  | { readonly kind: "open" }
+  /** X's Back: to X's info from a page in it, or out of X's info. */
+  | { readonly kind: "back" }
+  /** X's Back until X's info is closed. */
+  | { readonly kind: "close" }
+  /** X's header pencil: Edit nickname. */
+  | { readonly kind: "edit" }
+  /** A round button, a row, a page's own button, a row of X's More, or a button of X's confirm. */
+  | {
+      readonly kind: "action" | "row" | "button" | "menu" | "confirm";
+      readonly label: string;
+    }
+  /** The user's nickname typed into X's own field, then X's Save. */
+  | { readonly kind: "save"; readonly text: string };
+
+/**
+ * Presses `step` in X's info on conversation `path` for the user's click: "done" once pressed,
+ * "refused" when X kept its Save off for the nickname typed, null when X drew no such control.
+ * What X draws next is read by the chat's watch.
+ */
+export const xChatInfoStep = async (path: string, step: ChatInfoStep) => {
+  const answer = await xPressOver(
     (mine) => `(async () => {
     ${IN_CHAT}
-    const button = find('[data-testid="dm-conversation-more-button"]') ?? find('[data-testid="dm-conversation-username"]');
-    if (location.pathname !== ${JSON.stringify(path)} || !button || !${mine}) return null;
-    button.click();
-    return (await wait(() => location.pathname.startsWith(${JSON.stringify(`${path}/info`)}) || asks(), 20)) ? "over" : null;
+    ${IN_INFO}
+    const path = ${JSON.stringify(path)};
+    const step = ${JSON.stringify(step)};
+    const here = () => location.pathname === path || location.pathname.startsWith(path + "/");
+    if (!here() || !${mine}) return null;
+    if (step.kind === "open") {
+      const button = find('[data-testid="dm-conversation-more-button"]') ?? find('[data-testid="dm-conversation-username"]');
+      if (!button) return null;
+      button.click();
+      return (await wait(infoBox, 20)) ? "done" : null;
+    }
+    const box = infoBox();
+    if (!box) return null;
+    const page = () => infoBox()?.textContent ?? null;
+    if (step.kind === "close") {
+      for (let i = 0; i < 4 && infoBox() && ${mine}; i++) {
+        const before = page();
+        infoBox().querySelector("button")?.click();
+        await wait(() => page() !== before, 10);
+      }
+      return infoBox() ? null : "done";
+    }
+    if (step.kind === "back") return (box.querySelector("button")?.click(), "done");
+    if (step.kind === "edit") {
+      const edit = header()?.children[1]?.querySelector("button");
+      return edit ? (edit.click(), "done") : null;
+    }
+    if (step.kind === "save") {
+      const field = box.querySelector('input:not([type]), input[type="text"]');
+      const save = header()?.children[2];
+      if (!(field instanceof HTMLInputElement) || !save) return null;
+      // React keeps the field's value itself: its native setter and an input event are a keystroke.
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, step.text);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      const ready = await wait(() => !header()?.children[2]?.disabled, 10);
+      if (!ready || !${mine}) return "refused";
+      header().children[2].click();
+      return "done";
+    }
+    if (step.kind === "menu") {
+      const shown = await openList();
+      const row = shown && named(shown.querySelectorAll("button, a"), step.label);
+      if (!row || !${mine}) return (more()?.click(), null);
+      row.click();
+      return "done";
+    }
+    const control =
+      step.kind === "action" ? named(box.querySelectorAll("a[aria-label], button[aria-label]"), step.label)
+      : step.kind === "row" ? [...box.querySelectorAll('[role="list"] > li > button')].find((b) => words(b.querySelector('[data-slot="xds-list-label"]') ?? b) === step.label)
+      : step.kind === "confirm" ? named(confirmBox()?.querySelectorAll("button") ?? [], step.label)
+      : named(box.querySelectorAll("button"), step.label);
+    if (!control || control.disabled) return null;
+    control.click();
+    return "done";
   })()`,
-    asking(`${path}/info`),
+    asking(),
+    () => {},
+  );
+  return answer === "done" || answer === "refused" ? answer : null;
+};
+
+const InfoMenu = Schema.Array(
+  Schema.Struct({ label: Schema.String, icon: Schema.String, destructive: Schema.Boolean }),
+);
+const decodeInfoMenu = Schema.decodeUnknownOption(InfoMenu);
+
+/**
+ * The rows of X's More in its info on conversation `path` (Mute, Block Messages, Delete
+ * conversation...), read from X's own list for the user's click on Xtend's, then closed again.
+ * Presses no row; null when X draws none.
+ */
+export const xChatInfoMenu = async (path: string) =>
+  Option.getOrNull(
+    decodeInfoMenu(
+      await xRun(`(async () => {
+    ${IN_CHAT}
+    ${IN_INFO}
+    if (!location.pathname.startsWith(${JSON.stringify(path)})) return null;
+    const shown = await openList();
+    if (!shown) return null;
+    const rows = [...shown.querySelectorAll("button, a")].map((r) => ({ label: words(r), icon: r.querySelector("svg[data-icon]")?.getAttribute("data-icon") ?? "", destructive: r.classList.contains("text-red-500") }));
+    more()?.click();
+    return rows;
+  })()`),
+    ),
+  );
+
+/**
+ * X's own info shown over the main area for the user to finish there (its calls: X runs them in a
+ * window of its own on call.x.com, which the session view never hosts). True once X's info closes,
+ * false when the user moved on first.
+ */
+export const xChatInfoInX = (over: (shown: boolean) => void) =>
+  xPressOver(
+    (mine) => `${mine} ? "over" : null`,
+    `(() => { ${IN_CHAT} ${IN_INFO} return infoBox() !== null; })()`,
     over,
   ).then((answer) => (answer === "over" ? true : answer === "cancelled" ? false : null));
+
+/** Keys go to X's field one at a time, each once X drew the one before. */
+let passcodeKeys: Promise<unknown> = Promise.resolve();
+
+/**
+ * Types one key of the user's passcode (a digit, or Backspace) into X's own passcode field, as a
+ * keystroke there does. The digit goes from the keystroke to X's page and nowhere else: never
+ * kept here, logged or sent. Resolves once X drew it (or moved on to its next screen).
+ */
+export const xChatPasscodeKey = (key: string) => {
+  if (!/^[0-9]$/.test(key) && key !== "Backspace") return Promise.resolve(null);
+  const typed = passcodeKeys.then(() =>
+    xRun(`(async () => {
+    ${IN_CHAT}
+    const box = find('[data-testid="pin-code-input-container"]');
+    if (!box) return null;
+    const inputs = [...box.querySelectorAll("input")];
+    const filled = () => inputs.filter((i) => { const shown = i.nextElementSibling; return !!shown && (shown.textContent.trim() !== "" || !!shown.querySelector(":scope > div > div")); }).length;
+    const was = filled();
+    if (${key === "Backspace"}) {
+      if (was === 0) return true;
+      inputs[was - 1].dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
+    } else {
+      if (was >= inputs.length) return true;
+      const input = inputs[was];
+      // React keeps the field's value itself: its native setter and an input event are a keystroke.
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(key)});
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    await wait(() => !box.isConnected || filled() !== was, 10);
+    return true;
+  })()`),
+  );
+  passcodeKeys = typed.catch(() => null);
+  return typed;
+};
+
+/**
+ * Presses one of X's buttons on its passcode screen (its welcome's Create Passcode, Forgot
+ * passcode...) for the user's click, by X's test id, or by its words where it has none.
+ */
+export const xChatPasscodePress = async (button: ChatPasscode["buttons"][number]) =>
+  (await xPressOver(
+    (mine) => `(async () => {
+    ${IN_CHAT}
+    const screen = (find('[data-testid="pin-onboarding-title"]') ?? find('[data-testid="pin-title"]')?.parentElement)?.parentElement;
+    const id = ${JSON.stringify(button.id)};
+    const button = [...(screen?.querySelectorAll("button") ?? [])].find((b) => id !== "" ? b.getAttribute("data-testid") === id : words(b) === ${JSON.stringify(button.label)});
+    if (!button || !${mine}) return null;
+    button.click();
+    return "done";
+  })()`,
+    asking(),
+    () => {},
+  )) === "done" || null;

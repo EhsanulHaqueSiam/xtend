@@ -3,6 +3,7 @@ import {
   type Draft,
   type DraftBlock,
   type DraftMedia,
+  mediaCostUsd,
   postCostUsd,
   type RateCard,
 } from "@xtend/contracts";
@@ -20,27 +21,33 @@ export const draftTitle = (d: Draft) =>
 
 /**
  * What each post of a thread costs at treg's rates. A quoted link rides on the first post at
- * the link price; a post with media or formatting goes through the x.com session, which treg does
- * not bill.
+ * the link price, and the API uploads a post's media at its own; a post with formatting goes
+ * through the x.com session, which treg does not bill.
  */
 export const postCosts = (
   rates: RateCard,
   blocks: ReadonlyArray<DraftBlock>,
-  media: ReadonlyArray<Pick<DraftMedia, "blockIndex">>,
+  media: ReadonlyArray<Pick<DraftMedia, "blockIndex" | "kind" | "alt">>,
   quoteUrl: string | null,
-  /** A clicked post goes through the user's session (free), poll and reply setting too, as Publisher sends it. */
+  /** A clicked post goes through the user's session (free), media, poll and reply setting too, as Publisher sends it. */
   sessionClick = false,
 ) =>
   blocks.map((b, i) =>
-    sessionClick || media.some((m) => m.blockIndex === i) || (b.styles?.length ?? 0) > 0
+    sessionClick || (b.styles?.length ?? 0) > 0
       ? 0
-      : postCostUsd(rates, i === 0 && quoteUrl !== null ? `${b.text} ${quoteUrl}` : b.text),
+      : media
+          .filter((m) => m.blockIndex === i)
+          .reduce(
+            (sum, m) => sum + mediaCostUsd(rates, m),
+            postCostUsd(rates, i === 0 && quoteUrl !== null ? `${b.text} ${quoteUrl}` : b.text),
+          ),
   );
 
 export const sumUsd = (costs: ReadonlyArray<number>) => costs.reduce((a, b) => a + b, 0);
 
 /**
- * A saved draft's price to post, or null until the rate card arrives. Articles are two requests.
+ * A saved draft's price to post, or null until the rate card arrives. Articles are two requests,
+ * plus the cover's upload.
  * Only a clicked Post now sends text through the session; a post published at its slot is
  * unattended and goes through the API, so it is priced as paid.
  */
@@ -50,9 +57,12 @@ export function useDraftCost(clicked = false) {
   const lane = useSessionLane();
   return (d: Draft): number | null =>
     d.kind === "article"
-      ? quote === null
+      ? quote === null || rates === null
         ? null
-        : quote.articleUsd * 2
+        : d.media
+            .filter((m) => m.blockIndex === 0 && m.kind === "image")
+            .slice(0, 1)
+            .reduce((sum, m) => sum + mediaCostUsd(rates, m), quote.articleUsd * 2)
       : rates === null
         ? null
         : sumUsd(postCosts(rates, d.blocks, d.media, d.quoteUrl, clicked && lane));

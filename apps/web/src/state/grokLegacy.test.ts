@@ -3,10 +3,12 @@ import { expect, it } from "vite-plus/test";
 import {
   applyCapture,
   askLegacy,
+  deleteLegacy,
   emptyLegacy,
   type GrokLegacyState,
   markdownBlocks,
   openChat,
+  renameLegacy,
   turnsOf,
 } from "./grokLegacy";
 
@@ -208,6 +210,30 @@ it("keeps the last 20 conversations and the one X streams in, and a streamed wor
   s = applyCapture(s, line({ result: { message: "word" } }));
   expect(s.conversations).toBe(before);
   expect(turnsOf(s, "c0").at(-1)).toMatchObject({ id: "u0", answer: "word", live: true });
+});
+
+it("keeps X's history as X's row shows it after the user's Rename or Delete, X sending no history again", () => {
+  let s = applyCapture(emptyLegacy, {
+    kind: "graphql",
+    op: "GrokHistory",
+    variables: {},
+    body: {
+      data: {
+        grok_conversation_history: {
+          items: [
+            { grokConversation: { rest_id: "c1" }, title: "Pricing", created_at_ms: 2 },
+            { grokConversation: { rest_id: "c2" }, title: "Churn", created_at_ms: 1 },
+          ],
+        },
+      },
+    },
+  });
+  s = applyCapture(s, items("c2", [{ chat_item_id: "u1", sender_type: "User", message: "Hi" }]));
+  s = renameLegacy(s, "c1", "Two-plan pricing");
+  expect(s.history?.map((r) => r.title)).toEqual(["Two-plan pricing", "Churn"]);
+  s = deleteLegacy(s, "c2");
+  expect(s.history?.map((r) => r.id)).toEqual(["c1"]);
+  expect(s.conversations.has("c2")).toBe(false);
 });
 
 it("draws X's markdown answer as blocks: headings, lists, bold, links and code", () => {
