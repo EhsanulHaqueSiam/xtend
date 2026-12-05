@@ -38,6 +38,7 @@ export function useMore(
   single = false,
 ) {
   const id = `${key}\n${length}`;
+  const limited = useAtomValue(engineAtom).rateLimitedUntil;
   const asked = useRef("");
   // The list as it was when the ask in flight went out; a page from X since ends it.
   const loading = useRef<string | null>(null);
@@ -54,6 +55,8 @@ export function useMore(
   const trailing = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ask = (atEnd = false) => {
     if (scroller === null || (single && loading.current === id)) return;
+    // X answers nothing but 429 until its limit lifts: asking sooner only extends it.
+    if (limited !== null && Date.parse(limited) > Date.now()) return;
     if (
       !atEnd &&
       (asked.current === id ||

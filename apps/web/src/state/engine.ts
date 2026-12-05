@@ -475,6 +475,8 @@ export interface EngineState {
   readonly inspiration: Inspiration | null;
   /** The signed-in account (the composer's avatar), once X's page has loaded. */
   readonly viewer: EngineViewer | null;
+  /** Until when X rate-limits the account (an ISO time), from its last 429; null before any. */
+  readonly rateLimitedUntil: string | null;
   /** X's Post Analytics per post id, as X last counted them (see `EngineBatch.analytics`). */
   readonly analytics: ReadonlyMap<string, Readonly<Record<string, number>>>;
   /** How many people the viewer follows follow each user, by user id (see `EngineBatch.knownFollowers`). */
@@ -633,6 +635,7 @@ export const emptyEngine: EngineState = {
   exploreTabs: [],
   inspiration: null,
   viewer: null,
+  rateLimitedUntil: null,
   analytics: new Map(),
   knownFollowers: new Map(),
   accountAnalytics: { access: null, answers: new Map(), shown: {}, picking: {} },
@@ -793,6 +796,8 @@ function join<A>(
  */
 export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState {
   if (batch.profileSaved !== undefined) return saveProfile(state, batch.profileSaved);
+  if (batch.rateLimitedUntil !== undefined)
+    return { ...state, rateLimitedUntil: batch.rateLimitedUntil };
   const posts = new Map(state.posts);
   for (const post of batch.posts)
     // X's Radar sends a post without its media, quote or the viewer's own state: a fuller copy stays.

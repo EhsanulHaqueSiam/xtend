@@ -238,6 +238,7 @@ export function XColumn({
             )}
           >
             {header}
+            <RateLimited until={engine.rateLimitedUntil} />
             {float === undefined || float === null ? null : (
               <div className="no-drag absolute top-full left-1/2 mt-3 -translate-x-1/2">
                 {float}
@@ -452,5 +453,25 @@ export function XTabs<Id extends string>({
         </button>
       ))}
     </div>
+  );
+}
+
+/** X's 429, one line under the column's header until X lets the account ask again. */
+function RateLimited({ until }: { readonly until: string | null }) {
+  const at = until === null ? 0 : Date.parse(until);
+  const [now, setNow] = useState(Date.now);
+  // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- a timer that hides the line when X's limit lifts.
+  useEffect(() => {
+    if (at <= now) return;
+    // setTimeout fires at once past 2^31 ms; it then waits again.
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(at - Date.now(), 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  }, [at, now]);
+  if (at <= now) return null;
+  return (
+    <p role="status" className="border-t border-border px-4 py-2 text-[13px] text-[#71767b]">
+      X is limiting this account's requests. Lists load more after{" "}
+      {new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.
+    </p>
   );
 }

@@ -2486,9 +2486,9 @@ export function renderProfileSave(url: string, body: unknown): EngineBatch | nul
   };
 }
 
-/** A batch that only names the signed-in account, as X's nav shows it. */
-export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
-  op: "ViewerFromNav",
+/** A batch for X's call `op` that carries nothing a list draws. */
+const bare = (op: string): EngineBatch => ({
+  op,
   key: null,
   cursor: null,
   top: null,
@@ -2505,8 +2505,27 @@ export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
   communities: [],
   homeTabs: null,
   exploreTabs: null,
+  viewer: null,
+});
+
+/** A batch that only names the signed-in account, as X's nav shows it. */
+export const viewerBatch = (viewer: EngineViewer): EngineBatch => ({
+  ...bare("ViewerFromNav"),
   viewer,
 });
+
+/** X answered `op` with 429: its `x-rate-limit-reset` (epoch seconds), else X's 15-minute window. */
+export const rateLimitBatch = (
+  op: string,
+  headers: Readonly<Record<string, unknown>>,
+  now = Date.now(),
+): EngineBatch => {
+  const reset = Number(
+    Object.entries(headers).find(([name]) => name.toLowerCase() === "x-rate-limit-reset")?.[1],
+  );
+  const until = reset * 1000 > now ? reset * 1000 : now + 15 * 60_000;
+  return { ...bare(op), rateLimitedUntil: new Date(until).toISOString() };
+};
 
 /** Whether a batch carries anything a screen draws; X's many housekeeping calls carry nothing. */
 export const hasEngineContent = (b: EngineBatch) =>
