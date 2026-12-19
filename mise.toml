@@ -1,3 +1,5 @@
 [tools]
 node = "26.11.1"
 pnpm = "12.14.0"
+# For tear's model tests (`pnpm --filter xtend test:tear`).
+bun = "1.4.5"

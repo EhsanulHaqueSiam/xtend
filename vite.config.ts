@@ -62,6 +62,8 @@ export default defineConfig({
       "node_modules",
       "pnpm-lock.yaml",
       "**/routeTree.gen.ts",
+      // Verbatim from `npx @anomaly/tear@<version> skill`, so an update is one overwrite.
+      ".agents/skills/tear/SKILL.md",
     ],
     sortPackageJson: {},
   },

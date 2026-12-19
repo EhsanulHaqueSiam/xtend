@@ -19,6 +19,9 @@ import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 const CODE = /\.[cm]?[jt]sx?$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
 const GiB = 1024 ** 3;
+/** What the post queue's tear model test (apps/server test:tear) drives: the queue, treg and spend. */
+const TEAR =
+  /^apps\/server\/src\/(compose\/|x\/(Treg|XClient)\.ts$|budget\/|settings\/SettingsStore\.ts$)/;
 
 /** A typecheck or test step can take several cores and gigabytes: one per two cores and per 6 GiB. */
 export const defaultConcurrency = (cores: number, availableBytes: number) =>
@@ -134,6 +137,10 @@ export function planSteps(input: {
     if (own.length > 0)
       pnpm(`test ${p.name}`, ["exec", "vp", "test", "run", ...own], { cwd: p.dir, serial: true });
   }
+
+  // Needs Bun on PATH (mise.toml pins it).
+  if (changed.some((file) => TEAR.test(file)))
+    pnpm("tear xtend", ["run", "test:tear"], { cwd: "apps/server" });
 
   const ciAlso = [
     ...(outputs.test ? ["full test suites", "e2e journeys"] : []),

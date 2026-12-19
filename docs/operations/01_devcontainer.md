@@ -1,6 +1,6 @@
 # Dev container
 
-`.devcontainer/` gives a Linux environment that matches CI: Node at the `mise.toml` pin, pnpm
+`.devcontainer/` gives a Linux environment that matches CI: Node and Bun at the `mise.toml` pins, pnpm
 at the `packageManager` pin, the GitHub CLI, Playwright's headless Chromium, the Electron
 binary and xvfb. Dependencies are installed before you attach. Open the repo in VS Code
 ("Reopen in Container"), create a Codespace, or use the CLI:

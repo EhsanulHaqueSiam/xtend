@@ -19,6 +19,10 @@
     "oxlint-plugin-xtend": {
       "entry": ["index.ts", "rules/*.test.ts"],
     },
+    // `tear test` loads model tests by file name.
+    "apps/server": {
+      "entry": ["src/**/*.tear.ts"],
+    },
     "apps/web": {
       "entry": ["src/routes/**/*.tsx"],
     },

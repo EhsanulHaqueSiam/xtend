@@ -23,3 +23,5 @@ dist-cli/
 .alchemy/
 # Read-only reference sources (pnpm sync:repos), links into a clone shared by every worktree.
 .repos/
+# tear property-test failure records.
+.tear-failures/

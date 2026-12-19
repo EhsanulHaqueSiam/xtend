@@ -82,6 +82,20 @@ it("runs the payload budgets whenever the service is reached", () => {
   expect(plan(["apps/web/src/state/x.ts"]).tests).not.toContain("apps/server/src/payloads.test.ts");
 });
 
+it("runs the post queue's tear test when the queue, treg or spend code changes", () => {
+  for (const file of [
+    "apps/server/src/compose/Scheduler.tear.ts",
+    "apps/server/src/compose/DraftStore.ts",
+    "apps/server/src/x/Treg.ts",
+    "apps/server/src/x/XClient.ts",
+    "apps/server/src/budget/Budget.ts",
+    "apps/server/src/settings/SettingsStore.ts",
+  ])
+    expect(names([file])).toContain("tear xtend");
+  expect(names(["apps/server/src/settings/TokenCipher.ts"])).not.toContain("tear xtend");
+  expect(names(["apps/server/src/xray.ts"])).not.toContain("tear xtend");
+});
+
 it("keys the cache on every part, in order", () => {
   expect(cacheKey(["a", "b"])).toBe(cacheKey(["a", "b"]));
   expect(cacheKey(["a", "b"])).not.toBe(cacheKey(["b", "a"]));

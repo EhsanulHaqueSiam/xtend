@@ -1,5 +1,5 @@
-// Dev container for Xtend. Mirrors CI (ubuntu-24.04, the Node pin in mise.toml, pnpm from
-// package.json "packageManager", Playwright's Chromium, xvfb for the Electron suites).
+// Dev container for Xtend. Mirrors CI (ubuntu-24.04, the Node and Bun pins in mise.toml, pnpm
+// from package.json "packageManager", Playwright's Chromium, xvfb for the Electron suites).
 // Runbook: docs/operations/01_devcontainer.md
 {
   "name": "Xtend",
