@@ -117,8 +117,10 @@ const PLANTED = "claim-always-wins";
 /**
  * Treg's timeout charges a post its quote since treg may have served it, but a cut connection
  * after the request went out charges nothing, though Publisher too treats it as maybe posted.
+ * Filed as https://github.com/EhsanulHaqueSiam/xtend/issues/276; masked until it is fixed.
  */
 const CUT_UNBILLED = "cut-connection-not-billed";
+const CUT_UNBILLED_ISSUE = { issue: "#276" };
 
 const decoder = new TextDecoder();
 const decodePost = Schema.decodeUnknownSync(
@@ -560,7 +562,7 @@ export default test<Act, Record<string, never>, { q: typeof queueHost }>({
           "parked-never-posts",
           `${e.tag} went to X after the user unscheduled or deleted it`,
         );
-        if (e.overBudget && !e.overKnown) knownBug(CUT_UNBILLED);
+        if (e.overBudget && !e.overKnown) knownBug(CUT_UNBILLED, CUT_UNBILLED_ISSUE);
         assert(
           !e.overBudget,
           "within-budget",
@@ -630,7 +632,8 @@ export default test<Act, Record<string, never>, { q: typeof queueHost }>({
     const billedUsd = billed.reduce((sum, c) => sum + (c.billed ?? 0), 0);
     const quotedUsd = calls.reduce((sum, c) => sum + c.quote, 0);
     const missing = snap.spend.rows < billed.length || snap.spend.usd < billedUsd - 1e-9;
-    if (missing && snap.spend.rows >= billed.filter((c) => !c.cut).length) knownBug(CUT_UNBILLED);
+    if (missing && snap.spend.rows >= billed.filter((c) => !c.cut).length)
+      knownBug(CUT_UNBILLED, CUT_UNBILLED_ISSUE);
     assert(
       !missing,
       "spend-logged",
