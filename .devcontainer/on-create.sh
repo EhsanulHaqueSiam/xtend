@@ -8,6 +8,10 @@ set -euo pipefail
 pnpm_spec=$(node -p 'require("./package.json").packageManager')
 sudo env "PATH=$PATH" npm install -g "$pnpm_spec"
 
+# Bun at mise.toml's pin, for tear's model tests (CI's setup action pins the same version).
+bun_version=$(sed -n 's/^bun = "\(.*\)"$/\1/p' mise.toml)
+sudo env "PATH=$PATH" npm install -g "bun@$bun_version"
+
 # The Electron suites run under xvfb-run, as in CI. Electron also needs GTK, which Playwright's
 # Chromium libraries (update-content.sh) leave out.
 sudo apt-get update

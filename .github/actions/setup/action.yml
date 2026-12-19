@@ -1,5 +1,9 @@
 name: Setup
 description: pnpm and Node at the repo's pinned versions, then the workspace dependencies from cache.
+inputs:
+  bun:
+    description: Also install Bun, which tear's model tests run on.
+    default: "false"
 runs:
   using: composite
   steps:
@@ -12,6 +16,13 @@ runs:
         # Same pin as mise.toml.
         node-version: 26.11.1
         cache: pnpm
+
+    # Pinned by commit like pnpm's; only jobs that run tear ask for it.
+    - if: inputs.bun == 'true'
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        # Same pin as mise.toml.
+        bun-version: 1.4.5
 
     - name: Install dependencies
       shell: bash

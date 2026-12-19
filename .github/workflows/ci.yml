@@ -139,6 +139,8 @@ jobs:
   # The three big suites get a runner each: on one runner they fought over its 4 cores and the job
   # took 3 minutes. `rest` excludes them by name, so a new package lands there without editing this.
   # Together the shards run `pnpm test`; keep `rest` in step with its root commands.
+  # `tear` runs the post queue's model test (apps/server test:tear) on Bun. Its known bugs are
+  # masked, so only a new failure fails it.
   test:
     name: Test (${{ matrix.shard }})
     needs: changes
@@ -154,6 +156,9 @@ jobs:
             run: pnpm --filter @xtend/web test
           - shard: desktop
             run: pnpm --filter @xtend/desktop test
+          - shard: tear
+            run: pnpm --filter xtend test:tear
+            bun: true
           - shard: rest
             run: |
               pnpm -r --filter '!xtend' --filter '!@xtend/web' --filter '!@xtend/desktop' test
@@ -162,9 +167,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
+        with:
+          bun: ${{ matrix.bun == true }}
 
       # Web and desktop both run *.browser.test.* files in headless Chromium, the e2e journeys too.
-      - uses: ./.github/actions/chromium
+      - if: matrix.shard != 'tear'
+        uses: ./.github/actions/chromium
       - run: ${{ matrix.run }}
 
   # The one check that sums up the run. A skipped job reports success, so this passes

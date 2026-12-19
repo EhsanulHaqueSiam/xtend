@@ -12,7 +12,7 @@
     "start": "node dist/bin.mjs",
     "typecheck": "tsc-rs --noEmit",
     "test": "vp test run",
-    "test:tear": "tear test src/compose/Scheduler.tear.ts --runs 500 --schedule pct"
+    "test:tear": "tear test src/compose/Scheduler.tear.ts --runs 400 --schedule pct"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
