@@ -11,7 +11,8 @@
     "build": "vp pack",
     "start": "node dist/bin.mjs",
     "typecheck": "tsc-rs --noEmit",
-    "test": "vp test run"
+    "test": "vp test run",
+    "test:tear": "tear test src/compose/Scheduler.tear.ts --runs 500 --schedule pct"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
@@ -20,6 +21,7 @@
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@anomaly/tear": "0.4.0",
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
