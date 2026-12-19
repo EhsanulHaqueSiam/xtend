@@ -103,6 +103,29 @@ login.
 - Scenarios cannot prove how x.com itself behaves (the engine bench does, live), visuals (captures
   do), or timing and performance (`pnpm bench`, `pnpm bench:scroll`).
 
+## Model tests (tear)
+
+[tear](https://github.com/anomalyco/tear) model tests (`*.tear.ts`) sit between unit tests and
+scenarios: one test drives the real services on in-memory SQLite through seeded sequences of
+actions, several at once, and checks invariants after every step. tear picks the order of every
+fiber step and owns the clock, so a race between a tick, a click and a late treg answer replays
+exactly. External services are stand-ins inside the test; nothing reaches treg, X or a model.
+[`Scheduler.tear.ts`](../../apps/server/src/compose/Scheduler.tear.ts) covers the post queue: a
+post goes out once, unscheduled drafts never post, failures stay visible, spend stays in budget.
+
+- Write one when the bug lives in an order of events no one would write down: overlapping ticks,
+  retries, timeouts, a user action landing mid-publish. One path is a unit test.
+- Assert what the app shows against a few fields of oracle state; never re-implement the queue.
+- Run: `pnpm --filter xtend test:tear` (what CI runs, `--schedule pct`). A failure prints its
+  shrunk steps and a `replay:` command; rerun it from `apps/server` (add `--twice` to check it
+  replays identically). `--plant-bug` runs the test's planted bug, to see a check fail.
+- A real bug the test finds is filed and masked with `knownBug("name", { issue: "#n" })`: the
+  trial stops quietly and the run reports `masked: name xN`, so CI passes until the fix lands.
+  `--masks run` makes them fail again; remove the mask with the fix.
+- tear needs [Bun](https://bun.sh) on PATH, pinned in `mise.toml`. `pnpm check:changed` runs the
+  test when the queue, treg or spend code changes. The `tear` skill (`.agents/skills/tear`)
+  covers the API.
+
 ## Exploring with properties
 
 `pnpm explore [--time 2m]` runs [Bombadil](https://antithesishq.github.io/bombadil/) against the web
