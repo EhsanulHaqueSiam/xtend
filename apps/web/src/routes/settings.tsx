@@ -191,7 +191,13 @@ const ASSIST_PROVIDERS = [
     id: "claude",
     label: "Claude",
     hint: "The Claude login on the machine running the service, as T3 Code uses it. Free through Xtend; your plan's limits apply.",
-    models: ["claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+    models: [
+      "claude-fable-5-1",
+      "claude-opus-5-6",
+      "claude-opus-5-5",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5",
+    ],
   },
   {
     id: "codex",
