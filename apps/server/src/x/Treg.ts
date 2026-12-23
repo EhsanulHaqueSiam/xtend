@@ -7,9 +7,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HttpClient, HttpClientRequest } from "effect/http";
+import type { HttpClientError } from "effect/http";
 
 import * as Budget from "../budget/Budget.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -30,6 +32,7 @@ const decodeCliConfig = Schema.decodeUnknownEffect(TregCliConfig);
 const JsonText = Schema.fromJsonString(Schema.Unknown);
 const encodeJson = Schema.encodeSync(JsonText);
 const decodeJson = Schema.decodeUnknownEffect(JsonText);
+const isXApiError = Schema.is(XApiError);
 
 export interface TregCall {
   /** Catalog id (`anyapi.x.search.posts`) or the team's own tool path (`x/2/tweets`). */
@@ -84,6 +87,18 @@ export const costOf = (
     if (typeof cost === "number") return { costUsd: cost, source: "body" };
   }
   return { costUsd: expected, source: "quote" };
+};
+
+/**
+ * Whether the call never left: the host did not resolve or refused the connection. Node names the
+ * failing syscall only then, on each address's error when it tried several.
+ */
+const neverSent = ({ reason }: HttpClientError.HttpClientError) => {
+  if (reason._tag !== "TransportError") return true;
+  const { cause } = reason;
+  const first: unknown = cause instanceof AggregateError ? cause.errors[0] : cause;
+  const syscall = first instanceof Error && "syscall" in first ? first.syscall : undefined;
+  return syscall === "connect" || syscall === "getaddrinfo";
 };
 
 const make = Effect.gen(function* () {
@@ -155,17 +170,18 @@ const make = Effect.gen(function* () {
     );
     if (input.body !== undefined) request = HttpClientRequest.bodyJsonUnsafe(request, input.body);
 
-    const response = yield* http.execute(request).pipe(
-      Effect.mapError(
-        (cause) =>
-          new XApiError({
-            endpoint: input.endpoint,
-            reason: "http",
-            status: null,
-            detail: String(cause).slice(0, 300),
-          }),
-      ),
-    );
+    const sent = yield* Effect.result(http.execute(request));
+    if (Result.isFailure(sent)) {
+      const error = new XApiError({
+        endpoint: input.endpoint,
+        reason: "http",
+        status: null,
+        detail: String(sent.failure).slice(0, 300),
+      });
+      // Cut after the request went out, treg may have served it: like the timeout, it costs its quote.
+      return { value: error, costUsd: neverSent(sent.failure) ? 0 : (input.expectedCostUsd ?? 0) };
+    }
+    const response = sent.success;
     // undefined: the body was cut off mid-read or is not JSON (a proxy's error page). An empty
     // body (a 204) is null.
     const read = yield* response.text.pipe(Effect.orElseSucceed(() => null));
@@ -185,7 +201,7 @@ const make = Effect.gen(function* () {
         Effect.annotateLogs({ endpoint: input.endpoint, costUsd: cost.costUsd }),
       );
     return {
-      value: { status: response.status, text, body, costUsd: cost.costUsd },
+      value: { status: response.status, text, body },
       costUsd: cost.costUsd,
     };
   });
@@ -218,7 +234,7 @@ const make = Effect.gen(function* () {
       }
 
       const expected = input.expectedCostUsd ?? 0;
-      const answer = yield* budget
+      const { answer, charged } = yield* budget
         .spend(
           {
             expectedUsd: expected,
@@ -229,8 +245,19 @@ const make = Effect.gen(function* () {
           exchange(input, auth).pipe(
             Effect.timeoutOrElse({
               duration: CALL_TIMEOUT,
-              orElse: () => Effect.succeed({ value: null, costUsd: expected }),
+              orElse: () =>
+                Effect.succeed({
+                  value: new XApiError({
+                    endpoint: input.endpoint,
+                    reason: "http",
+                    status: null,
+                    detail: `treg did not answer in ${Duration.format(CALL_TIMEOUT)}; a write may still have gone through`,
+                  }),
+                  costUsd: expected,
+                }),
             }),
+            // Beside the value, so a call that failed after it may have been served still reports its cost.
+            Effect.map((r) => ({ ...r, value: { answer: r.value, charged: r.costUsd } })),
           ),
         )
         .pipe(
@@ -247,7 +274,6 @@ const make = Effect.gen(function* () {
           }),
         );
 
-      const charged = answer === null ? expected : answer.costUsd;
       yield* Effect.annotateCurrentSpan({ "x.cached": false, "x.cost_usd": charged });
       if (charged > 0)
         yield* Metrics.increment(
@@ -255,14 +281,8 @@ const make = Effect.gen(function* () {
           { area: Metrics.purposeArea(input.purpose) },
           charged,
         );
-      if (answer === null)
-        return yield* new XApiError({
-          endpoint: input.endpoint,
-          reason: "http",
-          status: null,
-          detail: `treg did not answer in ${Duration.format(CALL_TIMEOUT)}; a write may still have gone through`,
-        });
-      const { status, text, body, costUsd } = answer;
+      if (isXApiError(answer)) return yield* answer;
+      const { status, text, body } = answer;
       if (status >= 400) {
         return yield* new XApiError({
           endpoint: input.endpoint,
@@ -280,7 +300,7 @@ const make = Effect.gen(function* () {
           detail: `unreadable answer: ${text.slice(0, 200)}`,
         });
       if (input.cacheFor !== undefined) yield* writeCache(key, body);
-      return { status, body, costUsd, cached: false };
+      return { status, body, costUsd: charged, cached: false };
     },
     (effect, input) =>
       Effect.onExit(effect, (exit) =>
