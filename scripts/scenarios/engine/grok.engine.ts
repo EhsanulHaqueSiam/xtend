@@ -14,6 +14,7 @@ beforeAll(async () => {
 afterAll(() => e?.close());
 
 const enginePath = () => e.engine<string>("location.pathname");
+const engineUrl = () => e.engine<string>("location.pathname + location.search");
 const rail = (engine = e) => engine.app.getByRole("complementary", { name: "Grok rail" });
 const rows = (engine = e) => rail(engine).locator('[data-x="grok-history-row"]');
 
@@ -34,7 +35,7 @@ test("Grok lists X's history in the rail from X's own panel and opens a chat onl
   expect(grok.writes).toEqual([]);
 
   await rows().filter({ hasText: "Two-plan pricing arguments" }).locator("button").first().click();
-  await expect.poll(enginePath).toBe("/i/grok/c/c-pricing");
+  await expect.poll(engineUrl).toBe("/i/grok?conversation=c-pricing");
   await e.app
     .getByText("What are founders saying about two-plan pricing pages this week?")
     .waitFor();
@@ -118,13 +119,13 @@ test("in X's compact layout, the rail reads X's History page and X goes Back to 
     const { grok } = compact.mock.state;
     await compact.app.evaluate(() => void (location.hash = "#/grok?c=c-pricing"));
     await expect
-      .poll(() => compact.engine<string>("location.pathname"))
-      .toBe("/i/grok/c/c-pricing");
+      .poll(() => compact.engine<string>("location.pathname + location.search"))
+      .toBe("/i/grok?conversation=c-pricing");
     await expect.poll(() => rows(compact).count()).toBe(grok.conversations.length);
     // X went to its History page for the read and came Back to the chat open in Xtend.
     await expect
-      .poll(() => compact.engine<string>("location.pathname"))
-      .toBe("/i/grok/c/c-pricing");
+      .poll(() => compact.engine<string>("location.pathname + location.search"))
+      .toBe("/i/grok?conversation=c-pricing");
     await compact.app
       .getByText("What are founders saying about two-plan pricing pages this week?")
       .waitFor();
@@ -133,8 +134,8 @@ test("in X's compact layout, the rail reads X's History page and X goes Back to 
     await row.getByRole("button", { name: "Pin" }).click();
     await expect.poll(() => grok.writes.at(-1)).toBe("pin c-churn");
     await expect
-      .poll(() => compact.engine<string>("location.pathname"))
-      .toBe("/i/grok/c/c-pricing");
+      .poll(() => compact.engine<string>("location.pathname + location.search"))
+      .toBe("/i/grok?conversation=c-pricing");
   } finally {
     await compact.close();
   }

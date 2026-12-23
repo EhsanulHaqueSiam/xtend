@@ -299,7 +299,7 @@ const historyPanel = (grok: MockGrok, current: string | null) => {
     ),
   ] as const;
   const row = (c: MockGrokConversation) =>
-    `<li class="group overflow-hidden" data-mock-row="${c.id}"><div class="relative flex h-12 items-center gap-2 overflow-hidden rounded-xl px-3"><a href="/i/grok/c/${encodeURIComponent(c.id)}" class="static flex min-w-0 flex-1 items-center gap-2">${c.starred ? icon("icon-pin-fill") : ""}<span class="text-primary min-w-0 truncate text-[15px]">${esc(c.title)}</span>${c.id === current ? '<span class="border-normal text-secondary">Current</span>' : ""}</a><div class="grid shrink-0 items-center justify-items-end"><span class="text-secondary col-start-1 row-start-1 text-[13px]">${esc(c.age)}</span><div class="pointer-events-none relative z-[2] col-start-1 row-start-1 flex items-center"><button type="button" aria-label="${c.starred ? "Unpin" : "Pin"}" data-mock-grok="${c.starred ? "unpin" : "pin"}">${icon(c.starred ? "icon-pin-off" : "icon-pin")}</button><a aria-label="New tab" href="/i/grok/c/${encodeURIComponent(c.id)}" target="_blank" rel="noopener noreferrer">${icon("icon-arrow-up-right")}</a><button type="button" aria-label="Rename" data-mock-grok="rename">${icon("icon-edit-line")}</button><button type="button" aria-label="Delete" data-mock-grok="delete">${icon("icon-trashcan")}</button></div></div></div></li>`;
+    `<li class="group overflow-hidden" data-mock-row="${c.id}"><div class="relative flex h-12 items-center gap-2 overflow-hidden rounded-xl px-3"><a href="/i/grok?conversation=${encodeURIComponent(c.id)}" class="static flex min-w-0 flex-1 items-center gap-2">${c.starred ? icon("icon-pin-fill") : ""}<span class="text-primary min-w-0 truncate text-[15px]">${esc(c.title)}</span>${c.id === current ? '<span class="border-normal text-secondary">Current</span>' : ""}</a><div class="grid shrink-0 items-center justify-items-end"><span class="text-secondary col-start-1 row-start-1 text-[13px]">${esc(c.age)}</span><div class="pointer-events-none relative z-[2] col-start-1 row-start-1 flex items-center"><button type="button" aria-label="${c.starred ? "Unpin" : "Pin"}" data-mock-grok="${c.starred ? "unpin" : "pin"}">${icon(c.starred ? "icon-pin-off" : "icon-pin")}</button><a aria-label="New tab" href="/i/grok?conversation=${encodeURIComponent(c.id)}" target="_blank" rel="noopener noreferrer">${icon("icon-arrow-up-right")}</a><button type="button" aria-label="Rename" data-mock-grok="rename">${icon("icon-edit-line")}</button><button type="button" aria-label="Delete" data-mock-grok="delete">${icon("icon-trashcan")}</button></div></div></div></li>`;
   const list = groups
     .filter(([, cs]) => cs.length > 0)
     .map(
@@ -326,13 +326,10 @@ const modelMenu = (grok: MockGrok) =>
   ).join("")}</div>`;
 
 /**
- * Mock X's Grok page for `path` (and its `conversation` query, X's own URL after a new chat's
- * first send): X's header, the open conversation or a new chat, and X's composer.
+ * Mock X's Grok page for its `conversation` query: X's header, the open conversation or a new chat,
+ * and X's composer.
  */
-export function grokPage(grok: MockGrok, path: string, conversation: string | null) {
-  const id = path.startsWith("/i/grok/c/")
-    ? decodeURIComponent(path.slice("/i/grok/c/".length))
-    : conversation;
+export function grokPage(grok: MockGrok, id: string | null) {
   const c = id === null ? null : (grok.conversations.find((x) => x.id === id) ?? null);
   const busy = c?.turns.some((t) => t.streaming) === true;
   const open = id !== null;
