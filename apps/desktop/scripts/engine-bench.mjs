@@ -748,12 +748,15 @@ const benchmarks = [
           );
         });
       await go(`#/post/${post.id}/activity?h=${post.handle}&tab=quotes`);
+      // Until X's page gets there, both sides still show the search's posts, which match too.
+      if (!(await until(async () => (await enginePath()).endsWith(`/status/${post.id}/quotes`))))
+        return false;
       const quotes = await same(
         `[...document.querySelectorAll("main article[data-post]")].slice(0, 2).map((a) => a.dataset.post)`,
         `[...document.querySelectorAll("article")].slice(0, 2).map((a) => a.querySelector('a[href*="/status/"] time')?.parentElement.getAttribute("href")?.split("/status/")[1])`,
         2,
       );
-      if (!quotes || !(await enginePath()).endsWith(`/status/${post.id}/quotes`)) return false;
+      if (!quotes) return false;
       await app(
         `[...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === "Reposts")?.click(), true`,
       );
