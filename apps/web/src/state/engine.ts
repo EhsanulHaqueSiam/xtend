@@ -50,6 +50,8 @@ import type {
 } from "@xtend/contracts";
 import * as Atom from "effect/reactivity/Atom";
 
+import { isElectron } from "../env";
+
 /**
  * What the X engine (the off-screen x.com webview) has shown, for Xtend's own X screens: every
  * post and person by id, and per surface what X listed there in X's order. Fed by the desktop's
@@ -2335,8 +2337,9 @@ export const updateEngine = (change: (state: EngineState) => EngineState) =>
   (current = change(current));
 
 // The engine benchmark (apps/desktop/scripts/engine-bench.mjs) reads the store through DevTools,
-// and empties a surface first so a check sees what X sends now, not what an earlier run left.
-if (import.meta.env.DEV && typeof window !== "undefined") {
+// and empties a surface first so a check sees what X sends now, not what an earlier run left. In the
+// desktop always: nightlies are benched as installed.
+if (typeof window !== "undefined" && (import.meta.env.DEV || isElectron)) {
   Reflect.set(window, "__xtendEngine", () => current);
   Reflect.set(window, "__xtendEngineReset", (surface: AnySurface) =>
     updateEngine((s) => resetSurface(s, surface)),

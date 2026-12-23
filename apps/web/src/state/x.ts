@@ -8,6 +8,7 @@ import {
 } from "@xtend/contracts";
 import * as Atom from "effect/reactivity/Atom";
 
+import { isElectron } from "../env";
 import type { FollowingSort } from "./engine";
 
 /**
@@ -3108,5 +3109,5 @@ export const loadNewPosts = () => {
 };
 
 // DevTools keys skip main's before-input-event, so the engine benchmark presses ⌘R through this.
-if (import.meta.env.DEV && typeof window !== "undefined")
+if (typeof window !== "undefined" && (import.meta.env.DEV || isElectron))
   Reflect.set(window, "__xtendRefresh", refreshScreen);
