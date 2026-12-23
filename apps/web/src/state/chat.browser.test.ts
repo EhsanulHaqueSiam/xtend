@@ -59,7 +59,7 @@ const CONVERSATION = `<div data-testid="dm-container"><div data-testid="dm-conve
       "<div><button><div><span>👍</span></div><span>2</span></button><button><div><span>❤️</span></div></button></div>",
     )}
   </div></div></div>`;
-const PIN = `<div><h1 data-testid="pin-title">Enter your passcode</h1><div data-testid="pin-code-input-container"><input><input><input><input></div></div>`;
+const PIN = pinScreen("Enter Passcode", "", true);
 
 /** Draws `markup` at the end of X's chat root, as X adds a dialog to it. */
 const addTo = (root: ShadowRoot, markup: string) =>

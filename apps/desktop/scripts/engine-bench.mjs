@@ -2850,9 +2850,9 @@ const benchmarks = [
         const x = await engine(`(() => {
           const roots = [...document.querySelectorAll('[data-testid^="xchatEmbed"]')].flatMap((h) => (h.shadowRoot ? [h.shadowRoot] : []));
           const count = (s) => roots.reduce((n, r) => n + r.querySelectorAll(s).length, 0);
-          return { pin: count('[data-testid="pin-title"], [data-testid="pin-onboarding-title"]'), digits: count('[data-testid="pin-code-input-container"] input'), rows: count('[data-testid^="dm-conversation-item-"]'), empty: count('[data-testid="dm-empty-inbox"]') };
+          return { pin: count('[data-testid="pin-title"], [data-testid="pin-onboarding-title"]'), digits: count('[data-testid="pin-code-input-container"] > [aria-hidden="true"] > div'), rows: count('[data-testid^="dm-conversation-item-"]'), empty: count('[data-testid="dm-empty-inbox"]') };
         })()`);
-        // X's passcode screen, drawn natively: as many circles as X's field has inputs, X's page
+        // X's passcode screen, drawn natively: as many circles as X's field has boxes, X's page
         // off screen. Nothing is typed.
         if (x.pin > 0) {
           const drawn = await app(
