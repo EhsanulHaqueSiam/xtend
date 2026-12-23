@@ -44,8 +44,9 @@ it("asks X for more at the list's end only while the column has nothing to scrol
     // A list past the screen: reaching its end with no scroll of the reader's asks nothing.
     {
       await using screen = await render(<Column tall={3000} />, { service: {} });
+      using _timers = fakeTimers();
       await screen.getByRole("button", { name: "end reached" }).click();
-      await screen.getByRole("button", { name: "end reached" }).click();
+      await vi.advanceTimersByTimeAsync(5_000);
       expect(asks).toEqual([]);
     }
     // The window grows past the list: the end held back asks now, as nothing is left to scroll.
@@ -60,6 +61,50 @@ it("asks X for more at the list's end only while the column has nothing to scrol
     // A short list, with nothing to scroll, asks so X fills the screen.
     await using screen = await render(<Column tall={100} />, { service: {} });
     await screen.getByRole("button", { name: "end reached" }).click();
+    await expect.poll(() => asks.length).toBe(1);
+  } finally {
+    registerXWebview(null);
+  }
+});
+
+it("opens a list that starts with a short row without asking X for its next page", async () => {
+  const asks: Array<string> = [];
+  registerXWebview({
+    loadURL: async () => {},
+    getURL: () => "https://x.com/explore",
+    executeJavaScript: (code: string) => (
+      code.includes("__xtendScroll") && asks.push(code),
+      Promise.resolve(false)
+    ),
+  } as unknown as XWebview);
+  markXReady();
+  try {
+    // Virtuoso sizes every row by the first until it draws them: 13 rows of 20 px would fit.
+    await using screen = await render(
+      <div style={{ height: 900 }}>
+        {/* This file loads no stylesheet: the column scrolls and its rail adds no height, as in the app. */}
+        <style>
+          {"[data-virtuoso-scroller] { height: 900px; overflow-y: auto; } aside { display: none; }"}
+        </style>
+        <XColumn header={null}>
+          <XRows
+            waitKey="explore"
+            items={Array.from({ length: 13 }, (_, i) => `row ${i}`)}
+            rowKey={(r) => r}
+            row={(r) => <p style={{ height: r === "row 0" ? 20 : 120, margin: 0 }}>{r}</p>}
+            empty="Loading"
+            onReopen={() => {}}
+          />
+        </XColumn>
+      </div>,
+      { service: {} },
+    );
+    const scroller = document.querySelector<HTMLElement>("[data-virtuoso-scroller]")!;
+    await expect.element(screen.getByText("row 12", { exact: true })).toBeInTheDocument();
+    await expect.poll(() => scroller.scrollHeight).toBeGreaterThan(1400);
+    expect(asks).toEqual([]);
+    // The reader's own scroll still asks, once.
+    scroller.scrollTo({ top: 400, behavior: "instant" });
     await expect.poll(() => asks.length).toBe(1);
   } finally {
     registerXWebview(null);

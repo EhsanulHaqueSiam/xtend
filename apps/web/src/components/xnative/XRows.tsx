@@ -128,9 +128,23 @@ export function useMore(
     return () => seen.disconnect();
     // eslint-disable-next-line react/exhaustive-effect-dependencies -- `scrolls` reads only `scroller`.
   }, [scroller]);
+  // Virtuoso reports the end, and sizes the column, from estimated heights until it has measured
+  // the rows: judged by those, a long list looks short as it opens. The next frame has the rows
+  // themselves, so the end counts only if the last one is really on screen.
+  const pastScreen = () => {
+    const last = [...(scroller?.querySelectorAll("[data-index]") ?? [])].at(-1);
+    return (
+      last !== undefined &&
+      last.getBoundingClientRect().bottom > scroller!.getBoundingClientRect().bottom + 1
+    );
+  };
   return () => {
-    held.current = scrolls();
-    if (!held.current) ask(true);
+    const { signal } = live.current;
+    requestAnimationFrame(() => {
+      if (signal.aborted || shown.current !== key) return;
+      held.current = scrolls() || pastScreen();
+      if (!held.current) latest.current(true);
+    });
   };
 }
 
