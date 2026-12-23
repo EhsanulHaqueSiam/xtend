@@ -165,6 +165,35 @@ export function Avatar({
 export const duration = (ms: number) =>
   `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
+/** A photo or GIF as a button that opens the viewer, named as X names it; as is inside a quote. */
+function OpensViewer({
+  m,
+  fill,
+  onView,
+  children,
+}: {
+  readonly m: EngineMedia;
+  readonly fill: boolean;
+  /** Undefined inside a quote, where a click opens the quoted post, not the viewer. */
+  readonly onView: (() => void) | undefined;
+  readonly children: ReactNode;
+}) {
+  if (onView === undefined) return children;
+  return (
+    <button
+      type="button"
+      aria-label={m.altText ?? (m.kind === "gif" ? "GIF" : "Image")}
+      className={cn(
+        "block w-full cursor-zoom-in -outline-offset-2 focus-visible:outline-2 focus-visible:outline-[#1d9bf0]",
+        fill && "h-full",
+      )}
+      onClick={onView}
+    >
+      {children}
+    </button>
+  );
+}
+
 function MediaItem({
   m,
   fill,
@@ -182,14 +211,9 @@ function MediaItem({
   if (m.kind === "photo" || m.videoUrl === null)
     return (
       <span className={cn("relative block", fill && "h-full")}>
-        <img
-          src={m.url}
-          alt={m.altText ?? ""}
-          loading="lazy"
-          className={cls}
-          // Inside a quote, a photo opens the quoted post, not the viewer.
-          onClick={still ? undefined : onView}
-        />
+        <OpensViewer m={m} fill={fill} onView={still ? undefined : onView}>
+          <img src={m.url} alt={m.altText ?? ""} loading="lazy" className={cls} />
+        </OpensViewer>
         {m.altText === null ? null : (
           <Tooltip>
             <TooltipTrigger
@@ -224,17 +248,18 @@ function MediaItem({
     return <AutoVideo url={m.videoUrl} poster={m.url} fill={fill} onView={onView} />;
   return (
     <span className={cn("relative block bg-black", fill && "h-full")}>
-      <video
-        src={m.videoUrl}
-        poster={m.url}
-        autoPlay={autoplay}
-        loop
-        muted
-        playsInline
-        preload="metadata"
-        className={cn("block w-full cursor-zoom-in bg-black object-cover", fill && "h-full")}
-        onClick={onView}
-      />
+      <OpensViewer m={m} fill={fill} onView={onView}>
+        <video
+          src={m.videoUrl}
+          poster={m.url}
+          autoPlay={autoplay}
+          loop
+          muted
+          playsInline
+          preload="metadata"
+          className={cn("block w-full bg-black object-cover", fill && "h-full")}
+        />
+      </OpensViewer>
       <span className="absolute bottom-2 left-2 rounded bg-black/70 px-1 text-[11px] font-bold">
         GIF
       </span>

@@ -787,7 +787,7 @@ export function HomeComposer() {
           <button
             type="button"
             disabled={incomplete || busy || pollBlank}
-            className="h-9 cursor-pointer rounded-full bg-foreground px-4 text-[15px] font-bold text-background transition-opacity duration-150 disabled:cursor-default disabled:opacity-50"
+            className="h-9 shrink-0 cursor-pointer rounded-full bg-foreground px-4 text-[15px] whitespace-nowrap font-bold text-background transition-opacity duration-150 disabled:cursor-default disabled:opacity-50"
             onClick={() => void send()}
           >
             {session && !tooLong
