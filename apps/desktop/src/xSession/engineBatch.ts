@@ -2249,10 +2249,9 @@ const INSPIRATION_ID = "Timeline:\x0c\x00\xca";
 const FILTER_WORD = /^[A-Za-z-]{1,40}$/;
 
 /**
- * X's Inspiration (Creator Studio's top posts) names its filters inside the timelineId it asks
- * GenericTimelineById for: base64 of "Timeline:" and a thrift struct (field 202) of strings, the
- * engagement (1), language (2) and period (6). Keyed `inspiration:Likes:Daily:en`; an Explore
- * tab's id (field 182) or any shape this does not know is null.
+ * X's Inspiration names its filters in the timelineId: base64 of "Timeline:" and a thrift struct
+ * (field 202) of strings, engagement (1), language (2) or country (3), period (6). Keyed
+ * `inspiration:Likes:Daily:en`, `…:Daily::DEU` or, for neither, `…:Daily:`; other ids are null.
  */
 function inspirationKey(timelineId: string | undefined): string | null {
   let raw: string;
@@ -2272,10 +2271,13 @@ function inspirationKey(timelineId: string | undefined): string | null {
     fields.set(view.getUint16(at + 1), raw.slice(at + 7, at + 7 + length));
     at += 7 + length;
   }
-  const [engagement, language, period] = [fields.get(1), fields.get(2), fields.get(6)];
+  const [engagement, period] = [fields.get(1), fields.get(6)];
+  const [language, country] = [fields.get(2), fields.get(3)];
   return bytes[at] === 0 &&
-    [engagement, period, language].every((v) => v !== undefined && FILTER_WORD.test(v))
-    ? `inspiration:${engagement}:${period}:${language}`
+    engagement !== undefined &&
+    period !== undefined &&
+    [engagement, period, language, country].every((v) => v === undefined || FILTER_WORD.test(v))
+    ? `inspiration:${engagement}:${period}:${language ?? ""}${country === undefined ? "" : `:${country}`}`
     : null;
 }
 

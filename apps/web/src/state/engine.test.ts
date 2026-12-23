@@ -438,12 +438,12 @@ it("files pinned Home tabs, Lists, Communities and Explore tabs under their own 
   ).toEqual([communitySearchSurface("14", "Recency", "ship it")]);
 
   // X's Inspiration lists each set of filters on its own, and its latest answer is what X shows.
-  const weekly = { engagement: "Replies", period: "Weekly", language: "en" };
+  const weekly = { engagement: "Replies", period: "Weekly", language: "", country: "DEU" };
   const answer = (...ids: ReadonlyArray<string>) =>
     batch(
       "GenericTimelineById",
       ids.map((id) => post(id, "2026-10-01T00:00:00Z")),
-      { key: "inspiration:Replies:Weekly:en" },
+      { key: "inspiration:Replies:Weekly::DEU" },
     );
   const inspired = mergeBatch(state, answer("1", "2"));
   expect([

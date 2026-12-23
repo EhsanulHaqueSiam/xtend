@@ -217,20 +217,21 @@ export type GameTab = "Top" | "Latest";
 export const gameSurface = (gameId: string, tab: GameTab) => `sportsGame:${tab}:${gameId}` as const;
 export const gameKey = (gameId: string, league?: EngineGame["league"]) =>
   league === undefined ? gameId : `${league}:${gameId}`;
-/** X's Inspiration filters, as its timelineId names them: Likes, Daily, en. */
+/** X's Inspiration filters, as its timelineId names them: Likes, Daily, and en or DEU ("" for all). */
 export interface Inspiration {
   readonly engagement: string;
   readonly period: string;
   readonly language: string;
+  readonly country: string;
 }
 /** X's Inspiration posts for one set of filters, as the capture keys them. */
 export const inspirationSurface = (f: Inspiration) =>
-  `inspiration:${f.engagement}:${f.period}:${f.language}` as const;
+  `inspiration:${f.engagement}:${f.period}:${f.language}${f.country === "" ? "" : `:${f.country}`}` as const;
 const inspirationOf = ({ op, key }: Pick<EngineBatch, "op" | "key">): Inspiration | null => {
-  const m = /^inspiration:([^:]+):([^:]+):([^:]+)$/.exec(key ?? "");
+  const m = /^inspiration:([^:]+):([^:]+):([^:]*)(?::([^:]+))?$/.exec(key ?? "");
   return op !== "GenericTimelineById" || m === null
     ? null
-    : { engagement: m[1]!, period: m[2]!, language: m[3]! };
+    : { engagement: m[1]!, period: m[2]!, language: m[3]!, country: m[4] ?? "" };
 };
 
 const PROFILE_OPS: Readonly<Record<string, ProfileTab>> = {

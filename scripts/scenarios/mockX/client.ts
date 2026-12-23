@@ -92,7 +92,7 @@ const SCRIPT = String.raw`
   };
   const pageTab = (path) => {
     const kind = inPage(path);
-    if (kind === "inspiration") return localStorage.getItem("mockx:tab:inspiration") || "Likes:Daily";
+    if (kind === "inspiration") return localStorage.getItem("mockx:tab:inspiration") || "Likes:Daily:en:";
     if (kind === "analytics") {
       const p = path.split("?")[0];
       return (localStorage.getItem("mockx:tab:analytics:" + p) || "7D") + ":" + (localStorage.getItem("mockx:metric:" + p) || "Likes") + ":" + (localStorage.getItem("mockx:window:" + p) || "OneDay");
@@ -1103,10 +1103,22 @@ const SCRIPT = String.raw`
     jfPress.down = jfPress.up = null;
     if (!pressed) return;
     const [filter, id] = el.dataset.jf.split(":");
-    if (filter === "language") return;
     log("jf:" + el.textContent.trim());
-    const [engagement, period] = pageTab(here()).split(":");
-    localStorage.setItem("mockx:tab:inspiration", filter === "period" ? engagement + ":" + id : id + ":" + period);
+    const sheet = document.querySelector("[data-jf-sheet]");
+    if (filter === "sheet") return void (sheet.hidden = !sheet.hidden);
+    if (filter === "tab") {
+      for (const rows of sheet.querySelectorAll("[data-jf-rows]")) rows.hidden = rows.dataset.jfRows !== id;
+      return;
+    }
+    const now = pageTab(here()).split(":");
+    const next = { engagement: now[0], period: now[1], language: now[2], country: now[3] };
+    // The row already picked does nothing, and leaves the sheet open; a country ends the language.
+    if (next[filter] === id) return;
+    if (filter === "country") next.language = "";
+    if (filter === "language") next.country = "";
+    next[filter] = id;
+    sheet.hidden = true;
+    localStorage.setItem("mockx:tab:inspiration", [next.engagement, next.period, next.language, next.country].join(":"));
     void show();
   });
 

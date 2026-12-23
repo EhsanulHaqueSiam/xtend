@@ -525,25 +525,29 @@ export const INSPIRATION_URL = "https://x.com/i/jf/creators/inspiration/top_post
 
 /** Inspiration presses in the order asked, and per filter group the latest one asked. */
 let inspirationPresses: Promise<unknown> = Promise.resolve();
-const inspirationLatest = new Map<"period" | "engagement", object>();
+type InspirationGroup = "period" | "engagement" | "country" | "language";
+const inspirationLatest = new Map<string, object>();
+/** X's tab in the sheet under its audience pill, per kind of row. */
+const INSPIRATION_TABS = { country: "Country", language: "Language" } as const;
 
 /**
- * Presses X's Inspiration filter `label` (Last 7d, Most Replies) once `loaded` settles and X has
- * drawn it, while the engine shows that page and the screen has not let it go (`signal`). Presses
- * run one at a time; only a later pick in the same `group` drops one still waiting its turn.
- * X's Creator Studio buttons answer a pointer's whole press, not click().
+ * Presses X's Inspiration filter `label` once X has drawn it, one press at a time; a later pick in
+ * its group drops one still waiting. X's buttons there answer a pointer's whole press, not click().
+ * X keeps a country or a language: one group, whose rows are in the sheet under X's audience pill.
  */
 export const xPickInspiration = (
-  group: "period" | "engagement",
+  group: InspirationGroup,
   label: string,
   loaded: Promise<unknown>,
   signal: AbortSignal,
 ) => {
   const mine = {};
-  inspirationLatest.set(group, mine);
+  const tab = group === "country" || group === "language" ? INSPIRATION_TABS[group] : null;
+  const slot = tab === null ? group : "audience";
+  inspirationLatest.set(slot, mine);
   const press = inspirationPresses.then(async () => {
     await loaded;
-    if (signal.aborted || inspirationLatest.get(group) !== mine) return false;
+    if (signal.aborted || inspirationLatest.get(slot) !== mine) return false;
     const run = await nextRun();
     // A full load of X's page under the script leaves it pending for good: leaving the screen or
     // X's next page load ends the wait, as a press not done, so the queue goes on.
@@ -558,19 +562,37 @@ export const xPickInspiration = (
       signal.addEventListener("abort", abandon);
       if (signal.aborted) abandon();
       void xRun(`(async () => {
-    for (let i = 0; i < 40 && ${stillMine(run)}; i++) {
-      const button = location.pathname === ${JSON.stringify(new URL(INSPIRATION_URL).pathname)}
-        ? [...document.querySelectorAll('button[type="button"]')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})
-        : undefined;
-      if (button !== undefined) {
-        for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"])
-          button.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, pointerType: "mouse" }));
-        button.click();
-        return true;
+    const label = ${JSON.stringify(label)}, tab = ${JSON.stringify(tab)};
+    const text = (b) => b.textContent.trim();
+    const drawn = (b) => b.getBoundingClientRect().height > 0;
+    // X writes a row's emoji before its label with no space, and the pill's with one.
+    const bare = (b) => text(b).replace(/^(?:\\p{RI}{2}|💬|🌎)/u, "");
+    const press = (button) => {
+      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"])
+        button.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, pointerType: "mouse" }));
+      button.click();
+    };
+    const steps = tab === null
+      ? [(b) => text(b) === label]
+      : [
+          (b) => drawn(b) && /^(?:\\p{RI}{2}|💬|🌎) \\S+$/u.test(text(b)),
+          (b) => drawn(b) && text(b) !== tab && bare(b) === tab,
+          (b) => drawn(b) && bare(b) === label,
+        ];
+    const buttons = () => [...document.querySelectorAll('button[type="button"]')];
+    // A sheet a cut-off press left open: the pill would close it.
+    if (tab !== null && buttons().some(steps[1])) steps.shift();
+    for (const step of steps) {
+      let button;
+      for (let i = 0; i < 40 && ${stillMine(run)} && button === undefined; i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, 150));
+        if (location.pathname === ${JSON.stringify(new URL(INSPIRATION_URL).pathname)})
+          button = buttons().find(step);
       }
-      await new Promise((r) => setTimeout(r, 150));
+      if (button === undefined) return false;
+      press(button);
     }
-    return false;
+    return true;
   })()`).then((pressed) => done(pressed === true));
     });
   });
