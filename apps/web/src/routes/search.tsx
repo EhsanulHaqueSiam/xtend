@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -7,12 +7,21 @@ import { AdvancedSearch } from "../components/xnative/AdvancedSearch";
 import { ListRow } from "../components/xnative/ListRow";
 import { MediaGrid } from "../components/xnative/MediaGrid";
 import { SaveSearch } from "../components/xnative/SaveSearch";
+import { SortMenu } from "../components/xnative/SortMenu";
 import { SearchSuggest } from "../components/xnative/SearchSuggest";
 import { Timeline } from "../components/xnative/Timeline";
 import { XColumn, XSearchBar, XTabs } from "../components/xnative/XColumn";
 import { UserRow, XRows } from "../components/xnative/XRows";
-import { at, engineAtom, type SearchProduct, searchSurface } from "../state/engine";
-import { xGo, xNavigate } from "../state/x";
+import {
+  at,
+  engineAtom,
+  LATEST_SORTS,
+  type LatestSort,
+  type SearchProduct,
+  searchSurface,
+  updateEngine,
+} from "../state/engine";
+import { xGo, xNavigate, xPickLatestSort } from "../state/x";
 
 const KINDS = [
   { id: "top", label: "Top" },
@@ -66,7 +75,11 @@ function SearchScreen() {
   // oxlint-disable-next-line xtend/no-unreasoned-state-sync -- moves the engine (the session view) to this screen's X page while it is open.
   useEffect(open, [open]);
   // Each query and tab has its own key, so a search X still holds shows at once.
-  const surface = searchSurface(PRODUCT[f], q);
+  // Latest shows the sort X shows it in now; each sort is its own list.
+  const surface = searchSurface(
+    f === "latest" && engine.latestSort === "Relevant" ? "LatestRelevant" : PRODUCT[f],
+    q,
+  );
   const savedQuery = q.trim();
   const header = (
     <>
@@ -106,6 +119,11 @@ function SearchScreen() {
         tabs={KINDS}
         value={f}
         onChange={(next) => void navigate({ to: "/search", search: { q, f: next } })}
+        menu={
+          f === "latest" && q !== "" && engine.latestSort !== null ? (
+            <SortLatest value={engine.latestSort} />
+          ) : undefined
+        }
       />
     </>
   );
@@ -156,6 +174,16 @@ function SearchScreen() {
       onReopen={reload}
     />
   );
+}
+
+function SortLatest({ value }: { readonly value: LatestSort }) {
+  const setEngine = useAtomSet(engineAtom);
+  // X may show a sort it fetched before from its own cache: its taking the press says it shows now.
+  const pick = (sort: LatestSort) =>
+    void xPickLatestSort(sort).then(
+      (took) => took && setEngine(updateEngine((s) => ({ ...s, latestSort: sort }))),
+    );
+  return <SortMenu label="Sort Latest" sorts={LATEST_SORTS} value={value} onPick={pick} />;
 }
 
 export const Route = createFileRoute("/search")({

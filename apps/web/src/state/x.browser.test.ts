@@ -30,6 +30,7 @@ import {
   xPickCommunityTab,
   xPickHomeTab,
   xPickFollowingSort,
+  xPickLatestSort,
   xPickInspiration,
   xPickAnalyticsRange,
   xAnalyticsSelected,
@@ -173,7 +174,11 @@ it("follows the person asked for, waiting past another person's button drawn fir
 });
 
 /** X reflects the active menu on its caret, including when a delayed dropdown replaces another. */
-const drawMenu = (caret: Element, rows: Record<string, () => void>) => {
+const drawMenu = (
+  caret: Element,
+  rows: Record<string, () => void>,
+  role: "menuitem" | "menuitemradio" = "menuitem",
+) => {
   for (const other of document.querySelectorAll('[aria-expanded="true"]'))
     other.setAttribute("aria-expanded", "false");
   for (const menu of document.querySelectorAll("[data-fake-menu]")) menu.remove();
@@ -184,14 +189,14 @@ const drawMenu = (caret: Element, rows: Record<string, () => void>) => {
   layer.innerHTML = `<div style="height:10px"></div><div role="menu"><div data-testid="Dropdown">${Object.keys(
     rows,
   )
-    .map((row) => `<div role="menuitem">${row}</div>`)
+    .map((row) => `<div role="${role}">${row}</div>`)
     .join("")}</div></div>`;
   const close = () => {
     layer.remove();
     if (caret.hasAttribute("aria-expanded")) caret.setAttribute("aria-expanded", "false");
   };
   layer.firstElementChild!.addEventListener("click", close);
-  for (const item of layer.querySelectorAll('[role="menuitem"]'))
+  for (const item of layer.querySelectorAll(`[role="${role}"]`))
     item.addEventListener("click", () => {
       close();
       rows[item.textContent!]!();
@@ -433,6 +438,47 @@ it("sorts Home's Following through X's arrow beside its open Following tab, neve
     draw("For you");
     expect(await sort("Popular")).toBe(false);
     expect(sorted).toEqual(["Recent"]);
+  } finally {
+    history.replaceState(null, "", start);
+  }
+});
+
+it("sorts a search's Latest through X's open Latest tab, which is itself the menu's button", async () => {
+  using _clock = fakeTimers();
+  const start = location.pathname + location.search;
+  const sorted: Array<string> = [];
+  const draw = (open: string) => {
+    document.body.innerHTML = `<nav role="tablist">${["Top", "Latest", "People"]
+      .map(
+        (t) =>
+          `<div role="presentation"><div role="tab" aria-selected="${t === open}"${t === "Latest" && t === open ? ' aria-haspopup="menu" aria-expanded="false"' : ""}>${t} </div></div>`,
+      )
+      .join("")}</nav>`;
+    const tab = document.querySelector('[aria-haspopup="menu"]');
+    tab?.addEventListener("click", () =>
+      drawMenu(
+        tab,
+        {
+          Relevant: () => sorted.push("Relevant"),
+          "Most recent": () => sorted.push("Most recent"),
+        },
+        "menuitemradio",
+      ),
+    );
+  };
+  inThisPage();
+  history.replaceState(null, "", "/search?q=react&f=live");
+  try {
+    for (const [open, took] of [
+      ["Latest", true],
+      ["Top", false],
+    ] as const) {
+      draw(open);
+      const step = xPickLatestSort("Most recent");
+      await vi.runAllTimersAsync();
+      expect(await step).toBe(took);
+    }
+    expect(sorted).toEqual(["Most recent"]);
   } finally {
     history.replaceState(null, "", start);
   }

@@ -43,7 +43,7 @@ article, .user, [data-testid="trend"], [data-testid="listCell"] { display: block
 .empty { padding: 32px; }
 #layers .mask { position: fixed; inset: 0; }
 #layers [role="menu"] { position: fixed; background: #000; box-shadow: 0 0 12px #fff3; border-radius: 12px; min-width: 260px; }
-#layers [role="menuitem"] { padding: 12px 16px; cursor: pointer; }
+#layers :is([role="menuitem"], [role="menuitemradio"]) { padding: 12px 16px; cursor: pointer; }
 #layers [role="menuitem"]:hover { background: #16181c; }
 .dialog { position: fixed; inset: 10% 20%; background: #000; border: 1px solid #333; border-radius: 16px; padding: 16px; overflow: auto; }
 .dialog.route { inset: 5% 10%; }
@@ -84,6 +84,7 @@ const SCRIPT = String.raw`
   const inPage = (path) => {
     const p = path.split("?")[0];
     if (p === "/i/jf/creators/inspiration/top_posts") return "inspiration";
+    if (p === "/search" && new URLSearchParams(path.split("?")[1]).get("f") === "live") return "latest";
     if (p === "/i/account_analytics" || p.startsWith("/i/account_analytics/")) return "analytics";
     // A Community's Top, Latest and Media, its last pick kept per Community as X does.
     if (/^\/i\/communities\/\d+$/.test(p)) return "community:" + p.split("/")[3];
@@ -99,6 +100,7 @@ const SCRIPT = String.raw`
     }
     if (kind?.startsWith("community:")) return localStorage.getItem("mockx:tab:" + kind) || "";
     if (kind === "radar") return radarTab;
+    if (kind === "latest") return localStorage.getItem("mockx:sort:latest") || "LatestRelevant";
     const tab = kind === null ? "" : localStorage.getItem("mockx:tab:" + kind) || (kind === "home" ? "forYou" : kind === "game" ? "Top" : "Likes");
     // Home's Following carries its sort, so each sort is its own page and fetch.
     return kind === "home" && tab === "following" && localStorage.getItem("mockx:sort:following") === "popular" ? "following:popular" : tab;
@@ -777,6 +779,10 @@ const SCRIPT = String.raw`
       localStorage.setItem("mockx:sort:following", step.followingSort);
       void show();
     }
+    if (step.latestSort !== undefined) {
+      localStorage.setItem("mockx:sort:latest", step.latestSort);
+      void show();
+    }
   }
 
   /** X's dropdown under the trigger: a mask beside the menu closes it, as on x.com. */
@@ -802,7 +808,8 @@ const SCRIPT = String.raw`
     list.dataset.testid = "Dropdown";
     for (const row of rows) {
       const item = document.createElement("div");
-      item.setAttribute("role", "menuitem");
+      // X marks the rows of Latest's sort as radios.
+      item.setAttribute("role", row.latestSort === undefined ? "menuitem" : "menuitemradio");
       item.tabIndex = 0;
       if (row.testid) item.dataset.testid = row.testid;
       item.textContent = row.label;

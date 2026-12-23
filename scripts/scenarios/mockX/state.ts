@@ -578,6 +578,9 @@ export function createMockState(options: MockOptions = {}) {
       const named = all.filter((l) => words.some((w) => l.name.toLowerCase().includes(w)));
       return page("SearchTimeline", k, [], { lists: named.length > 0 ? named : all });
     }
+    // Relevant orders the newest differently: here, the same posts with the first moved last.
+    if (product === "LatestRelevant")
+      return page("SearchTimeline", k, [...found.slice(1), ...found.slice(0, 1)]);
     if (product === "Latest")
       return page(
         "SearchTimeline",

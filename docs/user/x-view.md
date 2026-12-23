@@ -20,7 +20,8 @@ Xtend's player, one at a time, with speed, fullscreen and picture in picture eve
 A click on a photo, video or GIF opens it full window, as on X. Search takes X's operators
 (`from:`, `min_faves:`, `filter:media`), or writes them for you: the sliders button beside the
 search box (or **Advanced search** in the command palette) opens X's advanced search form,
-filled from the search you have open.
+filled from the search you have open. The arrow beside **Latest** sorts it **Relevant** (X's
+default) or **Most recent**.
 
 New posts never jump in while you read: they wait behind the blue **Show N posts**. To get them,
 click Home (or the tab you are on) again, press `.`, or pull down at the top with two fingers;
