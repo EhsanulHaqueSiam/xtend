@@ -1,4 +1,10 @@
-import { ComposeError, type DraftPatch, type EngineGif, type EngineUser } from "@xtend/contracts";
+import {
+  ComposeError,
+  type DraftPatch,
+  type EngineGif,
+  type EngineUser,
+  MEDIA_UPLOAD_MAX_BYTES,
+} from "@xtend/contracts";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -315,6 +321,48 @@ it("shows the full API price before scheduling a thread in the account's time zo
   ]);
   await expect.element(screen.getByLabelText("Post text")).toHaveValue("");
   expect(screen.router?.state.location.pathname).toBe("/");
+});
+
+it("schedules a post with media at a price that covers its upload, unless the X API would refuse a file", async () => {
+  const { log, service } = setup();
+  await using screen = await render(<HomeComposer />, {
+    service: {
+      ...service,
+      "settings.get": () => Effect.succeed({ ...settings, timeZone: "Asia/Dhaka" }),
+      "plan.schedule": ({ id, at }) =>
+        Effect.sync(() => {
+          log.push(`schedule ${id} ${at}`);
+          return draft(id, "queued", { scheduledAt: at });
+        }),
+    },
+  });
+  using _time = fakeTimers({ now: new Date("2026-12-01T00:00:00Z"), shouldAdvanceTime: true });
+  const files = screen.getByLabelText("Media files");
+  const schedule = screen.getByRole("button", { name: "Schedule", exact: true });
+  await userEvent.fill(screen.getByLabelText("Post text"), "With a photo");
+  const big = new File([new Uint8Array(MEDIA_UPLOAD_MAX_BYTES + 1)], "big.png", {
+    type: "image/png",
+  });
+  await userEvent.upload(files, [png("a.png"), big]);
+  await userEvent.click(schedule);
+  await expect.element(page.getByText(/takes images up to 5 MB/)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Confirm" })).toBeDisabled();
+  await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+
+  await userEvent.click(screen.getByRole("button", { name: "Remove big.png" }));
+  await userEvent.click(schedule);
+  const confirm = page.getByRole("button", { name: /Confirm.*\$/ });
+  await expect.element(confirm).toHaveTextContent(`Confirm${usd(rates.post + rates.mediaUpload)}`);
+  await userEvent.fill(page.getByLabelText("Date", { exact: true }), "2026-12-02");
+  await userEvent.fill(page.getByLabelText("Time", { exact: true }), "09:30");
+  expect(log).toEqual([]);
+  await userEvent.click(confirm);
+  await expect
+    .poll(() => log)
+    .toEqual(["media h1 image a.png", "schedule h1 2026-12-02T03:30:00.000Z"]);
+  await expect
+    .element(screen.getByRole("list", { name: "Attached media" }))
+    .not.toBeInTheDocument();
 });
 
 it("frees picked files when the box goes away with them", async () => {
