@@ -350,10 +350,11 @@ test("Your own post's views and X's ... row open Post Analytics natively, with t
     .locator(`main [data-post="${yours.postId}"] button[aria-label="View post analytics"]`)
     .click();
   await expect.poll(enginePath).toBe(page);
+  // Four: X draws link clicks only on a post with a link, and this one has none.
   await expect
     .poll(async () => {
       const ours = await numbers();
-      return ours.length === 5 && JSON.stringify(ours) === JSON.stringify(await xNumbers());
+      return ours.length === 4 && JSON.stringify(ours) === JSON.stringify(await xNumbers());
     })
     .toBe(true);
   expect((await numbers())[0]).toEqual([

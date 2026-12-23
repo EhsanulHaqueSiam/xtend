@@ -76,6 +76,8 @@ export function PostAnalytics({
   const openPost = useOpenPost();
   const post = engine.posts.get(postId);
   const counted = engine.analytics.get(postId);
+  // X counts link clicks for every post, and draws them only on one with a link.
+  const links = post !== undefined && (post.card !== null || /https?:\/\//.test(post.text));
   return (
     <>
       {post === undefined ? null : (
@@ -89,19 +91,21 @@ export function PostAnalytics({
         <XEmpty key={postId} empty="Loading the post's analytics from X." onReopen={onReopen} />
       ) : (
         <dl data-x="analytics" className="grid grid-cols-3 gap-x-4 gap-y-5 px-4 py-4">
-          {METRICS.map(([metric, label], i) => (
-            <div key={metric} className={cn(i === 0 && "row-span-2")}>
-              <dt className="text-[13px] text-[#71767b]">{label}</dt>
-              <dd
-                className={cn(
-                  "font-bold tabular-nums",
-                  i === 0 ? "text-[31px] leading-9" : "text-[20px] leading-7",
-                )}
-              >
-                {(counted[metric] ?? 0).toLocaleString("en")}
-              </dd>
-            </div>
-          ))}
+          {METRICS.filter(([metric]) => metric !== "LinkClicks" || links).map(
+            ([metric, label], i) => (
+              <div key={metric} className={cn(i === 0 && "row-span-2")}>
+                <dt className="text-[13px] text-[#71767b]">{label}</dt>
+                <dd
+                  className={cn(
+                    "font-bold tabular-nums",
+                    i === 0 ? "text-[31px] leading-9" : "text-[20px] leading-7",
+                  )}
+                >
+                  {(counted[metric] ?? 0).toLocaleString("en")}
+                </dd>
+              </div>
+            ),
+          )}
         </dl>
       )}
     </>
