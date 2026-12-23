@@ -13,7 +13,7 @@ import { InspirationTab } from "./InspirationTab";
 /** X's answer for one set of Inspiration filters, as the capture keys it. */
 const answer = (filters: string, post: EnginePost): EngineBatch => ({
   op: "GenericTimelineById",
-  key: `inspiration:${filters}:en`,
+  key: `inspiration:${filters}`,
   cursor: null,
   top: null,
   bottom: null,
@@ -78,9 +78,9 @@ it("draws X's Inspiration as X's page filters it, presses X's own filter for a p
       .toBeVisible();
     expect(scripts.some((s) => s.includes('"/i/jf/creators/inspiration/top_posts"'))).toBe(true);
 
-    bridge.emitEngine(answer("Likes:Daily", today!));
+    bridge.emitEngine(answer("Likes:Daily:en", today!));
     await expect.element(screen.getByText(today!.text)).toBeVisible();
-    await expect.element(screen.getByText("💬 EN")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "💬 EN" })).toBeVisible();
     await expect
       .element(screen.getByRole("tab", { name: "Last 24h" }))
       .toHaveAttribute("aria-selected", "true");
@@ -92,7 +92,7 @@ it("draws X's Inspiration as X's page filters it, presses X's own filter for a p
       .element(screen.getByRole("tab", { name: "Last 7d" }))
       .toHaveAttribute("aria-selected", "true");
     await expect.element(screen.getByText(today!.text)).not.toBeInTheDocument();
-    bridge.emitEngine(answer("Likes:Weekly", week!));
+    bridge.emitEngine(answer("Likes:Weekly:en", week!));
     const card = screen.getByRole("article").filter({ hasText: week!.text });
     await userEvent.hover(card);
     await userEvent.click(card.getByRole("button", { name: "Save", exact: true }));
@@ -105,6 +105,22 @@ it("draws X's Inspiration as X's page filters it, presses X's own filter for a p
     await userEvent.click(screen.getByRole("button", { name: "Most Likes" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Most Replies" }));
     await expect.poll(() => scripts.some((s) => s.includes('"Most Replies"'))).toBe(true);
+    bridge.emitEngine(answer("Replies:Daily:en", today!));
+
+    // A country ends the language, as on X, and its list waits for X's answer.
+    await userEvent.click(screen.getByRole("button", { name: "💬 EN" }));
+    await expect.element(page.getByRole("radio", { name: "English" })).toBeChecked();
+    await userEvent.click(page.getByRole("tab", { name: "Country" }));
+    await userEvent.click(page.getByRole("radio", { name: "Germany" }));
+    await expect.poll(() => scripts.some((s) => s.includes('"Germany"'))).toBe(true);
+    const pill = screen.getByRole("button", { name: "🇩🇪 DEU" });
+    await expect.element(pill).toBeVisible();
+    await expect.element(screen.getByText(today!.text)).not.toBeInTheDocument();
+    bridge.emitEngine(answer("Replies:Daily::DEU", week!));
+    await expect.element(screen.getByText(week!.text)).toBeVisible();
+    await userEvent.click(pill);
+    await userEvent.click(page.getByRole("radio", { name: "All Countries" }));
+    await expect.element(screen.getByRole("button", { name: "🌎 All" })).toBeVisible();
   } finally {
     registerXWebview(null);
   }
