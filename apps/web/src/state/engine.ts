@@ -50,6 +50,8 @@ import type {
 } from "@xtend/contracts";
 import * as Atom from "effect/reactivity/Atom";
 
+import { isElectron } from "../env";
+
 /**
  * What the X engine (the off-screen x.com webview) has shown, for Xtend's own X screens: every
  * post and person by id, and per surface what X listed there in X's order. Fed by the desktop's
@@ -220,20 +222,21 @@ export type GameTab = "Top" | "Latest";
 export const gameSurface = (gameId: string, tab: GameTab) => `sportsGame:${tab}:${gameId}` as const;
 export const gameKey = (gameId: string, league?: EngineGame["league"]) =>
   league === undefined ? gameId : `${league}:${gameId}`;
-/** X's Inspiration filters, as its timelineId names them: Likes, Daily, en. */
+/** X's Inspiration filters, as its timelineId names them: Likes, Daily, and en or DEU ("" for all). */
 export interface Inspiration {
   readonly engagement: string;
   readonly period: string;
   readonly language: string;
+  readonly country: string;
 }
 /** X's Inspiration posts for one set of filters, as the capture keys them. */
 export const inspirationSurface = (f: Inspiration) =>
-  `inspiration:${f.engagement}:${f.period}:${f.language}` as const;
+  `inspiration:${f.engagement}:${f.period}:${f.language}${f.country === "" ? "" : `:${f.country}`}` as const;
 const inspirationOf = ({ op, key }: Pick<EngineBatch, "op" | "key">): Inspiration | null => {
-  const m = /^inspiration:([^:]+):([^:]+):([^:]+)$/.exec(key ?? "");
+  const m = /^inspiration:([^:]+):([^:]+):([^:]*)(?::([^:]+))?$/.exec(key ?? "");
   return op !== "GenericTimelineById" || m === null
     ? null
-    : { engagement: m[1]!, period: m[2]!, language: m[3]! };
+    : { engagement: m[1]!, period: m[2]!, language: m[3]!, country: m[4] ?? "" };
 };
 
 const PROFILE_OPS: Readonly<Record<string, ProfileTab>> = {
@@ -2352,8 +2355,9 @@ export const updateEngine = (change: (state: EngineState) => EngineState) =>
   (current = change(current));
 
 // The engine benchmark (apps/desktop/scripts/engine-bench.mjs) reads the store through DevTools,
-// and empties a surface first so a check sees what X sends now, not what an earlier run left.
-if (import.meta.env.DEV && typeof window !== "undefined") {
+// and empties a surface first so a check sees what X sends now, not what an earlier run left. In the
+// desktop always: nightlies are benched as installed.
+if (typeof window !== "undefined" && (import.meta.env.DEV || isElectron)) {
   Reflect.set(window, "__xtendEngine", () => current);
   Reflect.set(window, "__xtendEngineReset", (surface: AnySurface) =>
     updateEngine((s) => resetSurface(s, surface)),

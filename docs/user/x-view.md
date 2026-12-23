@@ -97,7 +97,8 @@ your account Premium's longer posts.
 each post a reply to the one before. If one fails, the thread opens in Compose, which carries on
 after the posts already on X. The calendar schedules the box: pick a date and time in your
 account's time zone, and Plan posts it through the X API then, at the price **Confirm** shows.
-Media, a GIF, bold or italic and a Community post need your click, so they cannot be scheduled.
+That price includes uploading its media, with images up to 5 MB. A GIF, bold or italic and a
+Community post need your click, so they cannot be scheduled.
 
 **Choose audience** (it reads "Everyone") posts to one of your Communities instead, as on X: the
 list is X's own, in X's order, and once you pick one, "Also share with followers" shares it beyond

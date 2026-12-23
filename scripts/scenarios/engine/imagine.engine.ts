@@ -72,12 +72,17 @@ test("Edit profile's Edit with Imagine: the user's photo edited in Imagine, hand
   // X shows the user's photo, its box edits it, and X's button hands it back.
   await expect.poll(() => box().getAttribute("placeholder")).toBe("Edit image");
   await screen().getByRole("button", { name: "Update Profile" }).waitFor();
+  const picture = () =>
+    screen().getByRole("button", { name: "Imagine picture" }).locator("img").getAttribute("src");
+  const photo = await picture();
 
   await box().fill("Make it a watercolor");
   await screen().getByRole("button", { name: "Send" }).click();
   await expect.poll(() => imagine.writes.at(-1)).toBe("generate Make it a watercolor");
   await expect.poll(made).toBe(true);
   expect(imagine.active).toBe(1);
+  // X's button is off while it works: the user presses it on the picture they asked for.
+  await expect.poll(picture).not.toBe(photo);
 
   // Update Profile: X's Edit profile over the main area, holding the picture Grok made.
   await screen().getByRole("button", { name: "Update Profile" }).click();

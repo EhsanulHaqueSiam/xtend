@@ -4,9 +4,11 @@
  * test. Run with `pnpm --filter xtend test:tear` (Bun on PATH). Nothing reaches treg or X: the
  * HttpClient below holds each request open until an `answer` step says how treg replied.
  */
+// First: it picks the SQLite Bun loads, before anything opens a database.
+import "../../scripts/bun-sqlite.mjs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { TaskHostScheduler } from "@anomaly/tear/host";
-import { assert, choice, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -73,9 +75,8 @@ type Entry =
       readonly call: number;
       readonly tag: string;
       readonly text: string;
-      /** Over the budget counting what treg billed; and counting only what Xtend could know it billed. */
+      /** Over the budget counting what treg billed. */
       readonly overBudget: boolean;
-      readonly overKnown: boolean;
     }
   | {
       readonly kind: "answer";
@@ -103,7 +104,6 @@ interface Call {
   readonly quote: number;
   /** What treg billed; null while open. */
   billed: number | null;
-  cut: boolean;
   readonly answer: Deferred.Deferred<How>;
 }
 
@@ -114,13 +114,6 @@ const SLOTS = [12 * 60 + 20, 12 * 60 + 40, 13 * 60, 13 * 60 + 20].map((minuteOfD
   minuteOfDay,
 }));
 const PLANTED = "claim-always-wins";
-/**
- * Treg's timeout charges a post its quote since treg may have served it, but a cut connection
- * after the request went out charges nothing, though Publisher too treats it as maybe posted.
- * Filed as https://github.com/EhsanulHaqueSiam/xtend/issues/276; masked until it is fixed.
- */
-const CUT_UNBILLED = "cut-connection-not-billed";
-const CUT_UNBILLED_ISSUE = { issue: "#276" };
 
 const decoder = new TextDecoder();
 const decodePost = Schema.decodeUnknownSync(
@@ -208,17 +201,12 @@ class Queue {
       const tag = text.split(" ")[0]!;
       const quote = XClient.postCostUsd(text);
       let committed = 0;
-      let known = 0;
-      for (const c of self.calls.values()) {
-        committed += c.billed ?? c.quote;
-        known += c.cut ? 0 : (c.billed ?? c.quote);
-      }
+      for (const c of self.calls.values()) committed += c.billed ?? c.quote;
       const id = self.calls.size + 1;
       const call: Call = {
         tag,
         quote,
         billed: null,
-        cut: false,
         answer: yield* Deferred.make<How>(),
       };
       self.calls.set(id, call);
@@ -228,7 +216,6 @@ class Queue {
         tag,
         text,
         overBudget: committed + quote > self.budget + 1e-9,
-        overKnown: known + quote > self.budget + 1e-9,
       });
       const how = yield* Deferred.await(call.answer).pipe(
         Effect.onInterrupt(() =>
@@ -239,7 +226,6 @@ class Queue {
         ),
       );
       call.billed = how === "outage" ? 0 : quote;
-      call.cut = how === "cut";
       self.log.push({ kind: "answer", call: id, tag, text, how });
       if (how === "cut")
         return yield* new HttpClientError.HttpClientError({
@@ -562,7 +548,6 @@ export default test<Act, Record<string, never>, { q: typeof queueHost }>({
           "parked-never-posts",
           `${e.tag} went to X after the user unscheduled or deleted it`,
         );
-        if (e.overBudget && !e.overKnown) knownBug(CUT_UNBILLED, CUT_UNBILLED_ISSUE);
         assert(
           !e.overBudget,
           "within-budget",
@@ -632,8 +617,6 @@ export default test<Act, Record<string, never>, { q: typeof queueHost }>({
     const billedUsd = billed.reduce((sum, c) => sum + (c.billed ?? 0), 0);
     const quotedUsd = calls.reduce((sum, c) => sum + c.quote, 0);
     const missing = snap.spend.rows < billed.length || snap.spend.usd < billedUsd - 1e-9;
-    if (missing && snap.spend.rows >= billed.filter((c) => !c.cut).length)
-      knownBug(CUT_UNBILLED, CUT_UNBILLED_ISSUE);
     assert(
       !missing,
       "spend-logged",

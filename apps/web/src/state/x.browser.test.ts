@@ -2272,6 +2272,61 @@ it("presses X's Inspiration filter as a pointer's whole press, only that filter,
   }
 });
 
+it("picks an Inspiration country in the sheet under X's pill, whether or not it is already open", async () => {
+  using _clock = fakeTimers();
+  const pressed: Array<string> = [];
+  // As x.com draws it: closed, the sheet's rows are in the page with no height, and a row's label
+  // can be another tab's word.
+  const draw = (open: boolean) => {
+    const row = (label: string, shown: boolean) =>
+      `<button type="button" style="display:${shown ? "block" : "none"}">${label}</button>`;
+    document.body.innerHTML = [
+      row("💬 EN", true),
+      row("🌎Country", open),
+      row("💬Language", open),
+      row("🇩🇪Germany", false),
+      row("German", open),
+      row("Last 24h", true),
+    ].join("");
+    const buttons = [...document.querySelectorAll("button")];
+    const show = (label: string, on: boolean) => {
+      for (const b of buttons) if (b.textContent === label) b.style.display = on ? "block" : "none";
+    };
+    for (const button of buttons)
+      button.addEventListener("click", () => {
+        pressed.push(button.textContent!);
+        if (button.textContent === "💬 EN")
+          for (const label of ["🌎Country", "💬Language", "German"]) show(label, true);
+        if (button.textContent === "🌎Country") {
+          show("German", false);
+          show("🇩🇪Germany", true);
+        }
+      });
+  };
+  inThisPage(() => `https://x.com${location.pathname}`);
+  const start = location.href;
+  try {
+    history.replaceState(null, "", "/i/jf/creators/inspiration/top_posts");
+    for (const [open, presses] of [
+      [false, ["💬 EN", "🌎Country", "🇩🇪Germany"]],
+      [true, ["🌎Country", "🇩🇪Germany"]],
+    ] as const) {
+      pressed.length = 0;
+      draw(open);
+      const picked = xPickInspiration(
+        "country",
+        "Germany",
+        Promise.resolve(),
+        new AbortController().signal,
+      );
+      await vi.runAllTimersAsync();
+      expect([await picked, pressed]).toEqual([true, presses]);
+    }
+  } finally {
+    history.replaceState(null, "", start);
+  }
+});
+
 it("lets later Inspiration picks run once the screen or X's next page load lets a stuck press go", async () => {
   using _clock = fakeTimers();
   // A full load of X's page under a waiting press script: the webview never settles that script.

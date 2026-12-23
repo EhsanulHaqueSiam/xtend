@@ -350,10 +350,11 @@ test("Your own post's views and X's ... row open Post Analytics natively, with t
     .locator(`main [data-post="${yours.postId}"] button[aria-label="View post analytics"]`)
     .click();
   await expect.poll(enginePath).toBe(page);
+  // Four: X draws link clicks only on a post with a link, and this one has none.
   await expect
     .poll(async () => {
       const ours = await numbers();
-      return ours.length === 5 && JSON.stringify(ours) === JSON.stringify(await xNumbers());
+      return ours.length === 4 && JSON.stringify(ours) === JSON.stringify(await xNumbers());
     })
     .toBe(true);
   expect((await numbers())[0]).toEqual([
@@ -1100,9 +1101,9 @@ test("Search in a Community lists what X finds there, Top and Latest by X's own 
 });
 
 test("Library's Inspiration lists X's top posts, and a pick presses X's own filter on X's page", async () => {
-  const order = (engagement: string, period: string) =>
+  const order = (engagement: string, period: string, language = "en", country = "") =>
     e.mock.state.batchFor("GenericTimelineById", {
-      timelineId: inspirationTimelineId(engagement, period),
+      timelineId: inspirationTimelineId(engagement, period, language, country),
     })!.order;
   const libraryIds = () =>
     e.app
@@ -1135,6 +1136,26 @@ test("Library's Inspiration lists X's top posts, and a pick presses X's own filt
     "press jf:Last 24h",
     "press jf:Most Quotes",
   ]);
+  // A country, then a language, then neither: each through X's own sheet, each X's own list.
+  const [german, filipino, all] = [
+    order("Quotes", "Daily", "", "DEU"),
+    order("Quotes", "Daily", "fil"),
+    order("Quotes", "Daily", ""),
+  ];
+  expect(new Set([quotes, german, filipino, all].map(String)).size).toBe(4);
+  const pick = async (pill: string, tab: string, row: string) => {
+    await e.app.getByRole("button", { name: pill, exact: true }).click();
+    await e.app.getByRole("tab", { name: tab, exact: true }).click();
+    await e.app.getByRole("radio", { name: row, exact: true }).click();
+  };
+  await pick("💬 EN", "Country", "Germany");
+  await expect.poll(libraryIds).toEqual(german);
+  await shot(e.app, "country");
+  await pick("🇩🇪 DEU", "Language", "Filipino");
+  await expect.poll(libraryIds).toEqual(filipino);
+  await pick("💬 FIL", "Language", "All Languages");
+  await expect.poll(libraryIds).toEqual(all);
+  await e.app.getByRole("button", { name: "🌎 All", exact: true }).waitFor();
 });
 
 test("The hub's search lists the Communities X finds, its Top and Latest on X's own pages, and X's line when it finds none", async () => {

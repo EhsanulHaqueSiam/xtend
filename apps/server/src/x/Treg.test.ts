@@ -6,7 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import type { HttpClientRequest } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -18,7 +18,9 @@ import * as Treg from "./Treg.ts";
 import { costOf } from "./Treg.ts";
 
 /** What the fake treg answers next; `never` is a socket that stays open without a reply. */
-let respond: (request: HttpClientRequest.HttpClientRequest) => Effect.Effect<Response> = () =>
+let respond: (
+  request: HttpClientRequest.HttpClientRequest,
+) => Effect.Effect<Response, HttpClientError.HttpClientError> = () =>
   Effect.succeed(new Response("{}"));
 const sent: Array<HttpClientRequest.HttpClientRequest> = [];
 
@@ -201,6 +203,39 @@ describe("Treg.call", () => {
         respond = () => reply(200);
         yield* treg.call(write);
         expect((yield* settings.spendSummary).monthUsd).toBeCloseTo(0.02);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "charges the quote for a connection cut after sending, nothing when it never opened",
+    () =>
+      Effect.gen(function* () {
+        const { treg, settings } = yield* setup;
+        const write = {
+          endpoint: "x/2/tweets",
+          body: { text: "hi" },
+          purpose: "test",
+          expectedCostUsd: 0.01,
+        };
+        const failing = (cause: Error) => (request: HttpClientRequest.HttpClientRequest) =>
+          Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({ request, cause }),
+            }),
+          );
+        // As Node reports them: a refused or unresolved host names the syscall, once per address
+        // tried when there are several; a reset after the request went out names none.
+        const refused = Object.assign(new Error("connect ECONNREFUSED"), { syscall: "connect" });
+        const unresolved = Object.assign(new Error("ENOTFOUND"), { syscall: "getaddrinfo" });
+        for (const cause of [refused, unresolved, new AggregateError([refused, refused])]) {
+          respond = failing(cause);
+          expect((yield* Effect.flip(treg.call(write))).reason).toBe("http");
+        }
+        expect((yield* settings.spendSummary).monthUsd).toBe(0);
+
+        respond = failing(new Error("socket hang up"));
+        expect((yield* Effect.flip(treg.call(write))).reason).toBe("http");
+        expect((yield* settings.spendSummary).monthUsd).toBeCloseTo(0.01);
       }).pipe(Effect.provide(layerTest)),
   );
 });

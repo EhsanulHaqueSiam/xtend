@@ -17,6 +17,7 @@ afterAll(() => e?.close());
 
 const go = (route: string) => e.app.evaluate((hash) => void (location.hash = hash), `#${route}`);
 const enginePath = () => e.engine<string>("location.pathname");
+const engineUrl = () => e.engine<string>("location.pathname + location.search");
 const drawer = () => e.app.getByRole("region", { name: "Grok", exact: true });
 
 test("Explain this post presses X's own Grok button on the post and docks X's answer beside the screen", async () => {
@@ -40,7 +41,7 @@ test("X's images show as X's page draws them, in the answer and in X's Media tab
   await go("/grok");
   const rail = e.app.getByRole("complementary", { name: "Grok rail" });
   await rail.getByRole("button", { name: "Cover image ideas" }).click();
-  await expect.poll(enginePath).toBe("/i/grok/c/c-images");
+  await expect.poll(engineUrl).toBe("/i/grok?conversation=c-images");
   const picture = e.app.locator('main [data-x="grok-answer"] img[alt="A city under twin moons"]');
   await expect.poll(() => picture.getAttribute("src")).toMatch(/^data:image\/jpeg/);
   await rail.getByRole("tab", { name: "Media" }).click();

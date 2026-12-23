@@ -6,21 +6,20 @@
 
 export const icon = (name: string) => `<svg data-icon="${name}"></svg>`;
 
-// X's passcode screens (the embed's share-sheet-dialog): a title over its line, then its field,
-// where X draws a digit (Create, Confirm) or a dot beside each input it holds one for.
+// X's passcode screens (the embed's share-sheet-dialog, as x.com drew them on 2026-12-23): a title
+// over its line, then one input over a box per digit, which X fills with the digit (Create,
+// Confirm) or a dot. The input itself stays empty.
 export const pinScreen = (title: string, held: string, dots: boolean, after = "") =>
-  `<div class="gap-6">${icon("icon-passcode")}<div class="gap-3"><span data-testid="pin-title">${title}</span><span>A personal key that secures your messages.</span></div><div class="items-center"><div class="mt-6"><div role="group" aria-label="Passcode" data-testid="pin-code-input-container">${[
+  `<div class="flex-col items-center"><div class="size-16">${icon("icon-password")}</div><div class="mt-6"><div><div data-testid="pin-title">${title}</div></div><div class="min-h-5"><div><div>A personal key that secures your messages.</div></div></div></div><div class="mt-8"><div class="relative" role="group" aria-label="Passcode" data-testid="pin-code-input-container"><div aria-hidden="true">${[
     0, 1, 2, 3,
   ]
     .map(
       (i) =>
-        `<div class="relative"><input inputmode="numeric" maxlength="1" value=""><div class="absolute">${
-          dots
-            ? `<div class="flex w-full">${held[i] === undefined ? "" : '<div class="rounded-full"></div>'}</div>`
-            : `<span>${held[i] ?? ""}</span>`
-        }</div></div>`,
+        `<div class="grid">${held[i] === undefined ? "" : `<span><span>${dots ? "" : held[i]}</span></span>`}</div>`,
     )
-    .join("")}</div></div>${after}</div></div>`;
+    .join(
+      "",
+    )}<span style="translate: calc(${held.length} * (100% + var(--pin-gap)))"></span></div><input inputmode="numeric" type="text" value="" aria-label="Digit ${Math.min(held.length, 3) + 1} of 4"><span class="sr-only" aria-live="polite">Digit ${Math.min(held.length, 3) + 1} of 4</span></div></div>${after}</div>`;
 export const WELCOME = `<div class="max-w-sm"><span data-testid="pin-onboarding-title">Welcome to the new X Chat</span><div class="gap-6">${[
   [
     "icon-dms-lock",
@@ -87,33 +86,26 @@ export const CONFIRM = `<div role="dialog" aria-labelledby="c-title" aria-descri
 
 /**
  * X's passcode field as X's page keeps it: the digits in X's own state, applied a moment after
- * each keystroke as X's store answers, and drawn as dots beside its inputs.
+ * each keystroke as X's store answers, and drawn as dots in its boxes.
  */
 export const pinField = (root: ShadowRoot) => {
   let pin = "";
+  const take = (next: string) =>
+    setTimeout(() => {
+      pin = next;
+      draw();
+    }, 30);
   const draw = () => {
     root.innerHTML = pinScreen("Enter Passcode", pin, true);
-    for (const [i, input] of root.querySelectorAll("input").entries()) {
-      input.addEventListener("input", () => {
-        const next = pin.slice(0, i) + input.value + pin.slice(i + 1);
-        input.value = "";
-        setTimeout(() => {
-          pin = next;
-          draw();
-        }, 30);
-      });
-      input.addEventListener("keydown", (event) => {
-        if (event.key !== "Backspace") return;
-        const next =
-          pin[i] === undefined
-            ? pin.slice(0, i - 1) + pin.slice(i)
-            : pin.slice(0, i) + pin.slice(i + 1);
-        setTimeout(() => {
-          pin = next;
-          draw();
-        }, 30);
-      });
-    }
+    const input = root.querySelector("input")!;
+    input.addEventListener("input", () => {
+      const typed = input.value;
+      input.value = "";
+      if (/^\d$/.test(typed) && pin.length < 4) take(pin + typed);
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Backspace") take(pin.slice(0, -1));
+    });
   };
   draw();
   return { pin: () => pin };

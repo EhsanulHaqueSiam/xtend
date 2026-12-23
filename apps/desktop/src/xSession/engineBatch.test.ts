@@ -859,13 +859,12 @@ describe("renderEngineBatch around posts", () => {
       { cursor: "c-ShowMoreThreads", label: "Show more replies" },
       { cursor: "c-ShowMoreThreadsPrompt", label: "Show probable spam" },
     ]);
-    // X's Inspiration names its filters inside the timelineId. An Explore tab's id, one without a
-    // language, and a cut-off one are no Inspiration: they keep the id.
+    // X's Inspiration names its filters inside the timelineId: a language, a country or neither. An
+    // Explore tab's id and a cut-off one are no Inspiration: they keep the id.
     const generic = (timelineId: string) =>
       renderEngineBatch("GenericTimelineById", { timelineId, count: 20 }, {}).key;
     const others = [
       "VGltZWxpbmU6DAC2CwABAAAACHRyZW5kaW5nAAA=",
-      "VGltZWxpbmU6DADKCwABAAAAB1JlcGxpZXMLAAYAAAAGV2Vla2x5AAA=",
       "VGltZWxpbmU6DADKCwABAAAABUxpa2VzCwACAAAAAmVuCwA=",
     ];
     expect([
@@ -873,10 +872,14 @@ describe("renderEngineBatch around posts", () => {
       generic(
         "VGltZWxpbmU6DADKCwABAAAAEVZpZGVvUXVhbGl0eVZpZXdzCwACAAAAAmVuCwAGAAAAB01vbnRobHkAAA==",
       ),
+      generic("VGltZWxpbmU6DADKCwABAAAABUxpa2VzCwADAAAAA0RFVQsABgAAAAVEYWlseQAA"),
+      generic("VGltZWxpbmU6DADKCwABAAAAB1JlcGxpZXMLAAYAAAAGV2Vla2x5AAA="),
       ...others.map(generic),
     ]).toEqual([
       "inspiration:Likes:Daily:en",
       "inspiration:VideoQualityViews:Monthly:en",
+      "inspiration:Likes:Daily::DEU",
+      "inspiration:Replies:Weekly:",
       ...others,
     ]);
   });

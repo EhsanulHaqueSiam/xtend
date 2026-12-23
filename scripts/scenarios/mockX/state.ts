@@ -77,10 +77,33 @@ export const INSPIRATION_FILTERS = {
 } as const;
 
 /**
- * The timelineId X's Inspiration asks GenericTimelineById for: base64 of "Timeline:" and a thrift
- * struct (field 202) of the engagement (1), language (2) and period (6), as on x.com.
+ * Some rows of X's Inspiration sheet, as x.com draws them (read live 2026-12-23): a flag and name
+ * per country, a name per language, and "All" first in each. X keeps one or the other.
  */
-export const inspirationTimelineId = (engagement: string, period: string, language = "en") => {
+export const INSPIRATION_AUDIENCE = {
+  country: [
+    { id: "", label: "All Countries" },
+    { id: "USA", label: "🇺🇸United States" },
+    { id: "DEU", label: "🇩🇪Germany" },
+  ],
+  language: [
+    { id: "", label: "All Languages" },
+    { id: "en", label: "English" },
+    { id: "fil", label: "Filipino" },
+  ],
+} as const;
+
+/**
+ * The timelineId X's Inspiration asks GenericTimelineById for: base64 of "Timeline:" and a thrift
+ * struct (field 202) of the engagement (1), language (2) or country (3), and period (6), as on
+ * x.com, which leaves out what is not set.
+ */
+export const inspirationTimelineId = (
+  engagement: string,
+  period: string,
+  language = "en",
+  country = "",
+) => {
   const field = (id: number, value: string) => {
     const head = Buffer.alloc(7);
     head[0] = 11;
@@ -91,7 +114,8 @@ export const inspirationTimelineId = (engagement: string, period: string, langua
   return Buffer.concat([
     Buffer.from("Timeline:\x0c\x00\xca", "latin1"),
     ...field(1, engagement),
-    ...field(2, language),
+    ...(language === "" ? [] : field(2, language)),
+    ...(country === "" ? [] : field(3, country)),
     ...field(6, period),
     Buffer.from([0, 0]),
   ]).toString("base64");
@@ -572,17 +596,27 @@ export function createMockState(options: MockOptions = {}) {
    */
   const inspiration = (timelineId: string): EngineBatch | null => {
     const { period, engagement } = INSPIRATION_FILTERS;
-    const [p, e] =
-      period
-        .flatMap((p, i) => engagement.map((e) => [{ ...p, share: (i + 1) / 3 }, e] as const))
-        .find(([p, e]) => inspirationTimelineId(e.id, p.id) === timelineId) ?? [];
-    if (p === undefined || e === undefined) return null;
+    const audiences = [
+      ...INSPIRATION_AUDIENCE.language.map((l) => ({ language: l.id, country: "" })),
+      ...INSPIRATION_AUDIENCE.country.map((c) => ({ language: "", country: c.id })),
+    ];
+    const asked = audiences.flatMap((a, skip) =>
+      period.flatMap((p, i) =>
+        engagement
+          .filter((e) => inspirationTimelineId(e.id, p.id, a.language, a.country) === timelineId)
+          .map((e) => ({ a, e, p, share: (i + 1) / 3, skip: a.language === "en" ? 0 : skip + 1 })),
+      ),
+    )[0];
+    if (asked === undefined) return null;
+    const { a, e, p } = asked;
     const newest = allPosts().toSorted((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     const top = newest
-      .slice(0, Math.ceil(newest.length * p.share))
+      .slice(0, Math.ceil(newest.length * asked.share))
       .toSorted((a, b) => (b.metrics[e.metric] ?? 0) - (a.metrics[e.metric] ?? 0))
-      .slice(0, 20);
-    return page("GenericTimelineById", `inspiration:${e.id}:${p.id}:en`, top);
+      // Each audience has its own list.
+      .slice(asked.skip, asked.skip + 20);
+    const country = a.country === "" ? "" : `:${a.country}`;
+    return page("GenericTimelineById", `inspiration:${e.id}:${p.id}:${a.language}${country}`, top);
   };
 
   // X's Radar (Premium): off for the account until a test turns it on, as for most accounts. Its

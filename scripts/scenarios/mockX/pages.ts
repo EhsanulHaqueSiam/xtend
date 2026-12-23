@@ -18,6 +18,7 @@ import { grokHistoryPage, grokLegacyPage, grokPage } from "./grok.ts";
 import { professionalFlow, settingsPage } from "./settings.ts";
 import {
   type GraphqlRequest,
+  INSPIRATION_AUDIENCE,
   INSPIRATION_FILTERS,
   inspirationTimelineId,
   type MockState,
@@ -651,8 +652,16 @@ export function route(
       render: () => page.html,
     };
   }
-  if (lower === "i" && second === "grok" && (third === undefined || third === "c")) {
-    const page = grokPage(state.grok, url.pathname, q.get("conversation"));
+  // X rewrites its earlier link to a conversation, /i/grok/c/<id>, to its current one.
+  if (lower === "i" && second === "grok" && third === "c" && fourth !== undefined)
+    return {
+      title: "X",
+      requests: [],
+      redirect: `/i/grok?conversation=${encodeURIComponent(decodeURIComponent(fourth))}`,
+      render: () => "",
+    };
+  if (lower === "i" && second === "grok" && third === undefined) {
+    const page = grokPage(state.grok, q.get("conversation"));
     return { title: page.title, requests: [], render: () => page.html };
   }
   if (lower === "compose" && second === "articles") {
@@ -1332,20 +1341,31 @@ export function route(
   }
   if (url.pathname === "/i/jf/creators/inspiration/top_posts") {
     // X's Creator Studio page: its filters are plain buttons that switch the list in place.
-    const [engagement = "Likes", period = "Daily"] = homeTab.split(":");
+    const [engagement = "Likes", period = "Daily", language = "en", country = ""] =
+      homeTab.split(":");
     const button = (filter: string, id: string, label: string, on: boolean) =>
       `<button type="button" class="jf-element" data-jf="${filter}:${id}"${on ? ' style="font-weight:700"' : ""}>${esc(label)}</button>`;
+    const flag = INSPIRATION_AUDIENCE.country.find((c) => c.id === country)?.label.slice(0, 4);
+    const pill =
+      country !== ""
+        ? `${flag} ${country}`
+        : language !== ""
+          ? `💬 ${language.toUpperCase()}`
+          : "🌎 All";
+    // X's sheet under the pill: its Country and Language tabs, one list of rows at a time.
+    const rows = (kind: "country" | "language") =>
+      `<div data-jf-rows="${kind}"${kind === "country" ? "" : " hidden"}>${INSPIRATION_AUDIENCE[kind].map((a) => button(kind, a.id, a.label, false)).join("")}</div>`;
     return {
       title: "Inspiration / X",
       requests: [
         r("GenericTimelineById", {
-          timelineId: inspirationTimelineId(engagement, period),
+          timelineId: inspirationTimelineId(engagement, period, language, country),
           count: 20,
           withQuickPromoteEligibilityTweetFields: true,
         }),
       ],
       render: ([b]) =>
-        `${header("Inspiration")}<div class="jf-element">${button("language", "en", "💬 EN", true)}${INSPIRATION_FILTERS.period
+        `${header("Inspiration")}<div class="jf-element">${button("sheet", "", pill, true)}<div data-jf-sheet hidden>${button("tab", "country", "🌎Country", true)}${button("tab", "language", "💬Language", false)}${rows("country")}${rows("language")}</div>${INSPIRATION_FILTERS.period
           .map((f) => button("period", f.id, f.label, f.id === period))
           .join("")}${INSPIRATION_FILTERS.engagement
           .map((f) => button("engagement", f.id, f.label, f.id === engagement))
@@ -2190,7 +2210,10 @@ export function route(
                 ["Engagements", "Engagements"],
                 ["DetailExpands", "Detail expands"],
                 ["ProfileVisits", "Profile visits"],
-                ["LinkClicks", "Link clicks"],
+                // Only on a post with a link.
+                ...(p !== undefined && (p.card !== null || /https?:/.test(p.text))
+                  ? ([["LinkClicks", "Link clicks"]] as const)
+                  : []),
               ] as const
             )
               .map(

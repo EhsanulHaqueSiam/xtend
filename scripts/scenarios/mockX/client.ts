@@ -93,7 +93,7 @@ const SCRIPT = String.raw`
   };
   const pageTab = (path) => {
     const kind = inPage(path);
-    if (kind === "inspiration") return localStorage.getItem("mockx:tab:inspiration") || "Likes:Daily";
+    if (kind === "inspiration") return localStorage.getItem("mockx:tab:inspiration") || "Likes:Daily:en:";
     if (kind === "analytics") {
       const p = path.split("?")[0];
       return (localStorage.getItem("mockx:tab:analytics:" + p) || "7D") + ":" + (localStorage.getItem("mockx:metric:" + p) || "Likes") + ":" + (localStorage.getItem("mockx:window:" + p) || "OneDay");
@@ -172,8 +172,9 @@ const SCRIPT = String.raw`
 
   // X's passcode screens (the embed's share-sheet-dialog), drawn as X's page draws them: on a new
   // account its welcome, then Create Passcode and Confirm Passcode showing each digit; on one that
-  // has a passcode, Enter Passcode with a dot per digit. X's field takes a digit per input, and
-  // Backspace takes one back. Mock X's passcode is 2468; only "created" or "entered" is sent.
+  // has a passcode, Enter Passcode with a dot per digit. X's one input stays empty: it adds each
+  // digit typed, and Backspace takes one back. Mock X's passcode is 2468; only "created" or
+  // "entered" is sent.
   function chatPasscode(root) {
     const box = root.querySelector("[data-mock-pin]");
     if (!box) return;
@@ -202,13 +203,14 @@ const SCRIPT = String.raw`
         return;
       }
       const shown = step !== "enter";
-      const digit = (i) => '<div class="relative"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" aria-label="Digit ' + (i + 1) + ' of 4" data-mock-digit="' + i + '"><div class="absolute inset-0 z-0 flex items-center justify-center">' +
-        (shown ? "<span>" + (pin[i] ?? "") + "</span>" : '<div class="flex w-full items-center justify-center">' + (pin[i] ? '<div class="bg-fg-alpha-100 rounded-full"></div>' : "") + "</div>") + "</div></div>";
-      box.innerHTML = '<div class="flex flex-col w-full relative">' + undock + '<div class="mx-auto flex max-w-md grow flex-col items-center justify-center gap-6 text-center">' + svg("icon-passcode") +
-        '<div class="flex flex-col items-center justify-center gap-3"><span data-testid="pin-title">' + titles[step] + "</span>" + (lines[step] ? "<span>" + lines[step] + "</span>" : "") + "</div>" +
-        '<div class="flex flex-col items-center gap-3"><div class="mt-6 flex flex-col items-center"><div class="flex gap-6" role="group" aria-label="Passcode" data-testid="pin-code-input-container">' + [0, 1, 2, 3].map(digit).join("") + "</div></div>" +
-        (error ? '<span role="alert" data-testid="pin-error">' + error + "</span>" : "") + "</div>" +
-        (step === "enter" ? '<div class="mt-6"><button type="button" data-testid="pin-forgot-pin">Forgot passcode</button></div>' : "") + "</div></div>";
+      const digit = (i) => '<div class="grid place-items-center rounded bg-inputs">' + (pin[i] === undefined ? "" : "<span><span>" + (shown ? pin[i] : "") + "</span></span>") + "</div>";
+      const at = "Digit " + (Math.min(pin.length, 3) + 1) + " of 4";
+      box.innerHTML = '<div class="flex flex-col w-full relative">' + undock + '<div class="@container mx-auto flex w-full max-w-md grow flex-col items-center"><div class="flex w-full flex-col items-center"><div class="flex size-16">' + svg("icon-password") + "</div>" +
+        '<div class="flex w-full flex-col items-center mt-6 gap-2"><div><div data-testid="pin-title">' + titles[step] + '</div></div><div class="min-h-5">' + (lines[step] ? "<div><div>" + lines[step] + "</div></div>" : "") + "</div></div>" +
+        '<div class="flex w-full flex-col items-center mt-8"><div class="relative" role="group" aria-label="Passcode" data-testid="pin-code-input-container"><div aria-hidden="true" class="relative flex">' + [0, 1, 2, 3].map(digit).join("") + "<span></span></div>" +
+        '<input type="text" inputmode="numeric" pattern="[0-9]*" value="" aria-label="' + at + '" data-mock-digit><span class="sr-only" aria-live="polite">' + at + "</span></div>" +
+        '<div class="relative mt-3">' + (error ? '<div role="alert" data-testid="pin-error">' + error + "</div>" : "") + "</div></div>" +
+        (step === "enter" ? '<div class="mt-2"><button type="button" data-testid="pin-forgot-pin"><span>Forgot passcode</span></button></div>' : "") + "</div></div></div>";
     };
     const unlock = (created) =>
       void post("/__mock/chat-unlock", { created }).then(() => { log("chat:passcode"); cache.clear(); void show(); });
@@ -232,18 +234,16 @@ const SCRIPT = String.raw`
     box.addEventListener("input", (event) => {
       const field = event.target;
       if (!(field instanceof HTMLInputElement) || field.dataset.mockDigit === undefined) return;
-      const i = Number(field.dataset.mockDigit);
       const value = field.value;
       field.value = "";
-      if (!/^\d$/.test(value)) return;
-      pin = (pin.slice(0, i) + value + pin.slice(i + 1)).slice(0, 4);
+      if (!/^\d$/.test(value) || pin.length >= 4) return;
+      pin += value;
       typed();
     });
     box.addEventListener("keydown", (event) => {
       const field = event.target;
       if (event.key !== "Backspace" || !(field instanceof HTMLInputElement) || field.dataset.mockDigit === undefined) return;
-      const i = Number(field.dataset.mockDigit);
-      pin = pin[i] === undefined ? pin.slice(0, i - 1) + pin.slice(i) : pin.slice(0, i) + pin.slice(i + 1);
+      pin = pin.slice(0, -1);
       draw();
     });
     box.addEventListener("click", (event) => {
@@ -1110,10 +1110,22 @@ const SCRIPT = String.raw`
     jfPress.down = jfPress.up = null;
     if (!pressed) return;
     const [filter, id] = el.dataset.jf.split(":");
-    if (filter === "language") return;
     log("jf:" + el.textContent.trim());
-    const [engagement, period] = pageTab(here()).split(":");
-    localStorage.setItem("mockx:tab:inspiration", filter === "period" ? engagement + ":" + id : id + ":" + period);
+    const sheet = document.querySelector("[data-jf-sheet]");
+    if (filter === "sheet") return void (sheet.hidden = !sheet.hidden);
+    if (filter === "tab") {
+      for (const rows of sheet.querySelectorAll("[data-jf-rows]")) rows.hidden = rows.dataset.jfRows !== id;
+      return;
+    }
+    const now = pageTab(here()).split(":");
+    const next = { engagement: now[0], period: now[1], language: now[2], country: now[3] };
+    // The row already picked does nothing, and leaves the sheet open; a country ends the language.
+    if (next[filter] === id) return;
+    if (filter === "country") next.language = "";
+    if (filter === "language") next.country = "";
+    next[filter] = id;
+    sheet.hidden = true;
+    localStorage.setItem("mockx:tab:inspiration", [next.engagement, next.period, next.language, next.country].join(":"));
     void show();
   });
 

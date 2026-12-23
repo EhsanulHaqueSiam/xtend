@@ -272,20 +272,27 @@ export function readChat(doc: Document, path: string): ChatRead {
       },
     ];
   });
-  // X's passcode screens: its welcome over its notes, or a title over X's digit field. Only how
-  // many digits X's field holds is read: X draws a digit, or its dot, beside each it holds.
+  // X's passcode screens: its welcome over its notes, or a title over X's digit field, one input
+  // over a box per digit. Only how many boxes X has filled is read, never what is in them.
   const welcome = all('[data-testid="pin-onboarding-title"]')[0];
   const pinTitle = all('[data-testid="pin-title"]')[0];
-  const pinScreen = welcome?.parentElement ?? pinTitle?.parentElement?.parentElement ?? null;
-  const pinInputs = [
-    ...(pinScreen?.querySelectorAll('[data-testid="pin-code-input-container"] input') ?? []),
+  const pinField = '[data-testid="pin-code-input-container"]';
+  const withField = (el: Element | null | undefined): Element | null =>
+    el == null || el.querySelector(pinField) !== null ? (el ?? null) : withField(el.parentElement);
+  const pinScreen =
+    welcome?.parentElement ?? withField(pinTitle) ?? pinTitle?.parentElement?.parentElement ?? null;
+  const pinBoxes = [
+    ...(pinScreen?.querySelectorAll(`${pinField} > [aria-hidden="true"] > div`) ?? []),
   ];
   const passcode =
     pinScreen === null
       ? null
       : {
           title: text(welcome ?? pinTitle),
-          subtitle: welcome === undefined ? text(pinTitle?.nextElementSibling) : "",
+          subtitle:
+            welcome === undefined
+              ? text(pinTitle?.nextElementSibling ?? pinTitle?.parentElement?.nextElementSibling)
+              : "",
           notes:
             welcome === undefined
               ? []
@@ -297,15 +304,8 @@ export function readChat(doc: Document, path: string): ChatRead {
                     text: text(line),
                   };
                 }),
-          digits: pinInputs.length,
-          filled: pinInputs.filter((i) => {
-            const shown = i.nextElementSibling;
-            return (
-              shown !== null &&
-              ((shown.textContent ?? "").trim() !== "" ||
-                shown.querySelector(":scope > div > div") !== null)
-            );
-          }).length,
+          digits: pinBoxes.length,
+          filled: pinBoxes.filter((b) => b.childElementCount > 0).length,
           error: text(pinScreen.querySelector('[data-testid="pin-error"]')) || null,
           buttons: [...pinScreen.querySelectorAll("button")].map((b) => ({
             id: b.getAttribute("data-testid") ?? "",
@@ -1310,15 +1310,15 @@ export const xChatPasscodeKey = (key: string) => {
     ${IN_CHAT}
     const box = find('[data-testid="pin-code-input-container"]');
     if (!box) return null;
-    const inputs = [...box.querySelectorAll("input")];
-    const filled = () => inputs.filter((i) => { const shown = i.nextElementSibling; return !!shown && (shown.textContent.trim() !== "" || !!shown.querySelector(":scope > div > div")); }).length;
+    const input = box.querySelector("input");
+    if (!input) return null;
+    const filled = () => [...box.querySelectorAll(':scope > [aria-hidden="true"] > div')].filter((b) => b.childElementCount > 0).length;
     const was = filled();
     if (${key === "Backspace"}) {
       if (was === 0) return true;
-      inputs[was - 1].dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
     } else {
-      if (was >= inputs.length) return true;
-      const input = inputs[was];
+      // X adds the digit to what it holds, and takes none past its last box.
       // React keeps the field's value itself: its native setter and an input event are a keystroke.
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(key)});
       input.dispatchEvent(new Event("input", { bubbles: true }));

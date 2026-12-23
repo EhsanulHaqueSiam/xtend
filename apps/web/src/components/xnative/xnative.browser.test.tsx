@@ -92,7 +92,7 @@ const batch = (op: string, posts: ReadonlyArray<EnginePost>) => ({
   viewer: null,
 });
 
-it("draws what the engine received: the post, its video playing muted and opening in the viewer, and the post it quotes", async () => {
+it("draws what the engine received: the post, its media opening in the viewer by click and by keyboard, and the post it quotes", async () => {
   const bridge = installFakeBridge();
   await using screen = await render(
     <div style={{ height: 800, display: "flex" }}>
@@ -116,6 +116,15 @@ it("draws what the engine received: the post, its video playing muted and openin
             durationMs: 24866,
             altText: null,
           },
+          {
+            kind: "photo",
+            url: "https://pbs.twimg.com/board.jpg",
+            videoUrl: null,
+            width: 1200,
+            height: 675,
+            durationMs: null,
+            altText: "A whiteboard",
+          },
         ],
       }),
       post("1", "Day 30/ panels"),
@@ -135,6 +144,14 @@ it("draws what the engine received: the post, its video playing muted and openin
   await userEvent.keyboard("{Escape}");
   await expect.element(shown).not.toBeInTheDocument();
   expect(video.controls).toBe(true);
+  // A photo is a button named by its description: Enter opens it, not the post.
+  first.getByRole("button", { name: "A whiteboard" }).element().focus();
+  await userEvent.keyboard("{Enter}");
+  const photo = page.getByRole("dialog", { name: "Media" }).getByRole("img");
+  await expect.element(photo).toHaveAttribute("src", expect.stringContaining("board.jpg"));
+  expect(screen.router?.state.location.pathname).toBe("/");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(photo).not.toBeInTheDocument();
   // The quoted post is inside the first, not a row of its own.
   expect(screen.getByRole("article").elements()).toHaveLength(1);
 });
