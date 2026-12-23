@@ -213,13 +213,18 @@ const FOLLOWING_KEY = `($.followingSort === "Popular" ? "following:popular" : "f
 const FOLLOWING = `($.lists[${FOLLOWING_KEY}] ?? []).filter((id) => $.posts.has(id))`;
 const reset = (...surfaces) =>
   app(`${JSON.stringify(surfaces)}.forEach((s) => window.__xtendEngineReset(s)), true`);
-/**
- * Opens `path` in the engine through X's router and waits for `check`. X may already hold the
- * page (it prefetches some, like Notifications) and then fetches nothing, so after a while the
- * page reloads in full. Resolves to the check's value, noting a reload.
- */
+/** Opens `path` in the engine through X's router and waits for `check`, as `sent` does. */
 async function visit(path, check) {
   await engineGo(path);
+  return sent(check);
+}
+
+/**
+ * Waits for `check` on what X sends for the page the engine is on. X may already hold the page (an
+ * earlier check opened it, or X prefetched it) and then fetches nothing, so after a while the page
+ * reloads in full. Resolves to the check's value, noting a reload.
+ */
+async function sent(check) {
   const routed = await until(check, 8_000);
   if (routed) return routed;
   await engine(`location.reload(), true`).catch(() => {});
@@ -864,6 +869,8 @@ const benchmarks = [
       if (!handle) return false;
       await reset("lists");
       await go("#/lists");
+      if (!(await until(async () => (await enginePath()).endsWith("/lists")))) return false;
+      if (!(await sent(() => store(`at($.listIds, "lists").length > 0`)))) return false;
       const listed = await until(() =>
         store(
           `(() => { const ls = at($.listIds, "lists").map((id) => $.xLists.get(id)).filter(Boolean); return ls.length > 0 && ls.map((l) => ({ id: l.listId, button: l.button ?? null })); })()`,
@@ -1226,13 +1233,17 @@ const benchmarks = [
         );
       await reset("communities:home", "communities:explore", "communities:mine");
       await go("#/communities");
-      const home = (await xTab("Home")) && (await drawsXFirst());
+      if (!(await xTab("Home"))) return false;
+      if (!(await sent(() => store(`at($.lists, "communities:home").length > 0`)))) return false;
+      const home = await drawsXFirst();
       const tiles = await until(() =>
         app(`document.querySelectorAll('main [data-x="community-tile"]').length || false`),
       );
       if (!home || !tiles) return false;
       await go("#/communities?tab=explore");
-      const explore = (await xTab("Explore")) && (await drawsXFirst());
+      if (!(await xTab("Explore"))) return false;
+      if (!(await sent(() => store(`at($.lists, "communities:explore").length > 0`)))) return false;
+      const explore = await drawsXFirst();
       // One the account has not joined, so X draws Join or Ask to join; any, failing that.
       const id = await store(
         `(() => { const cs = [...$.communities.values()]; return (cs.find((c) => c.role === "NonMember") ?? cs.find((c) => c.role !== null))?.communityId; })()`,
