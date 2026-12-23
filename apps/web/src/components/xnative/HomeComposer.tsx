@@ -7,6 +7,7 @@ import {
   type EngineGif,
   MEDIA_MAX_BYTES,
   MEDIA_MAX_IMAGES,
+  MEDIA_UPLOAD_MAX_BYTES,
   type MediaKind,
   type PickedGif,
   type PostCommunity,
@@ -416,9 +417,11 @@ export function HomeComposer() {
   };
 
   const scheduleBlock =
-    files.length > 0 || gif !== null || styles.length > 0 || community !== null
-      ? "Media, GIFs, formatting and Community posts need Post now."
-      : null;
+    gif !== null || styles.length > 0 || community !== null
+      ? "GIFs, formatting and Community posts need Post now."
+      : files.some((f) => f.kind === "image" && f.file.size > MEDIA_UPLOAD_MAX_BYTES)
+        ? `X's API takes images up to ${MEDIA_UPLOAD_MAX_BYTES / 1024 / 1024} MB: post this one now, or use a smaller image.`
+        : null;
   const schedulePost = async (at: Date) => {
     if (busy || incomplete || tooLong || pollBlank || scheduleBlock !== null) return;
     setReplyOpen(false);
@@ -769,6 +772,7 @@ export function HomeComposer() {
             disabled={busy}
             complete={!incomplete && !tooLong && !pollBlank}
             posts={[post.text, ...post.replies]}
+            media={files}
             onSchedule={(at) => void schedulePost(at)}
             trigger={
               <button type="button" aria-label="Schedule" className={tool} disabled={busy}>

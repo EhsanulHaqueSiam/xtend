@@ -1,4 +1,4 @@
-import { postCostUsd } from "@xtend/contracts";
+import { mediaCostUsd, type MediaKind, postCostUsd } from "@xtend/contracts";
 import { Link } from "@tanstack/react-router";
 import { type ReactElement, useState } from "react";
 
@@ -17,7 +17,7 @@ export const sendsOn = (zone: string | undefined, at: Date) =>
 
 /**
  * X's "Schedule" for the Home box: Date and Time in the account's zone, then Confirm with the X
- * API price of every post, since Plan sends it unattended. `blocked` says why the box cannot be
+ * API price of every post and media upload, since Plan sends it unattended. `blocked` says why the box cannot be
  * scheduled (what only a click through the session can post).
  */
 export function HomeSchedule({
@@ -26,6 +26,7 @@ export function HomeSchedule({
   disabled,
   complete,
   posts,
+  media,
   onSchedule,
   trigger,
 }: {
@@ -34,6 +35,7 @@ export function HomeSchedule({
   readonly disabled: boolean;
   readonly complete: boolean;
   readonly posts: ReadonlyArray<string>;
+  readonly media: ReadonlyArray<{ readonly kind: MediaKind }>;
   readonly onSchedule: (at: Date) => void;
   readonly trigger: ReactElement;
 }) {
@@ -46,7 +48,11 @@ export function HomeSchedule({
   const at = zone === undefined ? null : localInputToInstant(zone, `${date}T${time}`);
   const past = at !== null && at.getTime() <= openedAt;
   const total =
-    rates === null ? null : posts.reduce((sum, text) => sum + postCostUsd(rates, text), 0);
+    rates === null
+      ? null
+      : posts.reduce((sum, text) => sum + postCostUsd(rates, text), 0) +
+        // The box takes no alt text, which would cost its own request.
+        media.reduce((sum, { kind }) => sum + mediaCostUsd(rates, { kind, alt: "" }), 0);
 
   return (
     <Popover
@@ -91,7 +97,10 @@ export function HomeSchedule({
         <p className="mt-2 text-xs text-error-foreground">Choose a time in the future.</p>
       ) : null}
       <p className="mt-2 text-xs text-muted-foreground">
-        {blocked ?? "Posts through the X API at the scheduled time."}
+        {blocked ??
+          (media.length === 0
+            ? "Posts through the X API at the scheduled time."
+            : "Posts through the X API at the scheduled time. The price includes the media upload.")}
       </p>
       <div className="mt-3 flex items-center gap-1.5">
         <Link to="/plan" className="mr-auto text-xs text-[#1d9bf0] hover:underline">
