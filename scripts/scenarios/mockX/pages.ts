@@ -2181,7 +2181,10 @@ export function route(
                 ["Engagements", "Engagements"],
                 ["DetailExpands", "Detail expands"],
                 ["ProfileVisits", "Profile visits"],
-                ["LinkClicks", "Link clicks"],
+                // Only on a post with a link.
+                ...(p !== undefined && (p.card !== null || /https?:/.test(p.text))
+                  ? ([["LinkClicks", "Link clicks"]] as const)
+                  : []),
               ] as const
             )
               .map(

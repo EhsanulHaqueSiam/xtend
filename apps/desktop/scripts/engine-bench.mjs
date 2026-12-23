@@ -780,7 +780,8 @@ const benchmarks = [
       const drawn = await until(async () => {
         if (!(await enginePath()).endsWith(`/status/${id}/analytics`)) return false;
         const native = await app(ours);
-        if (native?.length !== 5) return false;
+        // Four, and X's link clicks on a post with a link.
+        if (!(native?.length >= 4)) return false;
         const onX = await engine(xs(native.map(([label]) => label)));
         return JSON.stringify(native) === JSON.stringify(onX) && native;
       });

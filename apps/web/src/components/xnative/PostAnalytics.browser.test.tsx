@@ -16,7 +16,7 @@ const [profile, activity] = analytics!.batches;
 const yours = profile!.posts[0]!;
 const postPage = (op: string) => accountAnalytics!.batches.find((b) => b.op === op)!;
 
-it("draws your post, then X's Post Analytics in X's order and words, without the Follows X counts", async () => {
+it("draws your post, then X's Post Analytics in X's order and words, without the Follows X counts, and link clicks only for a post with a link", async () => {
   const bridge = installFakeBridge();
   await using screen = await render(
     <>
@@ -39,8 +39,12 @@ it("draws your post, then X's Post Analytics in X's order and words, without the
     ["Engagements", "1,380"],
     ["Detail expands", "214"],
     ["Profile visits", "96"],
-    ["Link clicks", "0"],
   ]);
+  bridge.emitEngine({
+    ...profile!,
+    posts: [{ ...yours, text: `${yours.text} https://example.com/launch` }],
+  });
+  await expect.poll(() => drawn().at(-1)).toEqual(["Link clicks", "0"]);
 });
 
 it("from Analyze, draws the post's page of X's account analytics: its totals, its last hour by the minute, and who engaged", async () => {
