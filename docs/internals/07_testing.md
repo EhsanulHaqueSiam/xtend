@@ -122,7 +122,8 @@ post goes out once, unscheduled drafts never post, failures stay visible, spend 
 - A real bug the test finds is filed and masked with `knownBug("name", { issue: "#n" })`: the
   trial stops quietly and the run reports `masked: name xN`, so CI passes until the fix lands.
   `--masks run` makes them fail again; remove the mask with the fix.
-- tear needs [Bun](https://bun.sh) on PATH, pinned in `mise.toml`. `pnpm check:changed` runs the
+- tear needs [Bun](https://bun.sh) on PATH, pinned in `mise.toml`. On macOS it also needs
+  Homebrew's SQLite (`brew install sqlite`): the system one cannot load extensions. `pnpm check:changed` runs the
   test when the queue, treg or spend code changes. The `tear` skill (`.agents/skills/tear`)
   covers the API.
 
