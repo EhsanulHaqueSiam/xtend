@@ -3199,7 +3199,12 @@ async function startFresh() {
   await sleep(2_000);
   for (const { socket } of sessions.values()) socket.close();
   sessions.clear();
-  await until(() => app(`typeof window.__xtendEngine === "function"`), 30_000);
+  if (!(await until(() => app(`typeof window.__xtendEngine === "function"`), 30_000))) {
+    console.error(
+      "The app page has no engine store for the bench to read: an older installed build has none. Bench a newer one.",
+    );
+    process.exit(1);
+  }
   await until(async () => (await engine(`document.readyState`)) === "complete", 30_000);
   await until(() => store(`$.homeTabs.length > 0`), 20_000);
 }
