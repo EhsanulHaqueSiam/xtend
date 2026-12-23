@@ -4,6 +4,8 @@
  * test. Run with `pnpm --filter xtend test:tear` (Bun on PATH). Nothing reaches treg or X: the
  * HttpClient below holds each request open until an `answer` step says how treg replied.
  */
+// First: it picks the SQLite Bun loads, before anything opens a database.
+import "../../scripts/bun-sqlite.mjs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { TaskHostScheduler } from "@anomaly/tear/host";
 import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
