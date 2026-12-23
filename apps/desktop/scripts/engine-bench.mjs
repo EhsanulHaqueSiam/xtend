@@ -237,6 +237,26 @@ const nativeIds = () =>
   app(`[...document.querySelectorAll("main article[data-post]")].map((a) => a.dataset.post)`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** The first three posts X's page draws; an ad has no timestamp link. */
+const X_FIRST = `[...document.querySelectorAll("article")].map((a) => a.querySelector('a[href*="/status/"] time')?.parentElement.getAttribute("href")?.split("/status/")[1]?.split("/")[0]).filter(Boolean).slice(0, 3)`;
+
+/**
+ * X's first posts (three, or `least` when a page may hold fewer) sit together and in X's order in a
+ * list Xtend holds, and the screen draws them from the first. Tall posts leave the virtualized
+ * screen drawing only one or two, so the rest is read from the store.
+ */
+const drawsXFirst = (least = 3) =>
+  until(async () => {
+    const [xs, drawn] = [await engine(X_FIRST), await nativeIds()];
+    const at = drawn?.indexOf(xs?.[0]) ?? -1;
+    if (!(xs?.length >= least) || at === -1) return false;
+    if (!drawn.slice(at, at + xs.length).every((id, i) => id === xs[i])) return false;
+    const held = await store(
+      `Object.values($.lists).some((l) => { const xs = ${JSON.stringify(xs)}; const ids = l.filter((id) => $.posts.has(id)); const at = ids.indexOf(xs[0]); return at !== -1 && xs.every((id, i) => ids[at + i] === id); })`,
+    );
+    return held && xs.join(",");
+  });
+
 /** Polls `check` until it returns a truthy value or `ms` pass. */
 async function until(check, ms = 20_000) {
   const end = Date.now() + ms;
@@ -1194,20 +1214,7 @@ const benchmarks = [
   [
     "Communities: the hub's tabs and a Community's posts are X's, and X's Join is found (dry)",
     async () => {
-      // X's first three posts sit together, in X's order, in the native list (an ad has no
-      // timestamp link). Nothing is pressed: X's membership button is only found.
-      const xFirst = `[...document.querySelectorAll("article")].map((a) => a.querySelector('a[href*="/status/"] time')?.parentElement.getAttribute("href")?.split("/status/")[1]?.split("/")[0]).filter(Boolean).slice(0, 3)`;
-      const same = () =>
-        until(async () => {
-          const [xs, ours] = [await engine(xFirst), await nativeIds()];
-          const at = ours?.indexOf(xs?.[0]) ?? -1;
-          return (
-            xs?.length === 3 &&
-            at !== -1 &&
-            JSON.stringify(ours.slice(at, at + 3)) === JSON.stringify(xs) &&
-            xs.join(",")
-          );
-        });
+      // Nothing is pressed: X's membership button is only found.
       const xTab = (label) =>
         until(() =>
           engine(
@@ -1216,13 +1223,13 @@ const benchmarks = [
         );
       await reset("communities:home", "communities:explore", "communities:mine");
       await go("#/communities");
-      const home = (await xTab("Home")) && (await same());
+      const home = (await xTab("Home")) && (await drawsXFirst());
       const tiles = await until(() =>
         app(`document.querySelectorAll('main [data-x="community-tile"]').length || false`),
       );
       if (!home || !tiles) return false;
       await go("#/communities?tab=explore");
-      const explore = (await xTab("Explore")) && (await same());
+      const explore = (await xTab("Explore")) && (await drawsXFirst());
       // One the account has not joined, so X draws Join or Ask to join; any, failing that.
       const id = await store(
         `(() => { const cs = [...$.communities.values()]; return (cs.find((c) => c.role === "NonMember") ?? cs.find((c) => c.role !== null))?.communityId; })()`,
@@ -1245,7 +1252,7 @@ const benchmarks = [
           `(() => { const t = document.querySelector('[role="tablist"]:has(a[href$="/about"]) [role="tab"][aria-selected="true"]')?.textContent.trim(); return ["Top", "Latest", "Media"].includes(t) && t; })()`,
         ),
       );
-      const first = opened && (await ourTab(opened)) && (await same());
+      const first = opened && (await ourTab(opened)) && (await drawsXFirst());
       // Why nothing drew: the Community calls X's page made, and what Xtend's store holds of it.
       if (!first)
         console.log(
@@ -1259,7 +1266,7 @@ const benchmarks = [
         `[...document.querySelectorAll('main [role="tab"]')].find((t) => t.textContent.trim() === ${JSON.stringify(other)})?.click(), true`,
       );
       const switched = first && [await xTab(other), await ourTab(other)];
-      const second = switched && switched.every(Boolean) && (await same());
+      const second = switched && switched.every(Boolean) && (await drawsXFirst());
       if (first && !second)
         console.log(
           `  Community ${id}: to ${other}: X's tab ${switched[0]}, ours ${switched[1]}, same ${second}`,
@@ -1402,18 +1409,25 @@ const benchmarks = [
   [
     "News story and NBA league: a news row opens X's story with X's headline and posts, and the league's standings are X's (reads only)",
     async () => {
-      // A news row X's Explore lists (Today's News): its story page, drawn natively.
+      // A news row X's Explore lists: Today's News in For you, or X's News tab when For you has none.
       await go("#/explore");
-      const id = await until(
-        () =>
-          store(
-            `(() => { for (const per of Object.values($.trends)) for (const t of per) { const m = /\\/i\\/trending\\/(\\d+)/.exec(t.url); if (m) return m[1]; } })()`,
-          ),
-        20_000,
-      );
+      const story = (ms) =>
+        until(
+          () =>
+            store(
+              `(() => { for (const per of Object.values($.trends)) for (const t of per) { const m = /\\/i\\/trending\\/(\\d+)/.exec(t.url); if (m) return m[1]; } })()`,
+            ),
+          ms,
+        );
+      let id = await story(8_000);
+      if (!id) {
+        const news = await store(`$.exploreTabs.find((t) => t.id === "news")?.timelineId`);
+        if (news) await go(`#/explore?tab=${encodeURIComponent(news)}`);
+        id = await story(20_000);
+      }
       if (!id) return false;
       await go(`#/trending/${id}`);
-      const story = await until(
+      const page = await until(
         async () =>
           (await enginePath()) === `/i/trending/${id}` &&
           store(
@@ -1421,25 +1435,17 @@ const benchmarks = [
           ),
         30_000,
       );
-      if (!story) return false;
+      if (!page) return false;
       // Xtend's headline is X's, and its first posts are the ones X's page draws first.
-      const xFirst = `[...document.querySelectorAll("article")].map((a) => a.querySelector('a[href*="/status/"] time')?.parentElement.getAttribute("href")?.split("/status/")[1]?.split("/")[0]).filter(Boolean).slice(0, 3)`;
-      const same = await until(async () => {
-        const ours = await nativeIds();
-        const xs = await engine(xFirst);
-        const title = await app(`document.querySelector('main [data-x="story"] h2')?.textContent`);
-        const onX = await engine(
-          `document.body.innerText.includes(${JSON.stringify(story.title)})`,
-        );
-        return (
-          xs?.length > 0 &&
-          title === story.title &&
-          onX &&
-          JSON.stringify(ours.slice(0, xs.length)) === JSON.stringify(xs) &&
-          xs.length
-        );
-      }, 30_000);
-      if (!same) return false;
+      const titled = await until(
+        async () =>
+          (await app(`document.querySelector('main [data-x="story"] h2')?.textContent`)) ===
+            page.title &&
+          (await engine(`document.body.innerText.includes(${JSON.stringify(page.title)})`)),
+        30_000,
+      );
+      const first = titled && (await drawsXFirst(1));
+      if (!first) return false;
       // The league page: X's standings, every team X sent drawn.
       await go("#/nba?tab=standings");
       const teams = await until(
@@ -1455,7 +1461,7 @@ const benchmarks = [
         ));
       return (
         rows &&
-        `story ${id}: "${story.title}", ${story.tabs} tabs, first ${same} posts as X; standings ${teams} teams, ${rows} drawn`
+        `story ${id}: "${page.title}", ${page.tabs} tabs, first posts ${first} as X; standings ${teams} teams, ${rows} drawn`
       );
     },
   ],
@@ -1496,7 +1502,6 @@ const benchmarks = [
       });
       // Each post tab is X's own page: its first three posts, in X's order, in the tab's list, and
       // the native list draws X's first. Media can leave fewer than three drawn in the window.
-      const xFirst = `[...document.querySelectorAll("article")].map((a) => a.querySelector('a[href*="/status/"] time')?.parentElement.getAttribute("href")?.split("/status/")[1]?.split("/")[0]).filter(Boolean).slice(0, 3)`;
       const posts = async (tab, label, page) => {
         await go(`#/communities?q=${query}&tab=${tab}`);
         if (!(await until(async () => (await enginePath()).startsWith(`/i/communities/${page}`))))
@@ -1506,7 +1511,7 @@ const benchmarks = [
           (await xTab(label)) &&
           until(async () => {
             const [xs, ours, drawn] = [
-              await engine(xFirst),
+              await engine(X_FIRST),
               await store(`at($.lists, ${surface})`),
               await nativeIds(),
             ];
@@ -1529,18 +1534,6 @@ const benchmarks = [
     async () => {
       // An NBA team, whose profile X draws its schedule on. Only X's tabs are pressed.
       const handle = "Lakers";
-      const xFirst = `[...document.querySelectorAll("article")].map((a) => a.querySelector('a[href*="/status/"] time')?.parentElement.getAttribute("href")?.split("/status/")[1]?.split("/")[0]).filter(Boolean).slice(0, 3)`;
-      const same = () =>
-        until(async () => {
-          const [xs, ours] = [await engine(xFirst), await nativeIds()];
-          const at = ours?.indexOf(xs?.[0]) ?? -1;
-          return (
-            xs?.length === 3 &&
-            at !== -1 &&
-            JSON.stringify(ours.slice(at, at + 3)) === JSON.stringify(xs) &&
-            xs.join(",")
-          );
-        });
       const xTab = (label) =>
         until(() =>
           engine(
@@ -1576,7 +1569,7 @@ const benchmarks = [
       if (!id) return false;
       await reset(`sportsGame:Top:${id}`, `sportsGame:Latest:${id}`);
       await go(`#/nba/game/${id}`);
-      const top = (await xTab("Top")) && (await same());
+      const top = (await xTab("Top")) && (await drawsXFirst());
       // Xtend's header shows the score X's own page shows.
       const score = await until(async () => {
         const ourScore = await app(
@@ -1594,7 +1587,7 @@ const benchmarks = [
       await app(
         `[...document.querySelectorAll('main [role="tab"]')].find((t) => t.textContent.trim() === "Latest")?.click(), true`,
       );
-      const latest = (await xTab("Latest")) && (await same());
+      const latest = (await xTab("Latest")) && (await drawsXFirst());
       const day = await store(`$.gameDays.get(${JSON.stringify(id)})?.length ?? 0`);
       return (
         top &&
@@ -2037,13 +2030,12 @@ const benchmarks = [
     async () => {
       // A creator who offers Subscriptions today. Nothing is pressed but X's own tabs.
       const handle = "levelsio";
-      const xFirst = `[...document.querySelectorAll("article")].map((a) => a.querySelector('a[href*="/status/"] time')?.parentElement.getAttribute("href")?.split("/status/")[1]?.split("/")[0]).filter(Boolean).slice(0, 3)`;
       // X's first three posts lead the tab's list, and Xtend draws X's first: a tall first post
       // can leave only one drawn in the window.
       const same = (surface) =>
         until(async () => {
           const [xs, ours, drawn] = [
-            await engine(xFirst),
+            await engine(X_FIRST),
             await store(`at($.lists, ${JSON.stringify(surface)})`),
             await nativeIds(),
           ];
