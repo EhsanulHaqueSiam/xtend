@@ -379,6 +379,18 @@ it("files pinned Home tabs, Lists, Communities and Explore tabs under their own 
     "search:Latest:from:theo",
     "search",
   ]);
+  // X's Latest sorted Relevant, its default, is another product and its own list; the store keeps
+  // which of the two X showed last.
+  const relevant = { op: "SearchTimeline", key: "LatestRelevant:from:theo" };
+  expect(surfacesOf(relevant)).toEqual(["search:LatestRelevant:from:theo", "search"]);
+  const sortAfter = (...keys: ReadonlyArray<string>) =>
+    keys.reduce((s, key) => mergeBatch(s, batch("SearchTimeline", [], { key })), emptyEngine)
+      .latestSort;
+  expect([
+    sortAfter("Top:a"),
+    sortAfter("LatestRelevant:a", "Media:a"),
+    sortAfter("LatestRelevant:a", "Latest:a"),
+  ]).toEqual([null, "Relevant", "Most recent"]);
   // X's Lists tab is a search of its own, which lists Lists, not posts.
   expect(surfacesOf({ op: "SearchTimeline", key: "Lists:react" })).toEqual([
     "search:Lists:react",

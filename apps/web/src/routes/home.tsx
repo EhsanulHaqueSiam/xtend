@@ -1,12 +1,11 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Check, ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useRef } from "react";
 
+import { SortMenu } from "../components/xnative/SortMenu";
 import { HomeComposer } from "../components/xnative/HomeComposer";
 import { Timeline } from "../components/xnative/Timeline";
 import { XTabs } from "../components/xnative/XColumn";
-import { Menu, MenuItem } from "../components/ui/menu";
 import {
   type AnySurface,
   at,
@@ -127,32 +126,7 @@ function SortFollowing({ value }: { readonly value: FollowingSort }) {
     void xPickFollowingSort(sort).then(
       (took) => took && setEngine(updateEngine((s) => ({ ...s, followingSort: sort }))),
     );
-  return (
-    <Menu
-      label="Sort Following"
-      trigger={
-        <button
-          type="button"
-          aria-label="Sort Following"
-          className="flex cursor-pointer items-center rounded-full text-foreground hover:bg-white/[0.06]"
-        >
-          <ChevronDown className="size-4" />
-        </button>
-      }
-    >
-      {FOLLOWING_SORTS.map((sort) => (
-        <MenuItem
-          key={sort}
-          onClick={() => {
-            if (sort !== value) pick(sort);
-          }}
-        >
-          {sort}
-          {sort === value ? <Check className="ml-auto size-4 text-foreground" /> : null}
-        </MenuItem>
-      ))}
-    </Menu>
-  );
+  return <SortMenu label="Sort Following" sorts={FOLLOWING_SORTS} value={value} onPick={pick} />;
 }
 
 export const Route = createFileRoute("/home")({

@@ -635,16 +635,20 @@ const benchmarks = [
     "Search Latest, People and Media read X's own tabs",
     async () => {
       const q = "react";
-      await reset(...["Latest", "People", "Media"].map((p) => `search:${p}:${q}`));
+      // X's Latest is sorted Relevant by default, a product of its own.
+      await reset(
+        ...["Latest", "LatestRelevant", "People", "Media"].map((p) => `search:${p}:${q}`),
+      );
       const counts = [];
       for (const [f, product, per] of [
         ["live", "Latest", "lists"],
         ["user", "People", "people"],
         ["media", "Media", "lists"],
       ]) {
-        const surface = JSON.stringify(`search:${product}:${q}`);
+        const surfaces = product === "Latest" ? ["LatestRelevant", "Latest"] : [product];
+        const held = `Math.max(...${JSON.stringify(surfaces.map((p) => `search:${p}:${q}`))}.map((s) => at($.${per}, s).length))`;
         const n = await visit(`/search?q=${q}&src=typed_query&f=${f}`, () =>
-          store(`at($.${per}, ${surface}).length >= 3 && at($.${per}, ${surface}).length`),
+          store(`${held} >= 3 && ${held}`),
         );
         if (!n) return false;
         counts.push(`${product} ${n}`);
@@ -901,7 +905,7 @@ const benchmarks = [
         const [search, space] = [n("SearchTimeline"), n("AudioSpaceById")];
         return `X's calls ${xCalls - callsBefore}: SearchTimeline ${search} (X's Latest search refreshes itself while open), AudioSpaceById ${space} (X polls each Space card it draws, and each Space's page asks once), other ${xCalls - callsBefore - search - space}`;
       };
-      await reset(`search:Latest:${q}`);
+      await reset(`search:Latest:${q}`, `search:LatestRelevant:${q}`);
       await go(`#/search?q=${encodeURIComponent(q)}&f=latest`);
       const found = await until(() =>
         app(
@@ -910,7 +914,10 @@ const benchmarks = [
       );
       // X's search polls every Space card it draws and refreshes itself: once it has given its
       // cards, the engine leaves it, and each Space opens from its own post.
-      const listed = () => store(`at($.lists, ${JSON.stringify(`search:Latest:${q}`)}).length`);
+      const listed = () =>
+        store(
+          `at($.lists, ${JSON.stringify(`search:Latest:${q}`)}).length + at($.lists, ${JSON.stringify(`search:LatestRelevant:${q}`)}).length`,
+        );
       const start = await listed();
       await go("#/home");
       await until(async () => (await enginePath()).startsWith("/home"));

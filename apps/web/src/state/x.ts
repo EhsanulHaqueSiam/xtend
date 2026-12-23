@@ -8,7 +8,7 @@ import {
 } from "@xtend/contracts";
 import * as Atom from "effect/reactivity/Atom";
 
-import type { FollowingSort } from "./engine";
+import type { FollowingSort, LatestSort } from "./engine";
 
 /**
  * The x.com webview: one element for the life of the window, so the user's
@@ -1306,7 +1306,7 @@ const openMenu = (at: MenuAt, mine = "true", press = false) => `
       if (!(${mine}) || ${press && at.trend ? "(!opened && request !== window.__xtendMenuRequest)" : "false"}) return (closeMenu(), null);
       opened ??= menuFor(trigger, openedBefore);
       if (opened && menuFor(trigger) !== opened) return null;
-      items = [...(opened?.querySelectorAll('[role="menuitem"]') ?? [])];
+      items = [...(opened?.querySelectorAll('[role="menuitem"], [role="menuitemradio"]') ?? [])];
     }
     if (holdsScroll) (window.__xtendTrendLookups--, (holdsScroll = false));
     if (!opened) return null;`;
@@ -2475,9 +2475,26 @@ const followingSortAt: MenuAt = {
  * Sorts Home's Following for the user's pick through X's own menu, the arrow beside the open tab;
  * X fetches Following in that order. False when Following is not open on X's Home.
  */
-export const xPickFollowingSort = (sort: FollowingSort) =>
+export const xPickFollowingSort = (sort: FollowingSort) => pickSort(followingSortAt, sort);
+
+/** X's Latest tab on a search, open: the tab itself is its sort menu's button. */
+const latestSortAt: MenuAt = {
+  find: () => `
+    let latestAt = null;
+    for (let i = 0; i < 50 && location.pathname === "/search" && !latestAt; i++) {
+      latestAt = [...document.querySelectorAll('[role="tab"][aria-selected="true"][aria-haspopup="menu"]')].find((t) => t.textContent.trim() === "Latest")?.parentElement ?? null;
+      if (!latestAt) await new Promise((r) => setTimeout(r, 100));
+    }`,
+  root: "latestAt",
+  trigger: '[role="tab"][aria-selected="true"][aria-haspopup="menu"]',
+};
+
+/** Sorts a search's Latest for the user's pick through X's own menu; false when X's Latest is not open. */
+export const xPickLatestSort = (sort: LatestSort) => pickSort(latestSortAt, sort);
+
+const pickSort = (at: MenuAt, sort: string) =>
   xMenuRun(`
-    ${openMenu(followingSortAt)}
+    ${openMenu(at)}
     const item = items.find((i) => i.textContent.trim() === ${JSON.stringify(sort)});
     if (!item || menuFor(trigger) !== opened) return (closeMenu(), false);
     item.click();

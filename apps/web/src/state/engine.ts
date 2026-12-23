@@ -97,7 +97,7 @@ export type ProfileTab =
   | "highlights"
   | "subs";
 /** @public X's search tabs, by the product name X's request carries. */
-export type SearchProduct = "Top" | "Latest" | "People" | "Media" | "Lists";
+export type SearchProduct = "Top" | "Latest" | "LatestRelevant" | "People" | "Media" | "Lists";
 
 /**
  * Pages keyed by what they show, so a page X serves again from its own cache (no fetch) still has
@@ -141,6 +141,9 @@ export type ReplySort = (typeof REPLY_SORTS)[number];
 /** X's sorts of Home's Following, as its menu names them; each has its own list. */
 export const FOLLOWING_SORTS = ["Popular", "Recent"] as const;
 export type FollowingSort = (typeof FOLLOWING_SORTS)[number];
+/** X's sorts of a search's Latest tab, as its menu names them; X asks for each as its own product. */
+export const LATEST_SORTS = ["Relevant", "Most recent"] as const;
+export type LatestSort = (typeof LATEST_SORTS)[number];
 /** @public A thread's list per reply order: X sends each order's replies afresh, in its own order. */
 export const postSurface = (postId: string, sort: ReplySort = "Relevance") =>
   sort === "Relevance" ? (`post:${postId}` as const) : (`post:${postId}:${sort}` as const);
@@ -257,11 +260,22 @@ const COMMUNITIES_OPS: Readonly<Record<string, CommunitiesTab>> = {
 const SEARCH_PRODUCTS: ReadonlyArray<string> = [
   "Top",
   "Latest",
+  "LatestRelevant",
   "People",
   "Media",
   "Lists",
 ] satisfies ReadonlyArray<SearchProduct>;
 const isProduct = (p: string): p is SearchProduct => SEARCH_PRODUCTS.includes(p);
+
+/** The sort of Latest a search's answer is in; null for any other answer. */
+const latestSortOf = ({ op, key }: Pick<EngineBatch, "op" | "key">): LatestSort | null =>
+  op !== "SearchTimeline"
+    ? null
+    : key?.startsWith("LatestRelevant:") === true
+      ? "Relevant"
+      : key?.startsWith("Latest:") === true
+        ? "Most recent"
+        : null;
 
 /** The capture's key for a Home tab, a Community or a List, typed as the surface it names. */
 const tabKey = <P extends "tag" | "community" | "communitySearch" | "list">(
@@ -519,6 +533,8 @@ export interface EngineState {
   readonly homeTabs: ReadonlyArray<EngineHomeTab>;
   /** How X sorts Following now, as its latest Following answer said; null until X sent one. */
   readonly followingSort: FollowingSort | null;
+  /** The sort X's search shows its Latest tab in, by its latest answer or a pick X took. */
+  readonly latestSort: LatestSort | null;
   readonly exploreTabs: ReadonlyArray<EngineExploreTab>;
   /** X's Inspiration filters as its latest answer had them: what X's page shows now. */
   readonly inspiration: Inspiration | null;
@@ -739,6 +755,7 @@ export const emptyEngine: EngineState = {
   articles: new Map(),
   homeTabs: [],
   followingSort: null,
+  latestSort: null,
   exploreTabs: [],
   inspiration: null,
   viewer: null,
@@ -1060,6 +1077,7 @@ export function mergeBatch(state: EngineState, batch: EngineBatch): EngineState 
         : batch.key === "popular"
           ? "Popular"
           : "Recent",
+    latestSort: latestSortOf(batch) ?? state.latestSort,
     exploreTabs: batch.exploreTabs ?? state.exploreTabs,
     articles:
       batch.articles === undefined

@@ -1716,6 +1716,23 @@ test("Search reads X's Top, People, Media and Lists tabs for the query", async (
   await expect
     .poll(nativeIds)
     .toEqual(e.mock.state.batchFor("SearchTimeline", { product: "Top", rawQuery: q })!.order);
+  // Latest opens in X's default order, and X's own menu sorts it by most recent and back.
+  const latest = (product: string) =>
+    e.mock.state.batchFor("SearchTimeline", { rawQuery: q, product })!.order.slice(0, 3);
+  expect(latest("LatestRelevant")).not.toEqual(latest("Latest"));
+  const top = async () => (await nativeIds()).slice(0, 3);
+  await go(`/search?q=${encodeURIComponent(q)}&f=latest`);
+  await expect.poll(top).toEqual(latest("LatestRelevant"));
+  for (const [sort, product] of [
+    ["Most recent", "Latest"],
+    ["Relevant", "LatestRelevant"],
+  ] as const) {
+    await e.app.getByRole("button", { name: "Sort Latest" }).click();
+    await e.app.getByRole("menuitem", { name: sort, exact: true }).click();
+    await expect.poll(top).toEqual(latest(product));
+    expect(presses()).toContain(`press row:${sort} latest`);
+  }
+
   await go(`/search?q=${encodeURIComponent(q)}&f=people`);
   const people = e.mock.state.batchFor("SearchTimeline", { product: "People", rawQuery: q })!;
   await expect

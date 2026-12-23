@@ -58,12 +58,14 @@ const tabs = (
     tab?: string;
     on: boolean;
     menu?: string | undefined;
+    /** The tab is itself the button of the menu mock X draws for this spec, as X's Latest is. */
+    opens?: string | undefined;
   }>,
 ) =>
   `<nav role="tablist" aria-label="${esc(label)}" class="tabs">${items
     .map(
       (t) =>
-        `<${t.href === undefined ? "div" : `a href="${esc(t.href)}"`} role="tab" aria-selected="${t.on}" ${t.tab === undefined ? "" : `data-home-tab="${esc(t.tab)}"`} tabindex="0"><span>${esc(t.label)}</span>${t.menu ?? ""}</${t.href === undefined ? "div" : "a"}>`,
+        `<${t.href === undefined ? "div" : `a href="${esc(t.href)}"`} role="tab" aria-selected="${t.on}" ${t.tab === undefined ? "" : `data-home-tab="${esc(t.tab)}"`} tabindex="0"${t.opens === undefined ? "" : ` aria-haspopup="menu" aria-expanded="false" data-menu="${esc(t.opens)}"`}><span>${esc(t.label)}</span>${t.menu ?? ""}</${t.href === undefined ? "div" : "a"}>`,
     )
     .join("")}</nav>`;
 
@@ -865,6 +867,8 @@ export function route(
   if (lower === "search") {
     const query = q.get("q") ?? "";
     const tab = SEARCH_TABS.find((t) => t.f === (q.get("f") ?? null)) ?? SEARCH_TABS[0];
+    // X's Latest is sorted Relevant until the user picks Most recent, each a product of its own.
+    const product = tab.product === "Latest" ? homeTab : tab.product;
     return {
       title: `${query} - Search / X`,
       requests: [
@@ -872,7 +876,7 @@ export function route(
           rawQuery: query,
           count: 20,
           querySource: q.get("src") ?? "typed_query",
-          product: tab.product,
+          product,
         }),
       ],
       // X's search pages on as it scrolls; mock X's Spaces search has page after page.
@@ -882,8 +886,13 @@ export function route(
           "Search",
           SEARCH_TABS.map((t) => ({
             label: t.label,
-            href: `/search?q=${encodeURIComponent(query)}&src=typed_query${t.f === null ? "" : `&f=${t.f}`}`,
-            on: t.product === tab.product,
+            // Open, X's Latest opens its sort menu instead.
+            ...(t === tab && t.product === "Latest"
+              ? { opens: "latest" }
+              : {
+                  href: `/search?q=${encodeURIComponent(query)}&src=typed_query${t.f === null ? "" : `&f=${t.f}`}`,
+                }),
+            on: t === tab,
           })),
         )}<section data-list>${tab.product === "People" ? peopleOf(b ?? null) : tab.product === "Lists" ? (b?.lists ?? []).map(listRow).join("") : postsOf(b ?? null, state)}</section>`,
     };

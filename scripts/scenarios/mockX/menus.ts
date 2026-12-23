@@ -28,6 +28,8 @@ interface Step {
   readonly dialog?: Dialog;
   /** Sorts Home's Following ("popular", or "" for Recent), as X's arrow menu does: X fetches it anew. */
   readonly followingSort?: string;
+  /** Sorts a search's Latest, by the product X then asks for. */
+  readonly latestSort?: "LatestRelevant" | "Latest";
 }
 
 export interface Dialog {
@@ -356,6 +358,11 @@ export function menuRows(state: MockState, spec: string): ReadonlyArray<Row> {
       { label: `Report @${h}`, go: `/i/safety/report_story_start?reported_user_id=${u.userId}` },
     ];
   }
+  if (kind === "latest")
+    return [
+      { label: "Relevant", latestSort: "LatestRelevant" },
+      { label: "Most recent", latestSort: "Latest" },
+    ];
   if (kind === "following")
     return [
       { label: "Popular", followingSort: "popular" },
