@@ -72,7 +72,7 @@ const Turn = Schema.Struct({
 });
 
 const HistoryRow = Schema.Struct({
-  /** X's conversation id, from its row's link (`/i/grok/c/<id>`). */
+  /** X's conversation id, from its row's link (`/i/grok?conversation=<id>`). */
   id: Schema.String,
   title: Schema.String,
   /** X's group heading over it: Pinned, Today, Yesterday, Last 7 days, Older. */
@@ -628,7 +628,18 @@ const IN_GROK = `
     const historyButton = () => head().querySelector('[aria-haspopup="dialog"][aria-expanded]');
     // X's History panel, or, in X's compact layout, X's History page (/i/grok/history).
     const historyPanel = () => [...document.querySelectorAll('[role="dialog"]')].find((d) => d.querySelector('input[type="search"]')) ?? (location.pathname === "/i/grok/history" ? document.querySelector('[data-testid="primaryColumn"] input[type="search"]')?.closest('[data-testid="primaryColumn"]') ?? null : null);
-    const rowOf = (panel, id) => [...panel.querySelectorAll("li")].find((li) => li.querySelector('a[href="/i/grok/c/' + encodeURIComponent(id) + '"]')) ?? null;
+    // A history row's chat, from its link: "/i/grok?conversation=<id>", or "/i/grok/c/<id>" as X
+    // wrote it before (and still rewrites). Null on a row that links none.
+    const chatOf = (li) => {
+      for (const link of li.querySelectorAll("a[href]:not([target])")) {
+        const url = URL.parse(link.getAttribute("href"), "https://x.com");
+        if (url?.pathname === "/i/grok" && url.searchParams.get("conversation")) return { link, id: url.searchParams.get("conversation") };
+        const old = url?.pathname.match(/^\\/i\\/grok\\/c\\/(.+)$/)?.[1];
+        if (old) try { return { link, id: decodeURIComponent(old) }; } catch { return { link, id: old }; }
+      }
+      return null;
+    };
+    const rowOf = (panel, id) => [...panel.querySelectorAll("li")].find((li) => chatOf(li)?.id === id) ?? null;
     const openHistory = async () => {
       const shown = historyPanel();
       if (shown) return { panel: shown, opened: false };
@@ -648,7 +659,7 @@ const IN_GROK = `
       else if (opened && historyPanel() && historyButton()?.getAttribute("aria-expanded") === "true") historyButton().click();
     };`;
 
-/** X's history panel: its rows by group, its status line, and whether it has more to load. */
+/** X's history panel, inside IN_GROK: its rows by group, its status line, and whether it has more to load. */
 const READ_HISTORY = `(panel) => {
       const text = (el) => el?.textContent?.trim() ?? "";
       const rows = [];
@@ -656,11 +667,10 @@ const READ_HISTORY = `(panel) => {
       for (const li of panel.querySelectorAll("ul > li")) {
         const heading = li.querySelector("h2");
         if (heading) { group = text(heading); continue; }
-        const link = li.querySelector('a[href^="/i/grok/c/"]');
-        if (!link) continue;
+        const chat = chatOf(li);
+        if (!chat) continue;
+        const { link, id } = chat;
         const spans = [...link.children].filter((c) => c.tagName === "SPAN");
-        let id = link.getAttribute("href").slice("/i/grok/c/".length);
-        try { id = decodeURIComponent(id); } catch {}
         rows.push({
           id,
           title: text(spans[0]),

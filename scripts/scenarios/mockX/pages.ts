@@ -650,8 +650,16 @@ export function route(
       render: () => page.html,
     };
   }
-  if (lower === "i" && second === "grok" && (third === undefined || third === "c")) {
-    const page = grokPage(state.grok, url.pathname, q.get("conversation"));
+  // X rewrites its earlier link to a conversation, /i/grok/c/<id>, to its current one.
+  if (lower === "i" && second === "grok" && third === "c" && fourth !== undefined)
+    return {
+      title: "X",
+      requests: [],
+      redirect: `/i/grok?conversation=${encodeURIComponent(decodeURIComponent(fourth))}`,
+      render: () => "",
+    };
+  if (lower === "i" && second === "grok" && third === undefined) {
+    const page = grokPage(state.grok, q.get("conversation"));
     return { title: page.title, requests: [], render: () => page.html };
   }
   if (lower === "compose" && second === "articles") {

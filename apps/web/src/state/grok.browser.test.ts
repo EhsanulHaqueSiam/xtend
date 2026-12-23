@@ -45,8 +45,11 @@ const composer = (busy = false) =>
 const page = (turns: string, header = '<a href="/i/grok">New chat</a>', busy = false) =>
   `<main><div data-testid="primaryColumn"><div><button aria-haspopup="dialog" aria-expanded="false">History</button>${header}</div><div role="region" aria-label="Conversation"><div class="space-y-4">${turns}</div></div><div>${composer(busy)}</div></div></main>`;
 
+/** X's row links by `?conversation=`; the pinned one is as X linked it before, `/i/grok/c/<id>`. */
+const chatLink = (id: string, pinned = false) =>
+  pinned ? `/i/grok/c/${id}` : `/i/grok?conversation=${id}`;
 const historyRow = (id: string, title: string, age: string, pinned = false) =>
-  `<li class="group overflow-hidden"><div class="relative flex h-12 items-center gap-2"><a href="/i/grok/c/${id}">${pinned ? icon("icon-pin-fill") : ""}<span class="text-primary min-w-0 truncate">${title}</span></a><div class="grid shrink-0 items-center justify-items-end"><span class="text-secondary col-start-1">${age}</span><div class="pointer-events-none flex items-center"><button aria-label="${pinned ? "Unpin" : "Pin"}">${icon(pinned ? "icon-pin-off" : "icon-pin")}</button><a aria-label="New tab" href="/i/grok/c/${id}" target="_blank">${icon("icon-arrow-up-right")}</a><button aria-label="Rename">${icon("icon-edit-line")}</button><button aria-label="Delete">${icon("icon-trashcan")}</button></div></div></div></li>`;
+  `<li class="group overflow-hidden"><div class="relative flex h-12 items-center gap-2"><a href="${chatLink(id, pinned)}">${pinned ? icon("icon-pin-fill") : ""}<span class="text-primary min-w-0 truncate">${title}</span></a><div class="grid shrink-0 items-center justify-items-end"><span class="text-secondary col-start-1">${age}</span><div class="pointer-events-none flex items-center"><button aria-label="${pinned ? "Unpin" : "Pin"}">${icon(pinned ? "icon-pin-off" : "icon-pin")}</button><a aria-label="New tab" href="${chatLink(id, pinned)}" target="_blank">${icon("icon-arrow-up-right")}</a><button aria-label="Rename">${icon("icon-edit-line")}</button><button aria-label="Delete">${icon("icon-trashcan")}</button></div></div></div></li>`;
 const HISTORY = `<div role="dialog" aria-label="History"><div><header><input type="search" aria-label="Search conversations" placeholder="Search…"></header><div class="scrollbar-thin-custom" aria-busy="false"><div class="w-full px-2 py-2"><ul class="flex flex-col">
   <li role="presentation"><h2>Pinned</h2></li>${historyRow("c1", "Weekly niche recap", "2 days ago", true)}
   <li role="presentation"><h2>Today</h2></li>${historyRow("c2", "Two-plan pricing", "3 hours ago")}${historyRow("c3", "Churn email", "5 hours ago")}
@@ -157,7 +160,7 @@ it("reads X's history from X's own panel, opened and closed again, by group", as
 it("deletes a chat only through X's own Delete and X's confirm beside it, on the row asked for", async () => {
   using _x = drawX(page("") + HISTORY);
   engineAt("/i/grok");
-  const row = (id: string) => document.querySelector(`a[href="/i/grok/c/${id}"]`)!.closest("li")!;
+  const row = (id: string) => document.querySelector(`a[href="${chatLink(id)}"]`)!.closest("li")!;
   const pressed: Array<string> = [];
   // X's Delete swaps the row's controls for its confirm: Cancel, then Delete, which removes it.
   row("c3")
@@ -172,7 +175,7 @@ it("deletes a chat only through X's own Delete and X's confirm beside it, on the
     });
   expect(await xGrokHistoryPress("c3", "delete")).toBe("done");
   expect(pressed).toEqual(["delete", "confirm"]);
-  expect(document.querySelectorAll('a[href^="/i/grok/c/"]:not([target])')).toHaveLength(2);
+  expect(document.querySelectorAll('[role="dialog"] li .grid')).toHaveLength(2);
   // A row X does not draw gets no press at all.
   expect(await xGrokHistoryPress("c9", "delete")).toBeNull();
 });
@@ -229,7 +232,7 @@ it("presses a row the user found by search under that same search in X's panel",
       .insertAdjacentHTML("afterbegin", icon("icon-pin-fill"));
   });
   expect(await xGrokHistoryPress("c3", "pin", "", "churn")).toBe("done");
-  expect([pinned, search.value]).toEqual([["/i/grok/c/c3"], "churn"]);
+  expect([pinned, search.value]).toEqual([[chatLink("c3")], "churn"]);
 });
 
 it("counts a send only on the conversation it was sent on, not another X moved to with the same question", async () => {
