@@ -443,13 +443,11 @@ const benchmarks = [
     "X's own like, repost, reply, share and bookmark exist for a native post (dry)",
     async () => (
       await home("forYou"),
+      // X draws no Bookmark on some posts: the first one with every button.
       until(async () => {
-        const id = await heldByEngine('[data-testid="like"],[data-testid="unlike"]');
-        return (
-          id &&
-          engine(
-            `(() => { const a = ${xArticle(id)}; return !!a && ["like|unlike", "retweet|unretweet", "reply", "bookmark|removeBookmark"].every((ids) => ids.split("|").some((t) => a.querySelector('[data-testid="' + t + '"]'))); })()`,
-          )
+        const ids = await nativeIds();
+        return engine(
+          `${JSON.stringify(ids)}.find((id) => { const a = ${xArticleOf("id")}; return !!a && ["like|unlike", "retweet|unretweet", "reply", "bookmark|removeBookmark"].every((names) => names.split("|").some((t) => a.querySelector('[data-testid="' + t + '"]'))); })`,
         );
       })
     ),
