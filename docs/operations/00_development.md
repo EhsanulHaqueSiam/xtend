@@ -265,6 +265,10 @@ is public.
 | test  | `pnpm test` split per runner: server, web, desktop, and `rest` (every other package, root scripts, e2e)    |
 | Check | passes only when every job above passed or was skipped because its gate said so                            |
 
+`.github/workflows/pr-pictures.yml` fails a pull request that changes how a screen looks when its
+Verification part has no picture or recording labelled Before and After. "Before: there was no such
+screen." covers a new one, and "Nothing looks different." a change nobody can see.
+
 A `changes` job first reads the changed paths of a pull request against its base, and
 `.github/scripts/ci-changes.cjs` decides what runs; a push to `main` runs everything as the
 backstop. `lint` always runs. Docs, root `*.md`, `.agents/` and `.vite-hooks/` alone run nothing
